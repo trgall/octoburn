@@ -216,3 +216,26 @@ def test_the_real_paper_is_flat_and_the_slate_stands_eleven_to_twelve_millimetre
     assert paper.sum() > 2000 and slate.sum() > 200
     assert abs(float(np.median(above[paper]))) < 0.3 and float(above[paper].std()) < 0.3
     assert 10.0 < float(np.median(above[slate])) < 13.0        # this part of the slate: 11.9 (2026-11-29)
+
+
+LOW_SET = os.path.join(DATA, "sets", "2026-11-29_slate_paper_z110")
+
+
+@pytest.mark.skipif(not (os.path.isdir(LOW_SET) and os.path.exists(MODEL)), reason="the recorded photos are not here")
+def test_the_real_rim_where_ruled_paper_and_bed_slats_repeat_offers_no_false_height():
+    cv2 = pytest.importorskip("cv2")
+    with open(MODEL) as handle:
+        saved = json.load(handle)
+    model, sheet = cm.CameraModel.from_dict(saved["model"]), saved["sheet"]
+    with open(os.path.join(LOW_SET, "poses.json")) as handle:
+        poses = [p for p in json.load(handle) if p["x"] <= 165 and p["y"] <= 160]
+    photos = [dict(head=(p["x"], p["y"], p["z"]), img=cv2.imread(os.path.join(LOW_SET, p["file"]), 0)) for p in poses]
+    assert len(photos) == 16
+    # the bed's left and front edges, the paper's rim and the slate's end: the old rules trusted 15 to 55 mm here
+    result = st.measure(photos, model, (60.0, 20.0, 180.0, 140.0), step=1.0, h_range=(-3.0, 55.0))
+    xs, ys = grid(result)
+    above = result["height"] - (sheet["gx"] * (xs - sheet["x0"]) + sheet["gy"] * (ys - sheet["y0"]))
+    ok = st.trusted(result)
+    assert ok.mean() > 0.1                                      # a corner of the coverage: most of it has too few views
+    assert float(above[ok].max()) < 14.0 and float(above[ok].min()) > -1.5
+    assert (ok & ~((above < 1.0) | (above > 9.0))).sum() < 0.01 * ok.sum()      # paper or slate, nothing between
