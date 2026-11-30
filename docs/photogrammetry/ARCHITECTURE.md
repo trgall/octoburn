@@ -155,7 +155,7 @@ OpenCV notes:
 ## 5. Testing and tooling
 
 - **Synthetic**: `compositor.render_photo` already renders a textured raster on an arbitrary `surface(x, y)` with occlusion. Tests: plane, step, slope, dome within 0.2 mm; blank raster → invalid; perturbed pose 0.1 mm → error within the section 3 prediction; fusion and `safe_descent` as table-driven tests.
-- **Recorded fixtures**: `tests/data/stereo/<set>/`, at most 3 sets and 5 MB total in the repo. Crop each photo to the region of interest and shift `cx, cy` in the stored model, which is exact and keeps a 9-photo set under 1 MB. Full-size sets live in `/home/petru/octoburn-data/sets` (outside git); tests that need them skip unless `OCTOBURN_DATA` is set.
+- **Recorded fixtures**: `tests/data/stereo/<set>/`, at most 3 sets and 5 MB total in the repo. Crop each photo to the region of interest and shift `cx, cy` in the stored model, which is exact and keeps a 9-photo set under 1 MB. Full-size sets live in `~/octoburn-data/sets` (outside git); tests that need them skip unless `OCTOBURN_DATA` is set.
 - **Hardware fakes**: extend `tests/fakes.py` with a `FakeHeadcam` that renders the photo for the pose `FakeSnapmaker` is at, so the whole capture → worker → field path runs with the real `CloseupJob`.
 - **UI smoke** (fork-only, nightly): OctoPrint 2.0.2 with its virtual printer, Playwright Chromium, assert the tab binds with no console errors and the new buttons post the right commands. Upstream keeps its static guards (`test_js.py`, `test_templates.py`).
 - **CI matrix** (fork): 3.10 with the floor pins (numpy 1.24-era / opencv 4.8) and with latest-for-3.10 (numpy 2.2.6, opencv 5.1); 3.13 with latest. Upstream stays single 3.13.
