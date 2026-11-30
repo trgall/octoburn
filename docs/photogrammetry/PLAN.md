@@ -10,7 +10,9 @@ image LightBurn sees is a true orthographic view and the focus height is known w
 
 OctoBurn already has: the GRBL bridge, the 10W head-camera capture, a calibrated `CameraModel`
 (`camera_model.py`), a compositor that orthorectifies onto a `surface(x, y)` callable
-(`compositor.py`), and two height sources (BLTouch probe grid, red-dot triangulation).
+(`compositor.py`), and two height sources (BLTouch probe grid, red-dot triangulation). This
+machine has a third, outside OctoBurn: the touchscreen's own thickness sensor (see "Height
+sources on this machine").
 
 It lacks, and this work adds:
 
@@ -73,18 +75,25 @@ Each milestone ends in something testable; hardware steps need Tim at the machin
       exact known surface. Decide fixture size limits (Git LFS or downscaled).
 - [~] **M2 `stereo.py` (pure).** Built 2026-11-29 with a prerequisite, `sheet_calib.py` (camera
       self-calibration from any flat textured sheet, no ChArUco), and `tools/photogrammetry.py`
-      (offline CLI). Synthetic tests pass within 0.2 mm; the granite ground-truth test still
-      waits on M1. See "M2 results" below. Original scope: Plane-sweep over N photos using `CameraModel.pixel_maps`;
+      (offline CLI). Synthetic tests pass within 0.2 mm; the rim aliasing is fixed (unique +
+      baseline rules, pass 2); the granite ground-truth test still waits on M1. See "M2 results"
+      and "Pass 2 results" below. Original scope: Plane-sweep over N photos using `CameraModel.pixel_maps`;
       outputs height grid, confidence grid, and a height-map dict compatible with
       `compositor.surface_from_map`. Tests: synthetic planes, steps and slopes within 0.2 mm;
       real granite set within 0.3 mm of the sensor; low-texture input yields low confidence.
-- [ ] **M3 Height-source interface.** A small provider abstraction (probe grid, red dot, stereo)
+- [~] **M3 Height-source interface.** A small provider abstraction (probe grid, red dot, stereo)
       with one fusion rule, extracted from `_closeup_bed` / `_closeup_object`. First upstream
-      PR candidate, since it is a refactor with no behaviour change.
+      PR candidate, since it is a refactor with no behaviour change. Done so far: the fusion rule
+      as a pure prototype, `fusion.py` (anchor, both/conflict, fill inside an object, upper
+      bound), tested on synthetic grids and run on the slate. Not done: `HeightField`, the
+      providers, the `__init__.py` extraction, `safe_descent.py`.
 - [ ] **M4 Capture planning + API.** Plan the overlapping stereo poses (extend `closeup_plan`),
       run them through the existing close-up job, expose one API command and a settings choice.
-- [ ] **M5 `locate.py` (pure).** Segment objects from height + image, return boxes and a top
-      height per object; UI button "find objects" fills the close-up box.
+- [~] **M5 `locate.py` (pure).** Segment objects from height + image, return boxes and a top
+      height per object; UI button "find objects" fills the close-up box. Done so far:
+      `locate.find_objects` from the height grid alone (outline, box, rotated rectangle, top,
+      coverage, bound). Not done: the image (a dark object on light paper segments far more
+      sharply in the ortho photo than in the height map), the UI.
 - [ ] **M6 Machine validation.** Burn-test: crosses placed from the ortho image land within
       0.3 mm on objects of three heights. Record results in this folder.
 - [ ] **M7 Upstream.** Issue, then PRs in order M3, M2, M4, M5, each with docs.
@@ -109,8 +118,123 @@ Each milestone ends in something testable; hardware steps need Tim at the machin
   trusted, 0.15 mm SD about its plane, the two sets agree to 0.07 mm. Slate (dark, little detail):
   only 8 to 9 % of its top is trusted (pits, edges), median 11.0 mm (Z 200) and 11.3 mm (Z 150);
   where both sets are trusted they agree to 0.12 mm. Its top really varies, 10.3 to 12.3 mm.
-- Known faults: at the rim of the photo coverage, where all photos lie on one line, the paper's
-  10 mm grid matches itself at a false height with high confidence; `poses.json` written by the
-  capture tool is not valid JSON after a re-run (the CLI reads it tolerantly).
-- Next: require baselines in two directions before trusting a cell; a real ground-truth set
-  (M1); fuse with the red dot or probe on low-texture tops (M3).
+- Known faults then (both fixed in pass 2): at the rim of the photo coverage, where all photos
+  lie on one line, the paper's 10 mm grid matched itself at a false height with high confidence;
+  `poses.json` from the capture tool was not valid JSON after a re-run (the files were rebuilt
+  and the CLI now reads plain JSON).
+- Next: a real ground-truth set (M1).
+
+## Pass 2 results (2026-11-29/30: Z 110 set, thickness-sensor scans, offline)
+
+Scene as before. New data: 64 photos at Z 110 (35 x 40 mm pitch) and two thickness-sensor scan
+lines (head Y = 200 and head X = 200, 10 mm steps). All heights below are above the paper.
+
+**Rim aliasing (stereo.py).** Two new grids decide trust together with the old confidence:
+`unique` (no second cost minimum within 0.25 of the best over the whole sweep; it multiplies
+confidence) and `baseline` (the smaller RMS spread of the viewing directions, worst in the
+window; cameras on one line give 0; at least 0.08). Before: 2792 trusted cells above 14 mm in
+the Z 110 set (up to 54.5 mm), 69 at Z 200. After: none in any set; the highest trusted cell is
+13.0 mm. The price is the rim: trusted share of the whole 290 x 330 mm grid fell from 57-59 % to
+41 % (Z 110), 47 % (Z 150), 50 % (Z 200); on the paper clear of the slate it is 83 / 96 / 99 %
+(Z 110 loses the right-hand strip to the head shadow). The module docstring lists what is
+conservative and what the rules cannot see (a surface outside the searched range; a square grid
+under square pose pitches; an object's rim given to the bed).
+
+**Z 110 with the existing camera model.** 18 s for 64 photos. Paper: SD 0.14 mm, the three sets
+agree within 0.02 mm (median) and 0.07 mm (robust SD). Slate top trusted: 12.3 % at Z 110
+against 7.2 % (Z 150) and 8.3 % (Z 200) under the same rules; 16 % in at least one set. Only
+83 % of the slate has enough views at Z 110 (shadow band, pitch), and of that 14.9 % is trusted.
+So the closer view helps by a half to a factor of two and no more: the slate's median confidence
+is 0.16 at every height, because the top has no detail, not because it is too far away. Heights:
+median 11.2 mm (Z 110), 11.5 (Z 150), 11.1 (Z 200); 2nd to 98th percentile 10.2 to 12.6; highest
+12.97. On the 4995 cells all three sets trust: medians 11.48 / 11.44 / 11.51, mean spread per
+cell 0.16 mm, 95 % within 0.36 mm. Running all 136 photos in one sweep is no better (7.9 %).
+
+**Refitting the camera with three heights** (136 photos, 285 000 matches): f 820.39 (was 820.28),
+e -10.680 (was -10.703), aspect 0.93689 (0.93706), skew 0.0031 (0.0034); on the same matches the
+two-height model leaves 0.210 mm RMS and the three-height one 0.208 mm (Z 110 pairs alone: 0.165
+against 0.160). Not a material change, so no new model file was written: the Z 150 / Z 200 model
+extrapolates to Z 110.
+
+**Where the red dot lands.** The slab's long edges run at 44 degrees and both scan lines cross
+only those two parallel edges, so the scans pin one component of the offset and leave the other
+free: every offset on a line along (0.72, 0.70) classifies all 52 readings (30 slate, 22 paper)
+correctly over the +-40 mm searched. Across the edges the offset is -1 mm within +-2 mm (four
+edge crossings in 10 mm steps at different phases act as a vernier; the slate outline from the
+ortho photo is good to about 1 mm). Along the edges two weaker clues agree: (a) the heights - the
+RMS of red dot minus stereo over paper and slate is 0.20 mm for offsets between (-12, -12) and
+(-22, -22) and 0.28 mm at (0, 0); (b) the X scan gives no reading at head X 70 and 80 and its
+first paper reading at 90, and the paper's edge is at X 71.5, which puts dx between -18.5 and
+-8.5. Adopted: **dot = head + (-15, -16) mm in the camera model's B frame, +-5 mm along
+(0.72, 0.70), +-2 mm across.** B itself rests on the unmeasured t = (-6, 0.6), so this is the dot
+relative to the stereo map, which is what fusion needs; relative to the camera's own axis it is
+(-9, -16.6). The along-edge figure is favoured, not proven: one more scan line across a short
+edge or a corner would settle it.
+
+**Red dot against stereo** (at that offset, the sheet's slope taken out of both):
+- paper, 22 readings: red dot - stereo = +0.24 mm median, SD 0.21. The sensor's zero is 0.24 mm
+  (+-0.05) below the paper surface in this run. Its paper readings alone give the sheet's slope
+  as -0.17 / +0.33 mm per 100 mm (X / Y); sheet_calib gave -0.23 / +0.33 from photos alone.
+- slate, 30 readings, but only 9 have trusted stereo within 3 mm: red dot - stereo = +0.11 mm
+  raw, -0.13 mm after the zero, SD 0.16 (the sensor's own scatter after a move).
+- slate by the red dot alone, zero removed: median 12.15 mm, 10.96 to 13.15. Higher than stereo's
+  median (11.0 to 11.5) because stereo's trusted cells are the pits and edges; where both look
+  at the same spot they agree as above.
+
+**Objects and the fused map** (`photogrammetry.py fuse`, region = the paper, X 78-325, Y 42-335):
+- `locate`: one object, box X 78 to 325, Y 59.5 to 335 (cut by the region on three sides), 337 cm2,
+  14 % of it seen by stereo; two 1 cm2 blind patches at the region's right edge reported as
+  unknown. From the ortho photo the slab is a 310 x 112 mm rectangle at 44 degrees with corners
+  (138, 60), (60, 140), (282, 356), (360, 276). Against that photo outline the height-map object
+  is too big by 3 mm (median; 9 mm at the 95th percentile, 16 mm at worst, the strips hidden
+  behind the slab) and nowhere too small by more than 0.7 mm: no trusted paper-height cell lies
+  deeper than that inside the slab.
+- `fusion`: 49 sensor points inside the region, zero 0.23 mm, 98.3 % of the region bounded.
+  Highest sample on the slate 13.16 mm (a red-dot point; stereo's highest 12.97), relief 2.16 mm
+  (highest minus median sample), bound **15.8 mm above the paper** = 13.16 + 3 x 0.16 + 2.16. The
+  paper's bound is 0.6 mm (median; 99 % under 1.3, highest 2.0). Unbounded: a 4 mm rim where the slate leaves the region, and
+  everything outside the paper.
+- What that supports: with the head at machine Z >= 37.7 + 0.25 + 15.8, say **Z 54**, the head is
+  no nearer to anything inside the region than it is to the bare bed when focused on it. That
+  holds if no part of the slate between samples stands more than 2.2 mm above the highest
+  sample, the scene has not moved, and the head stays over the region. Focusing on the slate
+  itself (Z 49 to 51) brings its high parts up to 5 mm inside the focal stand-off; whether that
+  clears depends on how far the hood reaches below the focal plane, which is not known here.
+
+Pictures in `~/octoburn-data/results/`: `slate_fused_points.png` (stereo heights, sensor points,
+outline), `slate_fused_fused.png`, `slate_fused_upper.png`, `slate_outline_ortho.png`.
+
+Limits and next steps:
+- Stereo will not map a dark smooth top at any height tried; a sparse sensor grid over the object
+  (not two lines) is the practical fix, planned from `locate`'s outline.
+- The dot offset needs a scan across a corner or a short edge; then `--dot-offset` becomes a
+  stored calibration value.
+- `locate` should use the ortho photo for the outline and the height map for the top.
+- `safe_descent.py` (ARCHITECTURE section 3) should take `fusion`'s `upper` and add the hood
+  geometry; nothing here moves the head.
+- Still no ground-truth object (granite 9.82 mm): every accuracy figure above is agreement
+  between methods, not truth.
+
+## Height sources on this machine
+
+| Source | Where | Density | Notes |
+|---|---|---|---|
+| BLTouch probe grid | OctoBurn | mesh nodes | not fitted here yet |
+| Red-dot triangulation | OctoBurn (`DotModel`) | a row per photo | needs OctoBurn's calibration |
+| Stereo | `stereo.py` | 0.5 mm grid | only where there is detail; zero = the calibration sheet |
+| **Touchscreen thickness sensor** | the Snapmaker's own controller | one point per call | below |
+
+**Touchscreen thickness sensor.** The 10W module's own red-dot measurement, called through the
+touchscreen's API; it does not use the head camera's photos, so it is independent of stereo.
+- Input x, y are **machine head coordinates**. The dot lands at head + (-15, -16) mm (+-5 along
+  the 44 degree diagonal, +-2 across; see pass 2).
+- It measures from **machine Z 170** (the head goes there) and takes about **4.5 s per point**.
+- It returns thickness relative to its calibrated bed zero: 0.24 mm below the paper in the
+  2026-11-29 run. The owner's notes: repeats to 0.05 mm without moving, 0.1 to 0.16 mm after a
+  move, and the zero can drift up to 0.6 mm between runs, so anchor every run on a few bed points
+  (`fusion.fuse` does).
+- No reading (`None`) on an edge or a step; about -75 / -97 mm when the dot falls past the bed
+  onto the frame. Both must be dropped, never read as low.
+- **Side effect: calling it leaves the Snapmaker's stored work origin active**, on this machine
+  work = machine + (-5.4, -5.7, -37.7). Anything that moves afterwards must use machine
+  coordinates (G53) or reset the offset first.
