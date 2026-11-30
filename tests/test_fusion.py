@@ -137,3 +137,42 @@ def test_points_off_the_grid_are_ignored_and_no_points_is_stereo():
     assert out["points_used"] == 4
     bare = fu.fuse(X, Y, height, trusted, anchor=False)
     assert bare["points_used"] == 0 and (bare["source"][~BLOCK] == fu.STEREO).all()
+
+
+def grid_of_dots(truth, pitch=10.0):
+    """A sensor grid over the slab's top, as a thickness scan gives it."""
+    at = [(px, py) for px in np.arange(25.0, 56.0, pitch) for py in np.arange(25.0, 56.0, pitch)]
+    return [(px, py, truth[np.searchsorted(Y, py), np.searchsorted(X, px)]) for px, py in at]
+
+
+def test_between_sparse_points_a_slope_is_interpolated_and_the_bound_does_not_move():
+    height, trusted, labels = scene()
+    trusted &= ~PIT                                          # the whole top blind: the points alone carry it
+    truth = np.where(BLOCK, 10.0 + 0.05 * (GX - 20.0) + 0.02 * (GY - 20.0), 0.0)        # a wedge, 2 mm along X
+    points = dots(*(grid_of_dots(truth) + PAPER_DOTS))
+    smooth = fu.fuse(X, Y, height, trusted, points, labels=labels)
+    steps = fu.fuse(X, Y, height, trusted, points, labels=labels, interpolate=False)
+    inner = BLOCK & (GX > 25) & (GX < 55) & (GY > 25) & (GY < 55)           # between the points, not beyond them
+    wrong = lambda out: np.abs(out["height"] - truth)[inner]
+    assert wrong(steps).max() > 0.3                         # nearest sample: terraces half a pitch wide
+    assert wrong(smooth).max() < 0.15 and wrong(smooth).mean() < 0.4 * wrong(steps).mean()
+    # a mean of samples: never outside their range, so never above the highest one
+    samples = smooth["height"][BLOCK & (smooth["source"] != fu.FILL)]
+    assert samples.min() - 1e-6 <= smooth["height"][BLOCK].min() and smooth["height"][BLOCK].max() <= samples.max() + 1e-6
+    # the bound and the stated uncertainty are those of the nearest-sample fill
+    assert np.array_equal(smooth["upper"], steps["upper"]) and np.array_equal(smooth["sigma"], steps["sigma"])
+    assert np.array_equal(smooth["source"], steps["source"])
+    assert (smooth["upper"] >= truth).all()
+
+
+def test_a_step_between_samples_is_not_smeared_into_a_ramp():
+    """A dot that fell just off the slab reads paper inside the object's outline (the outline is a few
+    mm too big where the cameras could not see down the edge): no cell may land between the levels."""
+    height, trusted, labels = scene()
+    trusted &= ~PIT
+    truth = np.where(BLOCK, TOP, 0.0)
+    points = dots(*(grid_of_dots(truth) + [(21.0, 40.0, 0.0), (40.0, 21.0, 0.05)] + PAPER_DOTS))
+    out = fu.fuse(X, Y, height, trusted, points, labels=labels)
+    inside = out["height"][BLOCK]
+    assert ((inside < 0.5) | (inside > TOP - 0.5)).all()
+    assert (out["upper"][BLOCK] >= TOP).all()

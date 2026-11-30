@@ -18,9 +18,14 @@ upper, anchor, objects).
 3. Where only one measured: that one ("stereo", "point").
 4. Blind cells ("fill"): a cell nobody measured takes the height of the nearest measured cell
    of the same object (labels, from locate.find_objects) if that is within reach mm; on the bed
-   (label 0) only within guard mm. This is nearest-neighbour, not a surface model: it is right
-   for a slab, and wrong by the object's own relief elsewhere, which is why sigma of a filled
-   cell includes that relief and why upper (below) does not use the filled height at all.
+   (label 0) only within guard mm. Inside an object that nearest-sample height is then averaged
+   over a disc as wide as the cell is far from its nearest sample (natural-neighbour
+   interpolation on the grid), so a slope between sparse samples comes out as a slope and not as
+   terraces. Where the samples around a cell differ by more than EDGE (a step, or a point whose
+   dot fell just off the object's edge) nothing is averaged: the cell keeps its nearest sample.
+   Either way it is a guess between samples, always within their range and wrong by up to the
+   object's own relief, which is why sigma of a filled cell includes that relief and why upper
+   (below) does not use the filled height at all.
    Further than reach from every sample, or in an object with fewer than MIN_SAMPLES, a cell
    stays unknown (NaN).
 
@@ -53,6 +58,7 @@ MIN_ANCHOR = 3
 ANCHOR_MAD = 0.3          # mm
 MIN_SAMPLES = 3           # measured cells an object needs before its blind cells are filled
 RELIEF_MIN = 0.5          # mm
+EDGE = 3.0                # mm: samples further apart in height than this are a step, not a slope to interpolate
 
 
 def _disc(radius_cells):
@@ -71,11 +77,41 @@ def _nearest(known):
     return dist, index[lab]
 
 
+def _between(nearest, mine, dist, fill, edge):
+    """nearest: the grid with every cell of mine holding a sample or its nearest sample's height;
+    dist: cells to that sample. The fill cells again, each the mean of nearest over the disc of
+    mine around it with radius dist (the next of 1, 2, 3, 4, 5, 7, 9, 12, ... cells), unless the
+    heights in that disc span more than edge. A mean of sample heights: never outside their range."""
+    np, cv2 = _np(), _cv()
+    out = nearest[fill].copy()
+    far = float(dist[fill].max()) if fill.any() else 0.0
+    field, weight = np.where(mine, nearest, 0.0), mine.astype(np.float64)
+    top = np.where(mine, nearest, -np.inf).astype(np.float32)
+    bottom = np.where(mine, nearest, np.inf).astype(np.float32)
+    radii, lower = [1], 0.0
+    while radii[-1] < far:
+        radii.append(max(radii[-1] + 1, int(1.4 * radii[-1])))
+    for r in radii:
+        ring = fill & (dist > lower) & (dist <= r)
+        lower = r
+        if not ring.any():
+            continue
+        disc = _disc(r)
+        span = (cv2.dilate(top, disc, borderType=cv2.BORDER_CONSTANT, borderValue=-np.inf) -
+                cv2.erode(bottom, disc, borderType=cv2.BORDER_CONSTANT, borderValue=np.inf))
+        total = cv2.filter2D(field, cv2.CV_64F, disc.astype(np.float64), borderType=cv2.BORDER_CONSTANT)
+        count = cv2.filter2D(weight, cv2.CV_64F, disc.astype(np.float64), borderType=cv2.BORDER_CONSTANT)
+        smooth = (ring & (span <= edge))[fill]
+        out[smooth] = (total[fill] / np.maximum(count[fill], 1.0))[smooth]
+    return out
+
+
 def fuse(x, y, height, trusted, points=(), labels=None, sigma=STEREO_SIGMA, k=K, guard=GUARD, reach=REACH,
-         ceiling=float("inf"), anchor=True):
+         ceiling=float("inf"), anchor=True, interpolate=True):
     """points: rows of (x, y, height, sigma) in the grid's frame. labels: an int grid, 0 = bed,
     from locate.find_objects(with_labels=True); None = no objects known (blind cells are then
-    only filled within guard). See the module's text for the rules.
+    only filled within guard). interpolate=False leaves blind cells at their nearest sample's height.
+    See the module's text for the rules.
 
     Returns dict(x, y, height, sigma, source (codes NONE..FILL, names in SOURCES), upper,
     anchor=dict(offset, sd, samples, applied), objects={label: dict(samples, points, highest,
@@ -162,6 +198,8 @@ def fuse(x, y, height, trusted, points=(), labels=None, sigma=STEREO_SIGMA, k=K,
         fill = mine & ~known & (dist * step <= reach)
         value[fill], source[fill] = flat_v[index[fill]], FILL
         spread[fill] = np.hypot(flat_s[index[fill]], relief)
+        if interpolate:
+            value[fill] = _between(value, mine & (known | fill), dist, fill, EDGE)
         entry["upper"] = highest + relief
         upper[mine & (known | fill)] = entry["upper"]
     upper = cv2.dilate(upper, _disc(guard / step), borderType=cv2.BORDER_REPLICATE)
