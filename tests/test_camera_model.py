@@ -170,3 +170,14 @@ def test_a_footprint_can_leave_a_wider_band_on_one_side():
     a0, b0, a1, b1 = model.footprint(50.0, 0.0, 40)
     assert x0 == pytest.approx(a0) and y0 == pytest.approx(b0) and y1 == pytest.approx(b1)
     assert x1 == pytest.approx(a1 - 410 * 55.0 / 814.0, abs=1e-6)
+
+
+def test_skew_shears_the_photo_and_comes_back():
+    # machine X and Y travel that are not square look like this to a camera that only translates
+    model, head = real(), (200.0, 150.0, 60.0)
+    skewed = cm.CameraModel.from_dict(dict(model.to_dict(), skew=0.004))
+    pts = np.array([[150.0, 160.0, 0.0], [130.0, 190.0, 2.0]])
+    a, b = model.project(head, pts), skewed.project(head, pts)
+    assert np.allclose(a[:, 1], b[:, 1]) and not np.allclose(a[:, 0], b[:, 0], atol=0.05)
+    assert np.abs(skewed.to_plane(head, b, pts[:, 2]) - pts[:, :2]).max() < 1e-9
+    assert cm.CameraModel.from_dict(skewed.to_dict()).skew == 0.004 and model.skew == 0.0

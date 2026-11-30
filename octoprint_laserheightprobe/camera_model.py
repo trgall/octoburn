@@ -13,7 +13,9 @@ where d_bed is how far the bed reference (flat_bed_z) has moved since calibratio
 with a fixed orientation R = Rodrigues(rvec) . diag(1, -1, -1): image right is +X and image up is
 +Y (the back of the bed). The lens is a pinhole with focal length f across and f * aspect down
 (the photos' pixels are not square: aspect 0.9385, measured 2026-11-20), a principal point
-(cx, cy) and radial distortion k1, k2.
+(cx, cy) and radial distortion k1, k2. skew shears the photo's x by its y (u = f (x + skew y) + cx):
+a machine whose X and Y travel are not quite square looks exactly like that to a camera that only
+translates (sheet_calib.py measures it; 0 unless fitted).
 
 Measured on the A350 (2026-11-20):
 - px/mm is about 814 / (Z + 5), so f is about 814 and e about 5.
@@ -28,7 +30,7 @@ from .closeup_libs import CloseupError, np as _np
 
 WIDTH, HEIGHT = 1024, 1280
 FIELDS = ("width", "height", "f", "aspect", "cx", "cy", "k1", "k2", "rvec", "t", "e", "bed_ref", "o_burn",
-          "z_range", "residuals", "created", "surface_ref")
+          "z_range", "residuals", "created", "surface_ref", "skew")
 
 
 def rodrigues(rvec):
@@ -45,9 +47,10 @@ def rodrigues(rvec):
 class CameraModel(object):
     def __init__(self, f=814.0, aspect=1.0, cx=WIDTH / 2.0, cy=HEIGHT / 2.0, k1=0.0, k2=0.0, rvec=(0.0, 0.0, 0.0),
                  t=(0.0, 0.0), e=5.0, width=WIDTH, height=HEIGHT, bed_ref=None, o_burn=None,
-                 z_range=None, residuals=None, created=None, surface_ref=None):
+                 z_range=None, residuals=None, created=None, surface_ref=None, skew=0.0):
         self.f, self.cx, self.cy, self.k1, self.k2 = float(f), float(cx), float(cy), float(k1), float(k2)
         self.aspect = float(aspect)              # fy / fx: the photos' pixels are not square
+        self.skew = float(skew)
         self.rvec = tuple(float(v) for v in rvec)
         self.t = tuple(float(v) for v in t)
         self.e = float(e)
@@ -88,13 +91,14 @@ class CameraModel(object):
         x, y = xc[:, 0] / xc[:, 2], xc[:, 1] / xc[:, 2]
         r2 = x * x + y * y
         s = 1.0 + self.k1 * r2 + self.k2 * r2 * r2
-        return np.column_stack([self.f * s * x + self.cx, self.f * self.aspect * s * y + self.cy])
+        return np.column_stack([self.f * s * (x + self.skew * y) + self.cx, self.f * self.aspect * s * y + self.cy])
 
     def to_plane(self, head, px, h, d_bed=0.0):
         """B-frame X, Y (N, 2) on the plane at height h of pixels px (N, 2)."""
         np = _np()
         q = np.atleast_2d(np.asarray(px, float))
         xd, yd = (q[:, 0] - self.cx) / self.f, (q[:, 1] - self.cy) / (self.f * self.aspect)
+        xd = xd - self.skew * yd
         x, y = xd.copy(), yd.copy()
         for _ in range(30):                      # fixed point: converges fast for a mild lens
             r2 = x * x + y * y
