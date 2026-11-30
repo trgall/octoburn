@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Offline photogrammetry on recorded photo sets: no printer, no OctoPrint.
 
-A set is a folder of head-camera JPEGs named ..._x<X>_y<Y>_z<Z>.jpg (machine mm), optionally with
-a poses.json list of {file, x, y, z}; the file names are used where poses.json has no entry.
+A set is a folder of head-camera JPEGs with a poses.json list of {file, x, y, z} (machine mm), or,
+without one, JPEGs named ..._x<X>_y<Y>_z<Z>.jpg.
 
   photogrammetry.py calibrate SET [SET ...] --out camera_model.json [--region X0 Y0 X1 Y1]
       Fits the camera from photos of a flat textured sheet (sheet_calib). Use sets at two or
@@ -11,10 +11,21 @@ a poses.json list of {file, x, y, z}; the file names are used where poses.json h
   photogrammetry.py measure SET --model camera_model.json --out PREFIX [--rect X0 Y0 X1 Y1]
       Plane-sweep stereo (stereo.py). Writes PREFIX_height.png (colour height map with a scale),
       PREFIX_mosaic.png (orthographic photo, every point placed at its own height) and
-      PREFIX.npz (x, y, height, above, confidence, views). Heights "above" are above the
-      calibration sheet's plane when the model file has one.
+      PREFIX.npz (x, y, height, above, trusted, confidence, views, baseline, unique). Heights
+      "above" are above the calibration sheet's plane when the model file has one.
+
+  photogrammetry.py fuse NPZ [NPZ ...] --out PREFIX [--points CSV ...] [--dot-offset DX DY]
+                         [--model camera_model.json] [--region X0 Y0 X1 Y1] [--ceiling MM]
+      Merges measure's results (a cell is the mean of the sets that trust it; sets more than 1 mm
+      apart are not trusted), finds the objects (locate.py) and fuses point heights (fusion.py)
+      from the touchscreen thickness sensor's CSVs (req_x, req_y = head position, thickness_mm):
+      the dot lands at head + DX, DY; "None" and readings below -3 mm (off the bed) are dropped;
+      with --model the sheet's slope is taken out of them. Writes PREFIX.npz, PREFIX.json (objects,
+      the sensor's zero, the upper bound), PREFIX_points.png (stereo heights, the points and the
+      outlines), PREFIX_fused.png and PREFIX_upper.png. Heights are above the sheet.
 """
 import argparse
+import csv
 import json
 import os
 import re
@@ -32,6 +43,8 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
 from lhp_pkg import camera_model as cm  # noqa: E402
+from lhp_pkg import fusion  # noqa: E402
+from lhp_pkg import locate  # noqa: E402
 from lhp_pkg import sheet_calib  # noqa: E402
 from lhp_pkg import stereo  # noqa: E402
 
@@ -42,27 +55,15 @@ NAME = re.compile(r"x(-?\d+(?:\.\d+)?)_y(-?\d+(?:\.\d+)?)_z(-?\d+(?:\.\d+)?)\.jp
 
 
 def load_set(folder):
-    """[(path, (x, y, z))]. poses.json may be damaged (a capture that was appended to): every
-    {...} object in it is read on its own, and it must agree with the file names."""
-    poses = {}
+    """[(path, (x, y, z))] from poses.json, or from the file names when there is none."""
     listing = os.path.join(folder, "poses.json")
     if os.path.exists(listing):
         with open(listing) as handle:
-            for found in re.finditer(r"\{[^{}]*\}", handle.read()):
-                try:
-                    row = json.loads(found.group(0))
-                    poses[row["file"]] = (float(row["x"]), float(row["y"]), float(row["z"]))
-                except (ValueError, KeyError):
-                    pass
-    out = []
-    for name in sorted(os.listdir(folder)):
-        named = NAME.search(name)
-        if not named and name not in poses:
-            continue
-        head = tuple(float(v) for v in named.groups()) if named else poses[name]
-        if name in poses and poses[name] != head:
-            raise SystemExit("%s: poses.json says %s but the name says %s" % (name, poses[name], head))
-        out.append((os.path.join(folder, name), head))
+            out = [(os.path.join(folder, row["file"]), (float(row["x"]), float(row["y"]), float(row["z"])))
+                   for row in json.load(handle)]
+    else:
+        out = [(os.path.join(folder, name), tuple(float(v) for v in NAME.search(name).groups()))
+               for name in sorted(os.listdir(folder)) if NAME.search(name)]
     if not out:
         raise SystemExit("no photos with a head position in %s" % folder)
     return out
@@ -187,6 +188,119 @@ def measure(args):
     print("wrote %s_height.png, %s_mosaic.png, %s.npz" % (args.out, args.out, args.out))
 
 
+def _picture(grid, known, lo, hi, scale):
+    """BGR picture of a (ny, nx) grid, row 0 at the back of the bed, unknown cells grey."""
+    shade = np.clip((np.nan_to_num(grid, nan=lo, posinf=hi) - lo) / (hi - lo), 0, 1)
+    colour = cv2.applyColorMap((shade * 255).astype(np.uint8), cv2.COLORMAP_TURBO)
+    colour[~known] = (70, 70, 70)
+    return cv2.resize(colour[::-1], None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+
+
+def read_points(paths, offset, sheet=None, sigma=0.16):
+    """Rows (x, y, height, sigma) from thickness CSVs: the dot lands at the head position + offset.
+    0.16 mm is the sensor's scatter after a move (the owner's notes)."""
+    rows = []
+    for path in paths:
+        with open(path) as handle:
+            for row in csv.DictReader(handle):
+                if row["thickness_mm"] in ("None", ""):
+                    continue
+                x, y, h = float(row["req_x"]) + offset[0], float(row["req_y"]) + offset[1], float(row["thickness_mm"])
+                if h < -3.0:
+                    continue                                # the dot fell off the bed
+                if sheet:
+                    h -= sheet["gx"] * (x - sheet["x0"]) + sheet["gy"] * (y - sheet["y0"])
+                rows.append((x, y, h, sigma))
+    return rows
+
+
+def fuse(args):
+    sheet = None
+    if args.model:
+        with open(args.model) as handle:
+            sheet = json.load(handle).get("sheet")
+    sets = [np.load(path) for path in args.results]
+    xs, ys = sets[0]["x"], sets[0]["y"]
+    step = float(xs[1] - xs[0])
+    stack = np.array([np.where(one["trusted"], one["above"], np.nan) for one in sets])
+    count = np.isfinite(stack).sum(0)
+    filled = np.where(np.isfinite(stack), stack, 0.0)
+    mean = filled.sum(0) / np.maximum(count, 1)
+    apart = np.where(np.isfinite(stack), stack, -np.inf).max(0) - np.where(np.isfinite(stack), stack, np.inf).min(0)
+    trusted = (count > 0) & ~(apart > 1.0)
+    above = np.where(trusted, mean, np.nan)
+    print("%d sets merged: %.1f %% of the cells trusted (%d dropped: sets more than 1 mm apart)"
+          % (len(sets), 100.0 * trusted.mean(), ((count > 0) & (apart > 1.0)).sum()))
+    objects, labels = locate.find_objects(xs, ys, above, trusted, region=args.region, with_labels=True)
+    points = read_points(args.points, args.dot_offset, sheet)
+    fused = fusion.fuse(xs, ys, above, trusted, points, labels=labels, ceiling=args.ceiling, anchor=bool(points))
+    zero = fused["anchor"]["offset"]                        # the sensor's zero below the sheet; heights go back to the sheet's
+    height, upper = fused["height"] - zero, fused["upper"] - zero
+    objects = locate.find_objects(xs, ys, above, trusted, region=args.region, upper=upper)
+    inside = np.ones(above.shape, bool)
+    if args.region:
+        inside = (((xs >= args.region[0]) & (xs <= args.region[2]))[None, :] &
+                  ((ys >= args.region[1]) & (ys <= args.region[3]))[:, None])
+    bounded = inside & (upper < args.ceiling - zero - 1e-6)
+    for one in objects:                                     # how much of each object the bound covers, and the bound there
+        mine = (labels == one["label"]) & bounded
+        one["bounded_share"] = float(mine.sum()) / float((labels == one["label"]).sum())
+        one["upper_bound_where_bounded"] = float(upper[mine].max()) if mine.any() else None
+    summary = dict(sets=[os.path.basename(p) for p in args.results], region=args.region, dot_offset=args.dot_offset,
+                   points=fused["points_used"], sensor_zero_below_sheet=zero, anchor=fused["anchor"],
+                   trusted_share=float(trusted[inside].mean()), bounded_share=float(bounded.sum() / inside.sum()),
+                   highest_upper_bound=float(upper[bounded].max()) if bounded.any() else None,
+                   ceiling=args.ceiling, objects=objects,
+                   fusion_objects=dict((str(k), v) for k, v in fused["objects"].items()),
+                   sources=dict((name, int((fused["source"][inside] == code).sum()))
+                                for code, name in enumerate(fusion.SOURCES)))
+    with open(args.out + ".json", "w") as handle:
+        json.dump(summary, handle, indent=1)
+    np.savez_compressed(args.out + ".npz", x=xs, y=ys, stereo=above, trusted=trusted, height=height, upper=upper,
+                        sigma=fused["sigma"], source=fused["source"], labels=labels, points=np.array(points).reshape(-1, 4))
+    print("sensor zero %.2f mm below the sheet (%d points, robust sd %s)"
+          % (zero, fused["anchor"]["samples"], fused["anchor"]["sd"]))
+    for one in objects:
+        print("  %s %d: box %s, %.0f cm2, %.0f %% seen by stereo, top %s, highest %s; %.0f %% of it bounded, there no "
+              "higher than %s mm%s"
+              % (one["kind"], one["label"], [round(v, 1) for v in one["bbox"]], one["area"] / 100.0,
+                 100 * one["coverage"], one["top_height"] and round(one["top_height"], 2),
+                 one["max_height"] and round(one["max_height"], 2), 100 * one["bounded_share"],
+                 one["upper_bound_where_bounded"] and round(one["upper_bound_where_bounded"], 1),
+                 " (cut by the region)" if one["touches_border"] else ""))
+    print("upper bound: %.1f %% of the region bounded, highest %.1f mm" % (100 * summary["bounded_share"],
+                                                                         summary["highest_upper_bound"] or float("nan")))
+    lo, hi = args.colours
+    scale = 3
+    rect = (xs[0] - step / 2, ys[0] - step / 2, xs[-1] + step / 2, ys[-1] + step / 2)
+    px = lambda x, y: (int(round((x - rect[0]) * scale)), int(round((rect[3] - y) * scale)))
+
+    def outlines(img):
+        for one in objects:
+            pts = np.array([px(x, y) for x, y in one["polygon"]], np.int32)
+            cv2.polylines(img, [pts], True, (255, 255, 255) if one["kind"] == "object" else (160, 160, 160), 2, cv2.LINE_AA)
+        if args.region:
+            cv2.rectangle(img, px(args.region[0], args.region[3]), px(args.region[2], args.region[1]), (200, 200, 200), 1)
+        return img
+
+    def save(name, grid, known, title, dots=False):
+        img = cv2.resize(_picture(grid, known, lo, hi, 1), None, fx=scale * step, fy=scale * step,
+                         interpolation=cv2.INTER_NEAREST)
+        outlines(img)
+        if dots:
+            for x, y, h, _ in points:
+                shade = int(np.clip((h - zero - lo) / (hi - lo), 0, 1) * 255)
+                colour = cv2.applyColorMap(np.array([[shade]], np.uint8), cv2.COLORMAP_TURBO)[0, 0]
+                cv2.circle(img, px(x, y), 7, (0, 0, 0), -1, cv2.LINE_AA)
+                cv2.circle(img, px(x, y), 5, tuple(int(v) for v in colour), -1, cv2.LINE_AA)
+        cv2.imwrite(args.out + name, _legend(img, lo, hi, rect, scale, title))
+
+    save("_points.png", above, trusted, "Stereo height above the sheet, mm (grey: not trusted); dots: thickness sensor", dots=True)
+    save("_fused.png", height, np.isfinite(height), "Fused height above the sheet, mm (grey: unknown)", dots=True)
+    save("_upper.png", upper, bounded, "No higher than this, mm above the sheet (grey: not bounded, or outside the region)")
+    print("wrote %s.json, .npz, _points.png, _fused.png, _upper.png" % args.out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -205,6 +319,16 @@ def main():
     mea.add_argument("--heights", type=float, nargs=2, default=[-3.0, 55.0])
     mea.add_argument("--colours", type=float, nargs=2, default=[-1.0, 14.0], help="the colour scale's ends, mm")
     mea.set_defaults(run=measure)
+    fus = sub.add_parser("fuse")
+    fus.add_argument("results", nargs="+", help="measure's PREFIX.npz files, on one grid")
+    fus.add_argument("--out", required=True)
+    fus.add_argument("--points", nargs="*", default=[], help="thickness CSVs")
+    fus.add_argument("--dot-offset", type=float, nargs=2, default=[0.0, 0.0], help="where the dot lands minus the head position")
+    fus.add_argument("--model", help="the camera model file, for the sheet's slope")
+    fus.add_argument("--region", type=float, nargs=4, default=None)
+    fus.add_argument("--ceiling", type=float, default=55.0, help="how tall an unmeasured thing could be, mm")
+    fus.add_argument("--colours", type=float, nargs=2, default=[-1.0, 18.0])
+    fus.set_defaults(run=fuse)
     args = parser.parse_args()
     args.run(args)
 
