@@ -71,7 +71,10 @@ Each milestone ends in something testable; hardware steps need Tim at the machin
       truth (granite slab 9.82 mm, a stepped block, a curved piece, a low-texture piece), plus a
       synthetic renderer test using `compositor.render_photo` so stereo can be tested with an
       exact known surface. Decide fixture size limits (Git LFS or downscaled).
-- [ ] **M2 `stereo.py` (pure).** Plane-sweep over N photos using `CameraModel.pixel_maps`;
+- [~] **M2 `stereo.py` (pure).** Built 2026-11-29 with a prerequisite, `sheet_calib.py` (camera
+      self-calibration from any flat textured sheet, no ChArUco), and `tools/photogrammetry.py`
+      (offline CLI). Synthetic tests pass within 0.2 mm; the granite ground-truth test still
+      waits on M1. See "M2 results" below. Original scope: Plane-sweep over N photos using `CameraModel.pixel_maps`;
       outputs height grid, confidence grid, and a height-map dict compatible with
       `compositor.surface_from_map`. Tests: synthetic planes, steps and slopes within 0.2 mm;
       real granite set within 0.3 mm of the sensor; low-texture input yields low confidence.
@@ -95,3 +98,19 @@ Each milestone ends in something testable; hardware steps need Tim at the machin
   background thread with progress like the existing close-up job? (M2/M4)
 - Bed size and other A350 constants are hard-coded upstream; out of scope unless the maintainer
   asks.
+
+## M2 results (2026-11-29, slate on speckle paper, sets at Z 150 and Z 200, offline)
+
+- `sheet_calib` on 72 photos: f 820.3, aspect 0.9371, principal point (521.7, 631.8), e -10.70,
+  yaw 1.87 degrees, k1 -0.018, k2 0.024; two photos put the same detail 0.23 mm apart (RMS).
+  The fit needed a new `CameraModel.skew` (0.0034): the machine's X and Y travel are about 0.2
+  degrees off square (or the sensor is; a translating camera cannot tell). t is not observable.
+- `stereo` on a 263 x 310 mm area at 0.5 mm: 15 to 20 s on an 8-thread desktop. Paper: every cell
+  trusted, 0.15 mm SD about its plane, the two sets agree to 0.07 mm. Slate (dark, little detail):
+  only 8 to 9 % of its top is trusted (pits, edges), median 11.0 mm (Z 200) and 11.3 mm (Z 150);
+  where both sets are trusted they agree to 0.12 mm. Its top really varies, 10.3 to 12.3 mm.
+- Known faults: at the rim of the photo coverage, where all photos lie on one line, the paper's
+  10 mm grid matches itself at a false height with high confidence; `poses.json` written by the
+  capture tool is not valid JSON after a re-run (the CLI reads it tolerantly).
+- Next: require baselines in two directions before trusting a cell; a real ground-truth set
+  (M1); fuse with the red dot or probe on low-texture tops (M3).
