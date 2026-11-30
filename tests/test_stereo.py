@@ -109,9 +109,12 @@ def test_a_photo_mask_and_the_head_shadow_band_are_left_out():
         p["mask"] = np.full(p["img"].shape, 255, np.uint8)
         p["mask"][:, 250:] = 0
     masked = st.measure(photos, model, AREA, step=1.0, h_range=(-2.0, 12.0), shadow=None)
+    xs, _ = grid(masked)
     for result in (banded, masked):
         ok = st.trusted(result)
-        assert ok.mean() > 0.8 and np.abs(result["height"][ok] - 3.0).max() < 0.2      # fewer photos at the rim
+        # past x = 142 only the right-hand column of cameras still sees the bed: one line, not trusted
+        assert ok[xs < 138].mean() > 0.9 and not ok[xs > 146].any()
+        assert np.abs(result["height"][ok] - 3.0).max() < 0.2
         assert np.median(result["confidence"]) > np.median(spoiled["confidence"]) + 0.05
 
 
@@ -123,6 +126,61 @@ def test_the_surface_callable_and_the_height_map_feed_the_compositor(flat):
     assert np.array(hm["nodes"]).shape == (11, 11) and hm["coverage"] == 1.0
     again = co.surface_from_map(hm["nodes"], hm["start"], hm["spacing"], (2.0, -1.5))
     assert np.abs(again(np.array([90.0, 120.0, 140.0]), np.array([85.0, 120.0, 150.0])) - 3.0).max() < 0.1
+
+
+# -- what must not be trusted: a texture that repeats, and cameras on one line ------------------
+# ruled paper every 7 mm at h = 3, seen from 97 mm: photos 30 mm apart put the lines on each other
+# again 7 x 97 / 30 = 22.6 mm higher, photos 40 mm apart 17 mm higher. Before the unique and
+# baseline rules the square block below gave 93 % of its cells as trusted, a third of them at 25.6 mm.
+def ruled(at, **kw):
+    model = scenes.camera()
+    raster, rgeom = scenes.grid_paper(7.0, 1.2)
+    photos = scenes.shoot(model, raster, rgeom, at, h=3.0)
+    return st.measure(photos, model, AREA, step=1.0, h_range=(-2.0, 30.0), shadow=None, **kw)
+
+
+def test_cameras_on_one_line_over_ruled_paper_are_not_trusted_however_many_there_are():
+    row = [(x, 120.0, Z) for x in (60.0, 90.0, 120.0, 150.0, 180.0)]
+    result = ruled(row)
+    assert result["views"].max() >= 4
+    assert float(result["baseline"].max()) < 1e-3
+    assert not st.trusted(result).any()
+
+
+def test_ruled_paper_under_a_square_block_of_cameras_repeats_both_ways_and_is_refused():
+    result = ruled(scenes.heads(Z, pitch=(30.0, 30.0)))
+    middle = (slice(20, 70), slice(20, 60))
+    assert float(result["baseline"][middle].min()) > st.MIN_BASELINE          # the views are fine: the texture is not
+    assert float(np.median(result["unique"][middle])) < 0.3
+    assert st.trusted(result)[middle].mean() < 0.05
+    ok = st.trusted(result)
+    assert not (ok & (np.abs(result["height"] - 3.0) > 0.5)).any()            # and never a repeat's height
+
+
+def test_ruled_paper_under_unequal_pitches_has_one_answer_and_it_is_right():
+    result = ruled(scenes.heads(Z, pitch=(30.0, 40.0)))
+    ok = st.trusted(result)
+    assert ok[20:70, 20:60].mean() > 0.8
+    assert np.abs(result["height"][ok] - 3.0).max() < 0.3
+
+
+def test_a_second_minimum_as_deep_as_the_best_is_not_unique():
+    def curve(*values):
+        return np.array(values, np.float32).reshape(-1, 1, 1)
+    one = lambda *values: float(st._unique(curve(*values))[0, 0])
+    assert one(1.0, 0.9, 0.5, 0.1, 0.5, 0.9, 1.0, 0.95, 1.0) == 1.0           # one valley; ripples near 1 do not count
+    assert one(1.0, 0.1, 0.9, 1.0, 0.9, 0.12, 0.9, 1.0) < 0.1                 # a repeat
+    assert 0.3 < one(1.0, 0.1, 0.9, 1.0, 0.9, 0.2, 0.9, 1.0) < 0.5            # a worse repeat: part of the way
+    assert one(1.0, 0.3, 0.2, 0.1, 0.2, 0.3, 0.2) < 0.5                       # still falling at the range's end
+    assert one(0.3, 0.2, 0.1, 0.2, 0.4, 0.8, 1.0) == 1.0                      # the valley's own slope is not a second one
+    assert one(np.inf, 0.1, 0.9, np.inf, np.inf) == 1.0                       # not seen is no match
+
+
+def test_the_baseline_is_the_smaller_spread_of_the_viewing_directions():
+    result = measure(h=3.0)                                                   # 3 x 3 block, 30 x 40 mm, 97 mm up
+    expect = 30.0 * np.sqrt(2.0 / 3.0) / 97.0                                 # the RMS spread of three columns
+    assert abs(float(result["baseline"][45, 40]) - expect) < 0.01
+    assert st.MIN_BASELINE < expect / 2
 
 
 def test_one_photo_is_not_stereo():

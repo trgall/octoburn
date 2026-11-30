@@ -36,6 +36,17 @@ def plain(grey=128, rect=RECT, dpm=DPM):
     return np.full((h, w), grey, np.uint8), dict(x0=rect[0], y1=rect[3], dpm=dpm)
 
 
+def grid_paper(period=5.0, line=0.6, rect=RECT, dpm=DPM):
+    """(raster, rgeom): ruled paper, dark lines every period mm both ways and nothing else: a
+    texture that matches itself again one period on."""
+    w, h = int(round((rect[2] - rect[0]) * dpm)), int(round((rect[3] - rect[1]) * dpm))
+    img = np.full((h, w), 200, np.uint8)
+    x, y = np.arange(w) / dpm, np.arange(h) / dpm
+    img[:, (x % period) < line] = 60
+    img[(y % period) < line, :] = 60
+    return img, dict(x0=rect[0], y1=rect[3], dpm=dpm)
+
+
 def heads(z, centre=(120.0, 120.0), pitch=(30.0, 40.0), count=(3, 3)):
     xs = centre[0] + (np.arange(count[0]) - (count[0] - 1) / 2.0) * pitch[0]
     ys = centre[1] + (np.arange(count[1]) - (count[1] - 1) / 2.0) * pitch[1]

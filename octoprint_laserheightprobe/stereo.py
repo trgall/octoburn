@@ -20,10 +20,49 @@ the one at which the photos agree best about what is there.
 
 Heights are in the camera model's own h: above the surface the model was calibrated on.
 
+What is trusted, and which way the errors fall
+----------------------------------------------
+These heights gate how low the head may go, so the two kinds of error are not equal. Calling a
+cell unknown, or too high, costs a probe reading or some stand-off. Calling it LOWER than it is
+(the bed's height over a tall object) can put the head into the object. Every rule below turns a
+doubtful cell into "unknown"; none of them moves a height. trusted() needs all of:
+
+1. Agreement: confidence at least MIN_CONFIDENCE.
+2. One answer in the whole range searched (unique). A repeating texture (grid paper, a slatted
+   bed, weave) matches itself again wherever the photos' shifts are a whole number of periods:
+   the cost then has a second minimum as deep as the first, at a false height that may be above
+   OR below the true one. unique is 1 where no other minimum over the full height range comes
+   within UNIQUE of the best cost and falls to 0 as it gets as good; confidence is multiplied by
+   it. Two levels inside one window (the rim of an object) look the same and are refused too.
+3. Views that do not lie on one line (baseline). Cameras along one line only shift the picture
+   along that line: detail running that way (a grid line) has no parallax at all, and every pair
+   repeats a periodic texture at the same false height, so more photos on the line prove
+   nothing. baseline is the smaller RMS spread of the viewing directions (camera minus cell,
+   over the camera's height above it; 0 = on one line), the worst within the matching window.
+   It must reach MIN_BASELINE, which also bounds the height noise: about the matching error over
+   the baseline. Three or more photos (MIN_VIEWS) follow from it; two never suffice.
+4. A patch, not a speck: neighbours within 1 mm over a quarter of a window (MIN_PATCH).
+
+What these rules cannot see, and the caller must cover:
+- A surface outside h_range. If the true height is beyond the range, the best height inside it is
+  a false one and may look unique. Search up to the tallest thing that can be on the bed. A best
+  height at the end of the range is never trusted.
+- Rule 2 only sees repeats inside the range, and rule 3 does not help when the texture's periods
+  along the two baseline directions are in the same ratio as the baselines (a square grid under
+  a square block of poses). Use unequal pose pitches in X and Y.
+- A window that straddles an object's edge takes the better-textured side's height. Dark,
+  smooth objects on textured paper therefore lose up to half a window (plus the strip hidden
+  behind them) to the paper: the trusted map's outline of an object is too SMALL, which is the
+  dangerous direction. A descent rule must not read "paper" next to an object as free space:
+  take the highest value within WINDOW_MM around a cell and treat unknown cells as an obstacle
+  (fusion.py's upper bound does both).
+- A surface with no detail is unknown, not low.
+
 photos: [{"head": (x, y, z), "img": grey or BGR uint8 array, "mask": optional uint8 (0 = ignore)}].
-measure() returns dict(x, y, height, confidence, views, step, window): x (nx) and y (ny) are the
-cell centres, ascending; the grids are (ny, nx); height is NaN where it was never measurable;
-views is how many photos saw each cell; window is the matching window in cells.
+measure() returns dict(x, y, height, confidence, views, baseline, unique, step, window): x (nx)
+and y (ny) are the cell centres, ascending; the grids are (ny, nx); height is NaN where it was
+never measurable; views is how many photos see each cell at its height; window is the matching
+window in cells.
 """
 from __future__ import absolute_import
 
@@ -44,6 +83,8 @@ FINE_SPAN = 1.25          # ... over this far each side of the coarse height
 MIN_CONFIDENCE = 0.5      # below this a height is not trusted (surface, height_map)
 MIN_WINDOW = 0.6          # a window needs this share of its cells seen by two or more photos
 MIN_VIEWS = 3             # two photos alone can agree by accident along the line between them
+MIN_BASELINE = 0.08       # the viewing directions' smaller RMS spread (tan of an angle): 0 = cameras on one line
+UNIQUE = 0.25             # another cost minimum must be this much worse than the best to count for nothing
 MIN_PATCH = 0.25          # of a window: a smaller patch at a height of its own is not believed
 
 
@@ -147,6 +188,59 @@ def _best(costs, heights):
     return np.where(known, height, np.nan).astype(np.float32), np.where(known, best, np.inf).astype(np.float32), inner
 
 
+def _unique(costs):
+    """0 to 1 per cell: how alone the best height is in the whole sweep. costs: (K, ny, nx).
+    1 = no other minimum of the cost over height comes within UNIQUE of the best; 0 = another is
+    as good (a repeating texture, or two levels in one window). A cost still falling at an end
+    of the range counts as a minimum there: the better match may be outside."""
+    np = _np()
+    k = len(costs)
+    filled = np.where(np.isfinite(costs), costs, np.float32(1.0))     # not seen: no match, as unrelated texture
+    idx = np.argmin(filled, axis=0)
+    best = np.take_along_axis(filled, idx[None], axis=0)[0]
+    big = np.float32(1e9)
+    edge = np.full((1,) + best.shape, big, np.float32)
+    minimum = (filled < np.concatenate([edge, filled[:-1]])) & (filled <= np.concatenate([filled[1:], edge]))
+    # the best one's own basin: out from it for as long as the cost keeps rising
+    falls = filled[1:] < filled[:-1]                                   # from level k to k + 1
+    basin = np.arange(k).reshape((k,) + (1,) * best.ndim) == idx[None]
+    for _ in range(k):
+        grown = basin.copy()
+        grown[1:] |= basin[:-1] & ~falls
+        grown[:-1] |= basin[1:] & falls
+        if (grown == basin).all():
+            break
+        basin = grown
+    other = np.where(minimum & ~basin, filled, big).min(axis=0)
+    return np.clip((other - best) / UNIQUE, 0.0, 1.0).astype(np.float32)
+
+
+def _baseline(preps, model, gx, gy, height, reaches, window):
+    """(baseline, views) at each cell's height: the smaller RMS spread of the directions the cell
+    is seen from, (camera - cell) / (camera's height above it), worst over the matching window;
+    and how many photos see it. 0 when the cameras that see a cell lie on one line."""
+    np, cv2 = _np(), _cv()
+    sums = [np.zeros(gx.shape, np.float64) for _ in range(6)]          # n, x, y, xx, yy, xy
+    for prep, (j0, j1, i0, i1) in zip(preps, reaches):
+        if j1 <= j0 or i1 <= i0:
+            continue
+        part = (slice(j0, j1), slice(i0, i1))
+        u, v = model.pixel_maps(prep["head"], height[part], gx[part], gy[part])
+        seen = cv2.remap(prep["ok"], u, v, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        c = model.centre(prep["head"])
+        up = np.maximum(c[2] - height[part], 1e-6)
+        dx, dy = (c[0] - gx[part]) / up * seen, (c[1] - gy[part]) / up * seen
+        for total, value in zip(sums, (seen, dx, dy, dx * dx, dy * dy, dx * dy)):
+            total[part] += value
+    n = np.maximum(sums[0], 1.0)
+    mx, my = sums[1] / n, sums[2] / n
+    a, c, b = sums[3] / n - mx * mx, sums[4] / n - my * my, sums[5] / n - mx * my
+    small = 0.5 * (a + c) - np.sqrt(0.25 * (a - c) ** 2 + b * b)       # the covariance's smaller eigenvalue
+    spread = np.sqrt(np.maximum(small, 0.0)).astype(np.float32)
+    spread[sums[0] < 2] = 0.0
+    return cv2.erode(spread, np.ones((window, window), np.uint8)), sums[0].astype(np.float32)
+
+
 def _fill(height, known):
     """height with the unknown cells taken from their nearest known neighbours."""
     np, cv2 = _np(), _cv()
@@ -211,6 +305,7 @@ def measure(photos, model, rect, step=STEP, h_range=(-2.0, 30.0), window_mm=WIND
         costs[k], _ = _cost(preps, model, cgx, cgy, float(h), cwin, reaches)
         tick()
     ch, cc, inner = _best(costs, heights)
+    unique = _unique(costs)
     del costs
     known = np.isfinite(ch) & inner & (cc < 1.0 - 0.5 * MIN_CONFIDENCE)
     guess = cv2.medianBlur(_fill(ch, known), 5)
@@ -234,30 +329,32 @@ def measure(photos, model, rect, step=STEP, h_range=(-2.0, 30.0), window_mm=WIND
             done[0] += len(fine_heights)
     height = np.full(gx.shape, np.nan, np.float32)
     cost = np.full(gx.shape, np.inf, np.float32)
-    views = np.zeros(gx.shape, np.float32)
     for base in bases:
         stack = np.empty((len(fine_heights),) + gx.shape, np.float32)
         hs = np.empty_like(stack)
         for k, d in enumerate(fine_heights):
             hs[k] = base + np.float32(d)
-            stack[k], n = _cost(preps, model, gx, gy, hs[k], win, reaches)
-            views = np.maximum(views, n)
+            stack[k], _ = _cost(preps, model, gx, gy, hs[k], win, reaches)
             tick()
         fh, fc, inner = _best(stack, hs)
         fc = np.where(inner, fc, np.maximum(fc, 1.0))        # a best at the band's end is not a measurement
         better = fc < cost
         height[better], cost[better] = fh[better], fc[better]
-    confidence = np.where(np.isfinite(cost), np.clip(1.0 - cost, 0.0, 1.0), 0.0).astype(np.float32)
-    return dict(x=xs, y=ys, height=height, confidence=confidence, views=views.astype(np.uint8), step=float(step),
-                window=int(win))
+    # the coarse sweep saw the whole range: a cell beside an ambiguous coarse cell is ambiguous
+    unique = cv2.resize(cv2.erode(unique, np.ones((3, 3), np.uint8)), size, interpolation=cv2.INTER_LINEAR)
+    confidence = np.where(np.isfinite(cost), np.clip(1.0 - cost, 0.0, 1.0), 0.0) * unique
+    baseline, views = _baseline(preps, model, gx, gy, np.where(np.isfinite(height), height, bases[0]), reaches, win)
+    return dict(x=xs, y=ys, height=height, confidence=confidence.astype(np.float32), views=views.astype(np.uint8),
+                baseline=baseline, unique=unique.astype(np.float32), step=float(step), window=int(win))
 
 
-def trusted(result, min_confidence=MIN_CONFIDENCE, min_views=MIN_VIEWS):
-    """The cells whose height is measured: confident, seen by min_views photos, and part of a
-    patch of like heights (neighbours within 1 mm) at least a quarter of a matching window big."""
+def trusted(result, min_confidence=MIN_CONFIDENCE, min_views=MIN_VIEWS, min_baseline=MIN_BASELINE):
+    """The cells whose height is measured (the module's rules 1 to 4): confident with one answer
+    in the range, seen by min_views photos that are not on one line, and part of a patch of like
+    heights (neighbours within 1 mm) at least a quarter of a matching window big."""
     np, cv2 = _np(), _cv()
     ok = (np.isfinite(result["height"]) & (result["confidence"] >= min_confidence) &
-          (result["views"] >= min(min_views, int(result["views"].max()))))
+          (result["views"] >= min_views) & (result["baseline"] >= min_baseline))
     if not ok.any():
         return ok
     filled = _fill(result["height"], ok)
