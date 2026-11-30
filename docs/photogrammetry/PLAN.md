@@ -76,16 +76,17 @@ Each milestone ends in something testable; hardware steps need Tim at the machin
 - [~] **M2 `stereo.py` (pure).** Built 2026-11-29 with a prerequisite, `sheet_calib.py` (camera
       self-calibration from any flat textured sheet, no ChArUco), and `tools/photogrammetry.py`
       (offline CLI). Synthetic tests pass within 0.2 mm; the rim aliasing is fixed (unique +
-      baseline rules, pass 2); the granite ground-truth test still waits on M1. See "M2 results"
-      and "Pass 2 results" below. Original scope: Plane-sweep over N photos using `CameraModel.pixel_maps`;
+      baseline rules, pass 2); the granite ground-truth test still waits on M1. See "M2 results",
+      "Pass 2 results" and "Pass 3 results" below. Original scope: Plane-sweep over N photos using `CameraModel.pixel_maps`;
       outputs height grid, confidence grid, and a height-map dict compatible with
       `compositor.surface_from_map`. Tests: synthetic planes, steps and slopes within 0.2 mm;
       real granite set within 0.3 mm of the sensor; low-texture input yields low confidence.
 - [~] **M3 Height-source interface.** A small provider abstraction (probe grid, red dot, stereo)
       with one fusion rule, extracted from `_closeup_bed` / `_closeup_object`. First upstream
       PR candidate, since it is a refactor with no behaviour change. Done so far: the fusion rule
-      as a pure prototype, `fusion.py` (anchor, both/conflict, fill inside an object, upper
-      bound), tested on synthetic grids and run on the slate. Not done: `HeightField`, the
+      as a pure prototype, `fusion.py` (anchor, both/conflict, fill inside an object - interpolated
+      between sparse points since pass 3 - upper bound), tested on synthetic grids and run on the
+      slate with a 15 mm sensor grid. Not done: `HeightField`, the
       providers, the `__init__.py` extraction, `safe_descent.py`.
 - [ ] **M4 Capture planning + API.** Plan the overlapping stereo poses (extend `closeup_plan`),
       run them through the existing close-up job, expose one API command and a settings choice.
@@ -156,7 +157,8 @@ two-height model leaves 0.210 mm RMS and the three-height one 0.208 mm (Z 110 pa
 against 0.160). Not a material change, so no new model file was written: the Z 150 / Z 200 model
 extrapolates to Z 110.
 
-**Where the red dot lands.** The slab's long edges run at 44 degrees and both scan lines cross
+**Where the red dot lands.** (Superseded by pass 3: the along-edge figure adopted here was wrong
+by about 19 mm; the dot is at head + (-3, -1). Kept for the record.) The slab's long edges run at 44 degrees and both scan lines cross
 only those two parallel edges, so the scans pin one component of the offset and leave the other
 free: every offset on a line along (0.72, 0.70) classifies all 52 readings (30 slate, 22 paper)
 correctly over the +-40 mm searched. Across the edges the offset is -1 mm within +-2 mm (four
@@ -204,11 +206,78 @@ edge or a corner would settle it.
 Pictures in `~/octoburn-data/results/`: `slate_fused_points.png` (stereo heights, sensor points,
 outline), `slate_fused_fused.png`, `slate_fused_upper.png`, `slate_outline_ortho.png`.
 
+## Pass 3 results (2026-11-30: 15 mm thickness-sensor grid, offline)
+
+New data: `thickness_grid15.csv`, 304 readings on a 15 mm grid of head positions (X 95-320,
+Y 70-340), 139 on the slate, 165 on the paper, none in between. No ground-truth object yet:
+everything below is agreement between two independent methods.
+
+**Dot offset, pinned in 2-D.** The grid crosses both long edges, the low-Y short edge and (just
+inside the photos) the far short edge, so the slate / paper classes pin both axes. Against the
+ortho-photo outline the count of wrongly classed readings is 0 of 304 for dx -3.75 to -2.25,
+dy -1.0 to +0.25, at most 1 for dx -5 to -1, dy -4 to +0.5; against the ideal 310 x 112
+rectangle 0 for dx -4.5 to +2, dy -4 to +2.25; against stereo's own trusted cells (179 readings
+comparable) 0 at the same place. At pass 2's (-15, -16) it is 12, at (0, 0) 2. Adopted:
+**a sensor reading at head (X, Y) describes the surface at map (X - 3, Y - 1), +-2 mm in each
+axis** (along the slab -3, range -5.5 to +2.5; across +1, range -1 to +2.6: the short edges are
+crossed by only 6 to 7 readings each). With the two line scans added, 1 of 356 is wrong (head
+(200, 270), under 1 mm from the edge). The map frame is the camera model's B frame, which rests
+on the unverified t = (-6, 0.6): relative to the true head XY the offset carries that unknown
+too; relative to the camera's own axis it is (+3, -1.6). Heights cannot refine it: red dot minus
+stereo on the slate scatters 0.3 to 0.5 mm at every offset within +-8 mm, which is also why
+pass 2's height clue pointed the wrong way.
+
+**Red dot against stereo over the grid** (offset (-3, -1), sheet slope out of both):
+- paper, 162 of 165 readings with trusted stereo: red - stereo = +0.14 mm median (the sensor's
+  zero in this run; 0.24 in the line-scan run), SD 0.20 (robust 0.18). A plane through the
+  difference tilts -0.06 +-0.02 / -0.04 +-0.02 mm per 100 mm (X / Y): 0.1 to 0.15 mm across the
+  sheet, no visible pattern (`slate_pass3_paper_diff.png`).
+- The raw paper SD of 0.52 mm is mostly the sheet's slope: the red dot's own plane is
+  -0.24 / +0.38 mm per 100 mm against sheet_calib's -0.23 / +0.33 from photos. About that plane
+  0.25 mm is left, stereo at the same spots has 0.20, and the two correlate at 0.63: a good part
+  is real paper / bed shape seen by both. The scan ran serpentine in Y, so drift would be a Y
+  trend in the difference: it is -0.04 mm per 100 mm, at most 0.12 mm over the 25 minutes.
+- slate, 37 of 139 readings with trusted stereo within 3 mm: red - stereo = +0.13 mm median
+  after the zero, SD 0.40 (robust 0.31), -0.4 to +1.2. Looser than pass 2's 0.16 on 9 readings
+  (taken 19 mm from where they were thought to be): on a riven top stereo's trusted cells are
+  pits and edges, the dot reads the face beside them.
+
+**Fusion** (`fusion.fuse` now interpolates blind cells of an object between samples: the
+nearest-sample grid averaged over a disc as wide as the distance to the nearest sample, not
+across height steps over 3 mm; the bound and sigma are unchanged by it). Three stereo sets,
+three CSVs (356 points), offset (-3, -1), region as before:
+- anchor on 237 points, zero 0.16 mm, robust SD 0.21. One zero for two sensor runs that differ
+  by 0.1 mm.
+- Slate inside the region (299 cm2 by the photo outline, 86 % of the full slab; the rest is off
+  the paper or the photos): every cell has a fused height; 15 % measured by stereo, the rest
+  interpolated, median 3.6 mm and at most 10.5 mm from a measurement.
+- Top above the paper: median 11.2 mm, 2nd to 98th percentile 10.1 to 12.8, highest sample 13.1.
+  A plane through it tilts 0.5 mm over the 310 mm length and 0.3 mm over the 112 mm width and
+  leaves 0.73 mm SD (-2.3 to +1.7): not a wedge. The shape is a broad hump, 12.4 mm about 40 mm
+  toward the low-Y end from the middle, 10.6 to 10.7 on either side, 11.5 at the far end
+  (riven slate). One static scan cannot show rocking.
+- Neighbouring slate readings 15 mm apart differ by 0.25 mm (median), 1.26 at most; a reading
+  stands at most 0.74 mm above the mean of its four neighbours.
+- Bound over the slate and highest in the region: **15.7 mm above the paper** = 13.10 (highest
+  sample) + 0.48 (3 x 0.16) + 2.09 (relief: highest minus median sample). Paper: 0.66 mm (median).
+  98.3 % of the region bounded; unbounded is the 4 mm rim where the slate leaves the region and
+  two 1 cm2 blind patches at the right edge. The Z 54 statement of pass 2 stands, with the same
+  conditions; the relief margin is now about three times the largest step seen between
+  neighbouring readings.
+
+Pictures in `~/octoburn-data/results/`: `slate_pass3_fused.png` (fused heights, sensor points),
+`slate_pass3_upper.png`, `slate_pass3_points.png`, `slate_pass3_paper_diff.png`.
+
 Limits and next steps:
+- The dot offset is good to +-2 mm on one object in one run; a scan in 2 to 3 mm steps across
+  two perpendicular edges would bring it under 1 mm. It is still relative to the map, not the head.
+- A paper-height reading inside an object's (too big) outline stays a sample of that object:
+  harmless for the bound, but `locate` should take such readings, and the ortho photo, to trim
+  the outline.
+- `fuse` anchors all CSVs with one zero; runs should be anchored one by one.
 - Stereo will not map a dark smooth top at any height tried; a sparse sensor grid over the object
   (not two lines) is the practical fix, planned from `locate`'s outline.
-- The dot offset needs a scan across a corner or a short edge; then `--dot-offset` becomes a
-  stored calibration value.
+- `--dot-offset` (-3, -1) should become a stored calibration value.
 - `locate` should use the ortho photo for the outline and the height map for the top.
 - `safe_descent.py` (ARCHITECTURE section 3) should take `fusion`'s `upper` and add the hood
   geometry; nothing here moves the head.
@@ -226,11 +295,11 @@ Limits and next steps:
 
 **Touchscreen thickness sensor.** The 10W module's own red-dot measurement, called through the
 touchscreen's API; it does not use the head camera's photos, so it is independent of stereo.
-- Input x, y are **machine head coordinates**. The dot lands at head + (-15, -16) mm (+-5 along
-  the 44 degree diagonal, +-2 across; see pass 2).
+- Input x, y are **machine head coordinates**. The dot lands at head + (-3, -1) mm in the stereo
+  map's frame (+-2 mm in each axis; see pass 3).
 - It measures from **machine Z 170** (the head goes there) and takes about **4.5 s per point**.
 - It returns thickness relative to its calibrated bed zero: 0.24 mm below the paper in the
-  2026-11-29 run. The owner's notes: repeats to 0.05 mm without moving, 0.1 to 0.16 mm after a
+  2026-11-29 line scans, 0.14 mm in the 15 mm grid run. The owner's notes: repeats to 0.05 mm without moving, 0.1 to 0.16 mm after a
   move, and the zero can drift up to 0.6 mm between runs, so anchor every run on a few bed points
   (`fusion.fuse` does).
 - No reading (`None`) on an edge or a step; about -75 / -97 mm when the dot falls past the bed
