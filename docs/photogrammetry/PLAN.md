@@ -203,7 +203,7 @@ edge or a corner would settle it.
   itself (Z 49 to 51) brings its high parts up to 5 mm inside the focal stand-off; whether that
   clears depends on how far the hood reaches below the focal plane, which is not known here.
 
-Pictures in `~/octoburn-data/results/`: `slate_fused_points.png` (stereo heights, sensor points,
+Pictures in `~/src/octoburn-data/results/`: `slate_fused_points.png` (stereo heights, sensor points,
 outline), `slate_fused_fused.png`, `slate_fused_upper.png`, `slate_outline_ortho.png`.
 
 ## Pass 3 results (2026-11-30: 15 mm thickness-sensor grid, offline)
@@ -265,7 +265,7 @@ three CSVs (356 points), offset (-3, -1), region as before:
   conditions; the relief margin is now about three times the largest step seen between
   neighbouring readings.
 
-Pictures in `~/octoburn-data/results/`: `slate_pass3_fused.png` (fused heights, sensor points),
+Pictures in `~/src/octoburn-data/results/`: `slate_pass3_fused.png` (fused heights, sensor points),
 `slate_pass3_upper.png`, `slate_pass3_points.png`, `slate_pass3_paper_diff.png`.
 
 Limits and next steps:
