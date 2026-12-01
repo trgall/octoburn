@@ -190,7 +190,9 @@ def test_one_photo_is_not_stereo():
 
 
 # -- the real slate photos (2026-11-29), if they are on this machine ---------------------------
-DATA = os.path.expanduser("~/octoburn-data")
+# The recorded photo sets are not in the repository: OCTOBURN_DATA, or octoburn-data beside the clone.
+DATA = os.environ.get("OCTOBURN_DATA") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "octoburn-data")
 SET = os.path.join(DATA, "sets", "2026-11-29_slate_paper_z200")
 MODEL = os.path.join(DATA, "results", "camera_model.json")
 
