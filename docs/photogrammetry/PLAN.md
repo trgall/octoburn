@@ -290,14 +290,19 @@ A 12 x 12 in polished, engraved granite tile, 9.8 to 10.0 mm by caliper, laid on
 of the slate. One set of 30 photos at Z 200 (same poses as pass 1) and a 30 mm thickness-sensor grid,
 using the camera model fitted on 2026-11-29 unchanged.
 
-- Stereo trusts 62 % of the map (slate: about 15 %). Median over the tile 9.89 mm above the paper
+- Stereo trusts 62 % of the map (slate: about 15 %). Median over the tile 9.95 mm above the paper
   plane, against 9.8 to 10.0 expected.
-- The map is tilted: 9.3 mm at front right to 10.7 mm at back left (-0.37 mm per 100 mm in X,
-  +0.40 in Y). Residual about the fitted plane is 0.11 mm SD. Not yet attributed: the tile may sit
-  tilted, or the model's reference plane (fitted to the paper before it was disturbed) is off.
-  Check next with the tile removed and the bare paper re-photographed.
+- Corrected 2026-12-01: the tilt first reported here (9.3 to 10.7 mm, -0.37 mm per 100 mm in X,
+  +0.40 in Y) was read from the raw height, which is relative to the machine's XY travel and so
+  still holds the bed's own tilt. Above the paper plane the tile reads 9.74 mm at front right to
+  10.36 mm at back left (-0.14 mm per 100 mm in X, +0.08 in Y), a clean plane with 0.11 mm SD about
+  it. The remaining 0.6 mm is not attributed: the paper reference was fitted the day before and
+  the paper is not flat (0.14 to 0.25 mm SD about its own plane), and the tile's own thickness
+  varies by 0.2 mm. Camera tilt, focal length, distortion and photo-tile steps were tested and
+  ruled out. Lesson: take the reference surface in the same session as the object, and subtract
+  the reference map, not only its plane.
 - The thickness sensor failed on the polished surface: 97 of 110 points gave no reading and 9 gave
-  about -75 mm. The 4 plausible readings were 10.3 to 10.6 mm. A provider for this sensor must
+  about -75 mm. The 4 plausible readings, all in one corner, were 9.75 to 10.13 mm above the paper. A provider for this sensor must
   reject out-of-range values, and it cannot be the fallback for polished stone.
 
 ## Height sources on this machine
