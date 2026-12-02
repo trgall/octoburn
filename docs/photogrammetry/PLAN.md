@@ -98,6 +98,21 @@ Each milestone ends in something testable; hardware steps need Tim at the machin
 - [ ] **M6 Machine validation.** Burn-test: crosses placed from the ortho image land within
       0.3 mm on objects of three heights. Record results in this folder.
 - [ ] **M7 Upstream.** Issue, then PRs in order M3, M2, M4, M5, each with docs.
+- [ ] **M8 Marker detection for printed sheets (next).** A pure module that finds ArUco markers
+      (`DICT_4X4_250`) in close photos and returns each marker's corners in LightBurn mm, and one
+      API command that plans a close photo over each marker (from one high photo), takes them and
+      returns the corners. netcut's `register.py` does the rest. Proven offline on 2026-12-01
+      with scripts outside the plugin: burned crosses within 0.12 mm of target, and two nets
+      registered at 0.13 and 0.18 mm rms and cut. To settle in the design: a marker the head
+      cannot centre the camera on (right-hand edge of the bed), the paper's thickness, and a
+      refusal when the fit residual or the print scale is out of range.
+- [ ] **M9 Resume a stopped job (after M8).** A long burn that ends in an alarm (a disarm, the
+      door, a link fault) has to be re-sent whole today. The bridge sees every line, so it can
+      record how far a job got and, when the same job is sent again, pass over the part already
+      burned with the beam off. Needs a design first: how a job is recognised as the same one
+      (a hash of its lines), where the record lives so it survives a restart, a re-home and a
+      position check before it resumes, a few lines of overlap at the seam, and never resuming
+      without an explicit choice in OctoPrint. Wanted for engraves of several hours.
 
 ## Open questions
 
