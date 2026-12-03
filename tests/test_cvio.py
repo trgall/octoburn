@@ -50,6 +50,38 @@ def test_a_photo_without_the_board_finds_nothing():
     assert ids == [] and px.shape == (0, 2)
 
 
+def test_aruco_markers_are_found_at_their_corners_in_their_own_order():
+    import cv2
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_250)
+    page = np.full((600, 800), 255, np.uint8)
+    page[100:340, 80:320] = cv2.aruco.generateImageMarker(dictionary, 17, 240)
+    page[300:480, 500:680] = np.rot90(cv2.aruco.generateImageMarker(dictionary, 203, 180))   # a quarter turn left
+    ids, px = cvio.detect_aruco(cvio.blur(page, 1.0))
+    assert sorted(ids) == [17, 203] and px.shape == (2, 4, 2)
+    found = dict(zip(ids, px))
+    # pixel-centre convention: the edge between pixel 79 and pixel 80 is at 79.5
+    assert np.abs(found[17] - [[79.5, 99.5], [319.5, 99.5], [319.5, 339.5], [79.5, 339.5]]).max() < 0.1
+    assert np.abs(found[203] - [[499.5, 479.5], [499.5, 299.5], [679.5, 299.5], [679.5, 479.5]]).max() < 0.1
+    assert cvio.detect_aruco(np.dstack([page] * 3))[0] == ids                   # a colour photo too
+
+
+def test_a_marker_too_small_to_follow_its_sides_is_still_found():
+    import cv2
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_250)
+    page = np.full((600, 800), 255, np.uint8)
+    page[100:340, 80:320] = cv2.aruco.generateImageMarker(dictionary, 17, 240)
+    tiny = cv2.resize(page, (53, 40), interpolation=cv2.INTER_AREA)          # the marker 16 px across
+    ids, px = cvio.detect_aruco(tiny)
+    assert ids == [17] and np.abs(px[0] - [[4.8, 6.1], [20.7, 6.1], [20.7, 22.0], [4.8, 22.0]]).max() < 0.5
+
+
+def test_a_photo_without_markers_or_an_unknown_dictionary():
+    ids, px = cvio.detect_aruco(np.full((1280, 1024), 200, np.uint8))
+    assert ids == [] and px.shape == (0, 4, 2)
+    with pytest.raises(cvio.CloseupError, match="unknown ArUco dictionary"):
+        cvio.detect_aruco(np.full((64, 64), 200, np.uint8), "DICT_NONE")
+
+
 def _cross(centre, px_mm, size=(400, 400), ink=60):
     import cv2
     s = 16

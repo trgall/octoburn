@@ -103,6 +103,94 @@ def detect_charuco(img, spec):
     return [int(i) for i in ids.ravel()], corners.reshape(-1, 2).astype(float)
 
 
+def detect_aruco(img, dictionary="DICT_4X4_250"):
+    """(ids, px (N, 4, 2)) of the single ArUco markers of a predefined dictionary found in a photo,
+    corners to a fraction of a pixel and in ArUco's order (the marker's own top-left, top-right,
+    bottom-right, bottom-left as printed); ([], empty) if none.
+
+    Each corner is where the straight lines along two of the marker's sides cross (_edge_corners).
+    A corner refined on its own (cornerSubPix, or the detector's own refinements) lands inside
+    the black square, because a blurred corner is rounded: on the head camera's photos that made
+    16 mm markers read 15.8 (2026-12-03). cornerSubPix is kept for a marker whose sides cannot
+    be followed."""
+    np, cv2 = _np(), _cv()
+    code = getattr(cv2.aruco, str(dictionary), None) if str(dictionary).startswith("DICT_") else None
+    if not isinstance(code, int):
+        raise CloseupError("unknown ArUco dictionary %r (for example DICT_4X4_250)" % (dictionary,))
+    g = gray(img)
+    g8 = np.ascontiguousarray(np.clip(g, 0, 255).astype(np.uint8))
+    detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(code), cv2.aruco.DetectorParameters())
+    corners, ids, _ = detector.detectMarkers(g8)
+    if ids is None or len(ids) == 0:
+        return [], np.zeros((0, 4, 2))
+    cells = detector.getDictionary().markerSize + 2          # across the marker, with its black border
+    stop = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 40, 0.01)
+    px = []
+    for c in corners:
+        rough = np.asarray(c, float).reshape(4, 2)
+        fine = _edge_corners(g, rough, cells)
+        if fine is None:
+            fine = cv2.cornerSubPix(g8, rough.astype(np.float32).reshape(-1, 1, 2), (3, 3), (-1, -1), stop)
+        px.append(np.asarray(fine, float).reshape(4, 2))
+    return [int(i) for i in np.asarray(ids).ravel()], np.asarray(px, float)
+
+
+def _edge_corners(g, quad, cells=6, passes=2):
+    """The corners (4, 2) of a dark square on a light ground, from its rough corners: each side's
+    edge is found on lines across it, a straight line is fitted to each side, and neighbouring
+    lines are crossed. None if a side cannot be followed (off the photo, no contrast).
+
+    The edge on a line across a side is where the step would be if it were sharp: the brightness
+    lost to the blur on the light side equals that gained on the dark side (the mean of the
+    brightness gradient's position). That does not move when the blur is lopsided, as it is on
+    the real photos (a long tail on the paper side), where the steepest point lies inside the
+    square. The lines stay 0.12 of a side clear of the corners, reach 0.4 of a cell (at most
+    5 px) into the black border and half a cell out onto the paper."""
+    np, cv2 = _np(), _cv()
+    quad = np.asarray(quad, float)
+    start = quad
+    for _ in range(passes):
+        centre, lines = quad.mean(0), []
+        for k in range(4):
+            a, b = quad[k], quad[(k + 1) % 4]
+            length = float(np.hypot(*(b - a)))
+            if length < 3.0 * cells:                         # under 3 px a cell: nothing to follow
+                return None
+            along = (b - a) / length
+            out = np.array([along[1], -along[0]])
+            if out.dot((a + b) / 2.0 - centre) < 0:
+                out = -out
+            cell = length / cells
+            s = np.arange(0.12 * length, 0.88 * length, 1.0)
+            r = np.arange(-min(0.4 * cell, 5.0), 0.5 * cell + 0.01, 0.5)
+            at = a + s[:, None, None] * along + r[None, :, None] * out
+            profile = cv2.remap(g, at[..., 0].astype(np.float32), at[..., 1].astype(np.float32),
+                                cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            step = np.diff(profile, axis=1)                  # dark inside to light outside: positive
+            rise = step.sum(1)
+            good = rise > 0.3 * np.median(rise)
+            if np.median(rise) <= 0 or good.sum() < 6:
+                return None
+            edge = (step[good] * (r[:-1] + r[1:]) / 2.0).sum(1) / rise[good]
+            spread = np.abs(edge - np.median(edge))
+            keep = spread <= 2.5 * 1.4826 * np.median(spread) + 0.05      # a speck or a fold on the side
+            points = (a + s[good][:, None] * along + edge[:, None] * out)[keep]
+            mean = points.mean(0)
+            lines.append((mean, np.linalg.svd(points - mean)[2][0]))
+        new = []
+        for k in range(4):
+            (m1, d1), (m2, d2) = lines[k - 1], lines[k]
+            if abs(d1[0] * d2[1] - d1[1] * d2[0]) < 0.2:     # neighbouring sides nearly parallel
+                return None
+            u = np.linalg.solve(np.column_stack([d1, -d2]), m2 - m1)
+            new.append(m1 + u[0] * d1)
+        quad = np.array(new)
+    side = np.linalg.norm(start - np.roll(start, -1, axis=0), axis=1).min()
+    if not np.isfinite(quad).all() or np.abs(quad - start).max() > 0.5 * side / cells:
+        return None
+    return quad
+
+
 def board_page(spec, dpi=600, page_mm=(210.0, 297.0)):
     """A printable A4 page (PNG) with the board centred at its true size when printed at dpi,
     100 %, and a caption saying so."""
