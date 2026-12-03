@@ -146,6 +146,7 @@ $(function () {
         self.closeupMessage = ko.observable("");
         self.closeupCalibClear = ko.observable(false);
         self.closeupCalibMessage = ko.observable("");
+        self.markersMessage = ko.observable("");
         var closeupDrag = null;
         self.rotary = ko.observable(null);
         self.handPointer = ko.observable(null);
@@ -1251,6 +1252,32 @@ $(function () {
                 .fail(fail(self.burnMessage));
         };
 
+        // -- printed markers on a sheet (markers_find) ------------------------------
+        self.markersInfo = ko.pureComputed(function () {
+            return (self.closeupInfo() || {}).markers || null;
+        });
+        self.markersText = ko.pureComputed(function () {
+            var m = self.markersInfo();
+            if (!m) return "No search yet.";
+            return (m.time ? new Date(m.time * 1000).toLocaleString() + ". " : "") + (m.message || "");
+        });
+        self.markersSeenUrl = ko.pureComputed(function () {
+            var m = self.markersInfo();
+            return m && m.seen && m.session ? "plugin/laserheightprobe/markers/" + m.session + "/seen.json" : "";
+        });
+        self.markersFind = function () {
+            self.markersMessage("");
+            var ask = {z: 150, paper_h: 0.1, size: 16};
+            command("markers_find", $.extend({dry: true}, ask)).done(function (plan) {
+                if (!window.confirm("Find the sheet's markers? The head takes a photo from Z" + plan.overview[2].toFixed(0) +
+                                    ", then crosses the bed at Z" + plan.z.toFixed(0) + " for a photo over each marker (laser off). " +
+                                    "Is the bed clear, with nothing on it more than " + plan.clear_height + " mm high?")) return;
+                command("markers_find", $.extend({clear: true}, ask)).done(function () {
+                    self.markersMessage("Started; the head comes back up at the end.");
+                }).fail(fail(self.markersMessage));
+            }).fail(fail(self.markersMessage));
+        };
+
         self.closeupCalibInfo = ko.pureComputed(function () {
             return (self.closeupInfo() || {}).calib || {};
         });
@@ -1413,7 +1440,8 @@ $(function () {
         }
         self.uiRunTitle = ko.pureComputed(function () {
             var names = {calibrate: "Calibration touch", closeup: "Close-up", rotary: "Measuring the rotary object",
-                         probe: "Measuring the points", here: "Probe here", tap: "Tap test", dot: "Red dot"};
+                         probe: "Measuring the points", here: "Probe here", tap: "Tap test", dot: "Red dot",
+                         markers: "Finding the markers"};
             return names[self.mode()] || "Working";
         });
         self.uiArmed = ko.pureComputed(function () { return !!(self.bridge() || {}).laser_seconds_left; });

@@ -103,6 +103,15 @@ def detect_charuco(img, spec):
     return [int(i) for i in ids.ravel()], corners.reshape(-1, 2).astype(float)
 
 
+def aruco_dictionary(name):
+    """OpenCV's predefined ArUco dictionary of that name (DICT_4X4_250, ...), or CloseupError."""
+    cv2 = _cv()
+    code = getattr(cv2.aruco, str(name), None) if str(name).startswith("DICT_") else None
+    if not isinstance(code, int):
+        raise CloseupError("unknown ArUco dictionary %r (for example DICT_4X4_250)" % (name,))
+    return cv2.aruco.getPredefinedDictionary(code)
+
+
 def detect_aruco(img, dictionary="DICT_4X4_250"):
     """(ids, px (N, 4, 2)) of the single ArUco markers of a predefined dictionary found in a photo,
     corners to a fraction of a pixel and in ArUco's order (the marker's own top-left, top-right,
@@ -114,12 +123,9 @@ def detect_aruco(img, dictionary="DICT_4X4_250"):
     16 mm markers read 15.8 (2026-12-03). cornerSubPix is kept for a marker whose sides cannot
     be followed."""
     np, cv2 = _np(), _cv()
-    code = getattr(cv2.aruco, str(dictionary), None) if str(dictionary).startswith("DICT_") else None
-    if not isinstance(code, int):
-        raise CloseupError("unknown ArUco dictionary %r (for example DICT_4X4_250)" % (dictionary,))
     g = gray(img)
     g8 = np.ascontiguousarray(np.clip(g, 0, 255).astype(np.uint8))
-    detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(code), cv2.aruco.DetectorParameters())
+    detector = cv2.aruco.ArucoDetector(aruco_dictionary(dictionary), cv2.aruco.DetectorParameters())
     corners, ids, _ = detector.detectMarkers(g8)
     if ids is None or len(ids) == 0:
         return [], np.zeros((0, 4, 2))

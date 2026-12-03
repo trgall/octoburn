@@ -299,6 +299,8 @@ class LaserHeightProbePlugin(
         "closeup_calib_mark": "PROBE",
         "closeup_calib_tie": "PROBE",
         "closeup_calib_accept": "PROBE",
+        "markers_find": "PROBE",
+        "markers_last": "VIEW",
         "bedcam_calibrate": "PROBE",
         "rotary": "PROBE",
         "rotary_check": "PROBE",
@@ -2274,6 +2276,7 @@ class LaserHeightProbePlugin(
             model=None if model is None else dict(created=model.created, z_range=list(model.z_range or []),
                                                   residuals=model.residuals, t=list(model.t)),
             last=self._closeup_last, request=self._closeup_request, calib=self._calib_status(),
+            markers=self._markers_status(),
             base=str(self._config().get("closeup_base") or "headcam"),
             bedcam=self._bedcam_summary(self._bedcam_model()))
 
@@ -2943,6 +2946,104 @@ class LaserHeightProbePlugin(
         b = hm["base"]
         return compositor.surface_from_map(hm["nodes"], hm["start"], hm["spacing"],
                                            (b["machine_x"] - b["x"], b["machine_y"] - b["y"]))
+
+    # -- printed markers on the bed (markers.py, markers_job.py) ---------------------------------
+    def _markers_path(self, session, name=""):
+        if not re.match(r"^[0-9_-]+$", str(session)):
+            raise ValueError("bad marker session %r" % session)
+        return os.path.join(CLOSEUP_DIR, "markers", session, name)
+
+    def _markers_newest(self):
+        """The newest marker search's report (report.json), or None."""
+        try:
+            names = sorted(os.listdir(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, "markers")), reverse=True)
+        except OSError:
+            return None
+        for name in names:
+            report = self._read_json(self._markers_path(name, "report.json")) if re.match(r"^[0-9_-]+$", name) else None
+            if report:
+                return report
+        return None
+
+    def _markers_status(self):
+        from . import markers_job
+        return markers_job.summary(self._markers_newest())
+
+    def _api_markers_last(self, data):
+        """The newest marker search: its report, and seen (netcut's file) when it was not refused."""
+        report = self._markers_newest()
+        if report is None:
+            raise ValueError("no marker search has been done yet")
+        return dict(report=report, seen=self._read_json(self._markers_path(report["session"], "seen.json")))
+
+    @octoprint.plugin.BlueprintPlugin.route("/markers/<session>/seen.json", methods=["GET"])
+    def markers_seen(self, session):
+        """A marker search's corners in netcut's format, as a download. Needs the VIEW permission."""
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
+        try:
+            seen = self._read_json(self._markers_path(session, "seen.json"))
+        except ValueError:
+            seen = None
+        if seen is None:
+            return flask.abort(404)
+        return flask.Response(json.dumps(seen), mimetype="application/json",
+                              headers={"Content-Disposition": "attachment; filename=seen.json"})
+
+    def _api_markers_find(self, data):
+        """Find the printed ArUco markers on the bed (in the background): a high photo to locate
+        them, a close one over each, then their corners in LightBurn mm, checked (markers_job.py).
+        The head crosses the bed at the close height, so the caller must say the bed is clear
+        (clear: true) of anything taller than clear_height; dry: true only returns that height
+        and moves nothing."""
+        from . import markers_job
+        args = markers_job.arguments(data)
+        config, model, ctx = self._closeup_setup()
+        overview = (config["headcam_x"], config["headcam_y"], config["headcam_z"])
+        clear_height = markers_job.clear_height(args["z"], ctx["hood_touch_z"], ctx["min_clearance"])
+        if (data or {}).get("dry") is True:
+            return dict(started=False, clear_height=clear_height, z=args["z"], overview=list(overview))
+        if (data or {}).get("clear") is not True:
+            raise ValueError("the head crosses the bed at Z%.0f: say the bed is clear (clear: true), with nothing "
+                             "on it more than %d mm high" % (args["z"], clear_height))
+        self._closeup_settle(config, ctx)
+        session = time.strftime("%Y%m%d-%H%M%S")
+        url, mesh = config["headcam_url"], self._mesh_loaded()
+
+        def save(name, content):
+            keep = self._write_bytes if isinstance(content, bytes) else self._save_json
+            keep(self._markers_path(session, name), content)
+
+        def capture(x, y, z, sleep):
+            return headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"], sleep=sleep)
+
+        finder = markers_job.Finder(model, args, ctx["o"], ctx["limits"], ctx["d_bed"], overview, save, session,
+                                    lift=self._calib_lift(dict(mesh=mesh)), approach=config["closeup_approach_mm"],
+                                    info=dict(flat_bed_z=config["flat_bed_z"], mesh=mesh))
+        plan = dict(tiles=finder.tiles, head_z=args["z"],
+                    travel_z=max(float(ctx["current"][2]), closeup_plan.TRAVEL_FLOOR, overview[2]))
+        with self._lock:
+            if self._running():
+                raise ValueError("a job is already running")
+            self._bridge_disarm("a marker search started")
+            self._progress = None
+            self._last_error = None
+            self._on_message(dict(type="started", mode="markers",
+                                  message="Markers: looking from Z%.0f, then close photos at Z%.0f, session %s."
+                                  % (overview[2], args["z"], session)))
+            self._hold(True)
+            if self._grbl is not None:
+                self._grbl.lock_out("photographing the markers")
+            try:
+                self._job = _CloseupThread(self, self._bridge, capture, finder.relay(self._on_message), plan,
+                                           finder.store, finder.finish,
+                                           dict(z_feed=config["z_feed"], xy_feed=config["xy_feed"], approach_mm=config["closeup_approach_mm"]),
+                                           mode="markers", logger=self._logger)
+                self._job.start()
+            except Exception:
+                self._closeup_finished()
+                raise
+        return dict(started=True, session=session, z=args["z"], clear_height=clear_height)
 
     def _calib_lift(self, info):
         """How far the firmware lifted the head at each photo: the map's value there while it was
@@ -4712,6 +4813,10 @@ class LaserHeightProbePlugin(
                 seam = (result.get("qa") or {}).get("seam_mm")
                 text = "%s%s" % (payload.get("message"),
                                  " Tiles agree within %.2f mm." % seam if seam is not None else "")
+        elif payload.get("mode") == "markers" and kind in ("done", "failed"):
+            if kind == "failed":
+                self._last_error = payload.get("message")
+                text = "Markers failed: %s" % payload.get("message")
         elif kind == "done":
             text = "Done: %d points measured." % len((result or {}).get("points") or [])
         elif kind == "failed":

@@ -292,6 +292,17 @@
     </div>
 
     <div class="lhp-card">
+      <h5><i class="fas fa-qrcode"></i> Sheet markers</h5>
+      <div class="lhp-actions">
+        <button class="btn" data-bind="click: markersFind, enable: canProbe() && printerReady() && !running() && closeupInfo().model"
+                title="Printed ArUco markers (4x4, 16 mm) on a flat sheet: one photo from high up to find them, then one over each from Z150; their corners in LightBurn mm (laser off)"><i class="fas fa-search"></i> Find sheet markers</button>
+        <a class="btn" data-bind="attr: {href: markersSeenUrl}, visible: markersSeenUrl" download="seen.json"><i class="fas fa-download"></i> seen.json</a>
+      </div>
+      <p class="muted lhp-small" data-bind="text: markersText"></p>
+      <p class="lhp-msg" data-bind="text: markersMessage, visible: markersMessage"></p>
+    </div>
+
+    <div class="lhp-card">
       <h5><i class="fas fa-video"></i> In LightBurn</h5>
       <p class="lhp-small">Add a network camera with this address, or use the "10W close-up" camera already set up:</p>
       <div class="lhp-url">
