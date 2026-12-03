@@ -1832,3 +1832,119 @@ def test_the_link_guard_fakes_a_lost_ok_and_its_stop_resets_the_bridge_with_the_
     assert p._printer.fake_acks == 2 and "M5" in p._printer.sent_commands
     assert [k for _, k in p._link.events] == ["fake_ack", "stop"]
     assert p._grbl.state() == "Alarm"                         # LightBurn's next line is refused: its job ends
+
+
+# -- a disarm in the middle of a LightBurn job ends that job ---------------------------------------
+
+class LiveSender(BridgeSender):
+    """A pretend printer that writes each counted line at once, so the bridge's queue drains."""
+    bridge = None
+
+    def send(self, lines, counted, gen=None):
+        BridgeSender.send(self, lines, counted, gen)
+        for l in lines:
+            if counted:
+                self.bridge.on_sent(l, gen)
+
+
+def flat_bridge(module, tmp_path):
+    """The plugin with a flat bridge mode on the 10W, armed, and LightBurn's session on it."""
+    from lhp_pkg import grbl_bridge
+    import time as _t
+    rig = Rig()
+    rig.machine.rotary = False
+    p = make_plugin(module, rig, tmp_path)
+    sender = LiveSender()
+    p._grbl = sender.bridge = grbl_bridge.Bridge(sender)
+    p._settings.values["laser_modules"] = "10W = 5.75, 0, 0"
+    p._settings.values["selected_module"] = "10W"
+    p._here = dict(points=[dict(x=100.0, y=120.0, z=20.0, machine_z=20.0, time=_t.time())], datum=0)
+    p._printer.machine.security, p._printer.machine.roll = 0, 1
+    p._api_bridge_mode(dict(mode="flat"))
+    p._api_bridge_laser(dict(laser=True))
+    written = []
+    session = grbl_bridge.GrblSession(p._grbl, written.append)
+
+    def stream(lines):
+        replies = []
+        for l in lines:
+            replies.append(session.handle(l))
+            while p._grbl.pump():
+                pass
+        return replies
+    return p, sender, session, written, stream
+
+
+def moves(lines):
+    return [l for l, counted in lines if l.startswith("G0") or l.startswith("G1")]
+
+
+VECTOR_REST = ["G1 X80Y70S100", "G1 X50", "G0 X0Y0", "M5", "M2"]
+RASTER_REST = ["G1 X0.1S40", "G1 X0.1S0", "G0 Y0.1", "G1 X-0.1S60", "G90", "M5", "M2"]
+
+
+def test_a_disarm_in_the_middle_of_a_vector_job_ends_it_in_an_alarm(module, tmp_path):
+    """Disarm used to reset the bridge without an alarm: LightBurn streamed on, every remaining
+    line got ok (the reset had forgotten M4, so the burns read as travel) and the head ran the rest
+    of the job with the beam off. The job now ends as it does on a fault."""
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    head = ["(lhp head=10W mode=flat)", "G90", "M4 S0", "G0 X50Y60", "G1 X60S100F1200", "G1 Y70"]
+    assert stream(head) == ["ok"] * len(head)
+    assert any("S" in l for l in moves(sender.lines))            # it was burning
+    p._api_bridge_laser(dict(laser=False))
+    assert "M410" in sender.urgent_lines and sender.lines[-1] == ("M5", False)
+    stopped = len(sender.lines)
+    replies = stream(VECTOR_REST[:-2])
+    assert all("error:" in r and "disarmed" in r for r in replies)
+    stream(VECTOR_REST[-2:])
+    assert moves(sender.lines[stopped:]) == []                   # nothing moved after the stop
+    session.receive(b"?")
+    assert written[-1].startswith("<Alarm|")
+
+
+def test_a_disarm_in_the_middle_of_a_raster_job_ends_it_in_an_alarm(module, tmp_path):
+    """A raster streams relative moves with the power on each line: after the quiet reset they
+    were read as absolute, beam off, until one left the bed."""
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    head = ["(lhp head=10W mode=flat)", "G90", "M4 S0", "G0 X50Y60", "G91", "G1 X0.1S50F6000", "G1 X0.1S0",
+            "G1 X0.1S80"]
+    assert stream(head) == ["ok"] * len(head)
+    p._api_bridge_laser(dict(laser=False))
+    stopped = len(sender.lines)
+    replies = stream(RASTER_REST[:4])
+    assert all("error:" in r and "disarmed" in r for r in replies)
+    stream(RASTER_REST[4:])
+    assert moves(sender.lines[stopped:]) == []
+    assert p._grbl.status_report().startswith("<Alarm|")
+
+
+def test_a_disarm_with_no_job_in_progress_raises_no_alarm(module, tmp_path):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    p._api_bridge_laser(dict(laser=False))                       # idle: nothing to stop
+    assert p._grbl.error is None and sender.urgent_lines == []
+    assert p._grbl.status_report().startswith("<Idle|")
+    p._api_bridge_laser(dict(laser=True))
+    assert stream(["$J=G91 G21 X5 F3000"]) == ["ok"]             # a jog is not a job: stopped, as before
+    p._api_bridge_laser(dict(laser=False))
+    assert p._grbl.error is None and "M410" in sender.urgent_lines
+    p._api_bridge_laser(dict(laser=True))
+    job = ["(lhp head=10W mode=flat)", "G90", "M4 S0", "G0 X50Y60", "G1 X60S100F1200", "M5", "M2"]
+    assert stream(job) == ["ok"] * len(job)                      # a finished job, its last moves still running
+    p._grbl.busy_until = 0.0                                     # ... and now done
+    p._api_bridge_laser(dict(laser=False))
+    assert p._grbl.error is None
+
+
+def test_after_the_alarm_is_cleared_and_the_laser_armed_again_a_new_job_burns(module, tmp_path):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    job = ["(lhp head=10W mode=flat)", "G90", "M4 S0", "G0 X50Y60", "G1 X60S100F1200", "G1 Y70", "M5", "M2"]
+    stream(job[:5])
+    p._api_bridge_laser(dict(laser=False))
+    assert "error:" in stream(["G1 Y70"])[0]
+    p._api_bridge_laser(dict(laser=True))                        # arming does not clear the alarm
+    assert "error:" in stream(["G1 Y70"])[0]
+    session.receive(b"\x18")                                     # LightBurn's Stop does
+    assert p._grbl.status_report().startswith("<Idle|")
+    sent = len(sender.lines)
+    assert stream(job) == ["ok"] * len(job)
+    assert any("S" in l for l in moves(sender.lines[sent:]))     # burning again

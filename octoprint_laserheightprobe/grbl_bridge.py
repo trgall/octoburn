@@ -583,6 +583,22 @@ class Bridge(object):
             self.cond.notify_all()
         self._resync()
 
+    def disarmed(self, message):
+        """The laser was disarmed in OctoPrint. In the middle of a job that is a fault: a quiet reset
+        would forget M4 and G91 while LightBurn streams on, and the rest of the job would be accepted
+        and run as beam-off travel. A job is in progress while its marker is open (until its M2), or
+        while lines other than a jog are queued, being sent or still running. Returns whether a job
+        was ended; if not, nothing was touched (the caller resets a bridge that is merely busy)."""
+        with self.cond:
+            moving = self.queue or self.inflight or self.clock() < self.busy_until
+            if self.error or not (self.job is not None or (moving and not self.jogging)):
+                return False
+            self._pointer_off_locked()
+            self._alarm(message)
+            self.cond.notify_all()
+        self._resync()
+        return True
+
     def _alarm(self, message):
         """A refusal in the middle of a stream: whatever follows would be drawn from a position
         LightBurn did not mean, so stop, laser off, and refuse everything until a reset."""

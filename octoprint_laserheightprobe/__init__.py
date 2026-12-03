@@ -3244,11 +3244,17 @@ class LaserHeightProbePlugin(
             self._log_line("LightBurn bridge: LASER ARMED for %d min." % config["bridge_arm_minutes"])
         else:
             self._grbl.context.laser_until = None
-            busy = self._grbl.state() != "Idle"
-            if busy:
+            # a job in progress ends in an alarm, as on a fault: LightBurn's remaining lines are refused
+            # (after a quiet reset they were accepted and the head ran the rest of the job, beam off)
+            ended = self._grbl.disarmed("the laser was disarmed in OctoPrint in the middle of the job: it was "
+                                        "stopped, beam off. Arm again and start the job from the beginning")
+            busy = ended or self._grbl.state() != "Idle"
+            if busy and not ended:
                 # queued burn lines, and the firmware's last power, would keep the beam on: stop now
                 self._grbl.reset()
-            self._log_line("LightBurn bridge: laser disarmed%s." % (": the running job was stopped, beam off" if busy else ""))
+            self._log_line("LightBurn bridge: laser disarmed%s." % (
+                ": the job in progress was ended in an alarm, beam off" if ended
+                else ": the running job was stopped, beam off" if busy else ""))
         return dict(ok=True, laser=bool(data.get("laser")))
 
     def _keep_json(self, name, value):

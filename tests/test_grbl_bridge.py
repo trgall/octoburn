@@ -777,3 +777,36 @@ def test_a_job_with_a_marker_holds_its_arm_until_its_m2_even_if_the_queue_runs_d
     for l in ("(lhp mode=rotary)", "G90", "M4", "G0 X50A10"):
         session.handle(l)
     assert "expired" in session.handle("G1 X60S100F1200")   # the next job checks again
+
+
+def test_a_disarm_ends_a_job_in_progress_in_an_alarm_and_leaves_an_idle_bridge_alone():
+    ctx, clock = rotary()
+    c, sender, bridge, session, written = rig(ctx)
+    assert bridge.disarmed("disarmed") is False                # idle, no job: nothing to end
+    assert bridge.state() == "Idle" and sender.urgent_lines == []
+    session.handle("$J=G91 G21 X5 F3000")
+    assert bridge.state() == "Jog" and bridge.disarmed("disarmed") is False     # a jog is not a job
+    bridge.reset()
+    for l in ("G90", "M4", "G0 X50A10", "G1 X60S100F1200"):    # no marker: a job while its lines run
+        assert session.handle(l) == "ok"
+    while bridge.pump():
+        pass
+    assert bridge.state() == "Run" and bridge.disarmed("disarmed mid-job") is True
+    assert "M410" in sender.urgent_lines and sender.lines[-1] == ("M5", False)
+    assert bridge.status_report().startswith("<Alarm|")
+    assert "error:" in session.handle("G1 X70S100F1200") and "disarmed mid-job" in session.handle("G0 X0")
+    assert bridge.disarmed("again") is False and bridge.error == "disarmed mid-job"    # the alarm is kept
+    bridge.reset()                                             # LightBurn's Stop clears it
+    for l in ("(lhp mode=rotary)", "G90", "M4", "G0 X50A10", "G1 X60S100F1200"):
+        assert session.handle(l) == "ok"
+    while bridge.pump():
+        pass
+    c.t += 3600                                                # the queue ran dry, but the marked job is open
+    assert bridge.state() == "Idle" and bridge.disarmed("disarmed") is True
+    bridge.reset()
+    for l in ("(lhp mode=rotary)", "G90", "M4", "G0 X50A10", "G1 X60S100F1200", "M5", "M2"):
+        assert session.handle(l) == "ok"
+    while bridge.pump():
+        pass
+    c.t += 3600                                                # after its M2 and its last move: no job
+    assert bridge.disarmed("disarmed") is False and bridge.error is None
