@@ -1734,11 +1734,21 @@ class LaserHeightProbePlugin(
             self._stop_job("the enclosure door opened")
         if state == "open" and before != "open":
             ctx = self._grbl.context if self._grbl is not None else None
-            if ctx is not None and getattr(ctx, "laser_until", None):
+            armed = ctx is not None and bool(getattr(ctx, "laser_until", None))
+            if armed:
                 ctx.laser_until = None
-                self._log_line("Enclosure door opened: laser disarmed.")
+            # a LightBurn job in progress ends in an alarm, as on a Disarm: withdrawing the arm alone
+            # left the head running the job (and nothing at all if LightBurn had sent its last line).
+            # This is the serial reader's thread, so the position is read back on another one.
+            ended = ctx is not None and self._grbl.disarmed(
+                "the enclosure door opened in the middle of the job: it was stopped, beam off. Shut the door, "
+                "arm again and start the job from the beginning", wait=False)
+            if armed or ended:
+                self._log_line("Enclosure door opened: %s." % (
+                    "the job in progress was ended in an alarm, beam off" if ended else "laser disarmed"))
                 self._plugin_manager.send_plugin_message(self._identifier, dict(
-                    type="refused", message="The enclosure door opened: the laser is disarmed. Shut it and arm again."))
+                    type="refused", message="The enclosure door opened: %s. Shut it and arm again." % (
+                        "the job was stopped and the laser is disarmed" if ended else "the laser is disarmed")))
 
     def _door_check(self):
         """Refuse while the enclosure door is open (M1010). No enclosure: allowed."""

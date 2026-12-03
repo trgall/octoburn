@@ -1918,6 +1918,33 @@ def test_a_disarm_in_the_middle_of_a_raster_job_ends_it_in_an_alarm(module, tmp_
     assert p._grbl.status_report().startswith("<Alarm|")
 
 
+def test_the_door_opening_in_the_middle_of_a_job_ends_it_in_an_alarm(module, tmp_path):
+    """The door used only to withdraw the arm: the head ran on, and if LightBurn had already sent
+    its last line nothing ever raised an alarm."""
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    head = ["(lhp head=10W mode=flat)", "G90", "M4 S0", "G0 X50Y60", "G1 X60S100F1200", "G1 Y70"]
+    assert stream(head) == ["ok"] * len(head)
+    p._door = (0.0, "closed")
+    p.gcode_received(None, "laser limit: 10")
+    assert p._grbl.context.laser_until is None
+    assert "M410" in sender.urgent_lines and sender.lines[-1] == ("M5", False)
+    stopped = len(sender.lines)
+    replies = stream(VECTOR_REST[:-2])
+    assert all("error:" in r and "door opened" in r for r in replies)
+    stream(VECTOR_REST[-2:])
+    assert moves(sender.lines[stopped:]) == []
+    assert p._grbl.status_report().startswith("<Alarm|")
+
+
+def test_the_door_opening_on_an_idle_bridge_only_disarms(module, tmp_path):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    p._door = (0.0, "closed")
+    p.gcode_received(None, "laser limit: 10")
+    assert p._grbl.context.laser_until is None
+    assert p._grbl.error is None and sender.urgent_lines == []
+    assert p._grbl.status_report().startswith("<Idle|")
+
+
 def test_a_disarm_with_no_job_in_progress_raises_no_alarm(module, tmp_path):
     p, sender, session, written, stream = flat_bridge(module, tmp_path)
     p._api_bridge_laser(dict(laser=False))                       # idle: nothing to stop

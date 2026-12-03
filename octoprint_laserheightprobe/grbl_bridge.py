@@ -583,8 +583,9 @@ class Bridge(object):
             self.cond.notify_all()
         self._resync()
 
-    def disarmed(self, message):
-        """The laser was disarmed in OctoPrint. In the middle of a job that is a fault: a quiet reset
+    def disarmed(self, message, wait=True):
+        """The laser was disarmed in OctoPrint, or the door opened (wait=False: the caller is the serial
+        reader's thread, which cannot wait for the position report it would itself deliver). In the middle of a job that is a fault: a quiet reset
         would forget M4 and G91 while LightBurn streams on, and the rest of the job would be accepted
         and run as beam-off travel. A job is in progress while its marker is open (until its M2), or
         while lines other than a jog are queued, being sent or still running. Returns whether a job
@@ -596,7 +597,10 @@ class Bridge(object):
             self._pointer_off_locked()
             self._alarm(message)
             self.cond.notify_all()
-        self._resync()
+        if wait:
+            self._resync()
+        else:
+            threading.Thread(target=self._resync, name="grbl-bridge-resync", daemon=True).start()
         return True
 
     def _alarm(self, message):
