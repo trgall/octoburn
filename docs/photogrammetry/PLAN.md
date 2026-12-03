@@ -98,7 +98,10 @@ Each milestone ends in something testable; hardware steps need Tim at the machin
 - [ ] **M6 Machine validation.** Burn-test: crosses placed from the ortho image land within
       0.3 mm on objects of three heights. Record results in this folder.
 - [ ] **M7 Upstream.** Issue, then PRs in order M3, M2, M4, M5, each with docs.
-- [ ] **M8 Marker detection for printed sheets (next).** A pure module that finds ArUco markers
+- [~] **M8 Marker detection for printed sheets.** Built 2026-12-03, not yet run on the machine
+      from inside the plugin: `markers.py` (generic: any ids, sizes and layout), `markers_job.py`,
+      the commands `markers_find` / `markers_last` and a "Sheet markers" card. See "M8 results".
+      Original scope: A pure module that finds ArUco markers
       (`DICT_4X4_250`) in close photos and returns each marker's corners in LightBurn mm, and one
       API command that plans a close photo over each marker (from one high photo), takes them and
       returns the corners. netcut's `register.py` does the rest. Proven offline on 2026-12-01
@@ -343,3 +346,30 @@ touchscreen's API; it does not use the head camera's photos, so it is independen
 - **Side effect: calling it leaves the Snapmaker's stored work origin active**, on this machine
   work = machine + (-5.4, -5.7, -37.7). Anything that moves afterwards must use machine
   coordinates (G53) or reset the offset first.
+
+## M8 results (2026-12-03, offline on recorded photos)
+
+- Corners: `cornerSubPix` put every corner of a printed marker inside its black square (sides 1 to
+  3 % short at Z 110 to 150). `cvio.detect_aruco` now intersects straight lines fitted to the
+  marker's four sides (the edge on each sampling line is the gradient-weighted mean position; no
+  offset tuned to a size). On rendered photos the worst corner error fell from 0.035 to 0.003 mm.
+- A true-size print (one Letter page, four 16 mm markers, the sheet lying 15 degrees askew):
+
+  | Photos | Marker sides, mean (mm) | Fit to the layout, rms / max (mm) | Print scale x / y |
+  |---|---|---|---|
+  | Z 150, one per marker | 15.97 | 0.06 / 0.11 | 0.9997 / 1.0002 |
+  | Z 110, same poses | 15.98 | 0.08 / 0.14 | 0.9994 / 1.0002 |
+  | Z 330, two photos | 15.76 | 0.26 / 0.41 | 0.9998 / 0.9998 |
+
+  The 2026-12-01 tetrahedron print (0.6 % short in Y): 0.11 / 0.20 mm, scales 0.9988 / 0.9938.
+  High photos only locate the markers; they are never checked or reported.
+- The camera sits about 60 mm to -X of the beam, so a marker beyond about LightBurn X 260 cannot
+  be centred: the head is clamped at its limit and the marker is flagged with its distance from
+  the photo's centre (20 mm on this sheet), not refused.
+- Paper thickness is a parameter (0.1 mm by default): 0.1 mm of error moves a marker 40 mm
+  off-centre by 0.03 mm at Z 150.
+- Refused: a marker side or diagonal more than 2 % from nominal, a marker cut by the photo's
+  edge, and with a layout a fit over 0.3 mm rms or a print scale more than 2 % from true size.
+  The job also refuses to start until the caller says the bed is clear, because it crosses the
+  bed at the close height.
+- Still to do: the run on the machine, and netcut fetching the result.
