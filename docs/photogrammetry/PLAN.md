@@ -98,9 +98,9 @@ Each milestone ends in something testable; hardware steps need Tim at the machin
 - [ ] **M6 Machine validation.** Burn-test: crosses placed from the ortho image land within
       0.3 mm on objects of three heights. Record results in this folder.
 - [ ] **M7 Upstream.** Issue, then PRs in order M3, M2, M4, M5, each with docs.
-- [~] **M8 Marker detection for printed sheets.** Built 2026-12-03, not yet run on the machine
-      from inside the plugin: `markers.py` (generic: any ids, sizes and layout), `markers_job.py`,
-      the commands `markers_find` / `markers_last` and a "Sheet markers" card. See "M8 results".
+- [x] **M8 Marker detection for printed sheets.** Built and run on the machine 2026-12-03:
+      `markers.py` (generic: any ids, sizes and layout), `markers_job.py`, the commands
+      `markers_find` / `markers_last` and a "Sheet markers" card. See "M8 results".
       Original scope: A pure module that finds ArUco markers
       (`DICT_4X4_250`) in close photos and returns each marker's corners in LightBurn mm, and one
       API command that plans a close photo over each marker (from one high photo), takes them and
@@ -112,10 +112,9 @@ Each milestone ends in something testable; hardware steps need Tim at the machin
 - [ ] **M9 Resume a stopped job (after M8).** A long burn that ends in an alarm (a disarm, the
       door, a link fault) has to be re-sent whole today. The bridge sees every line, so it can
       record how far a job got and, when the same job is sent again, pass over the part already
-      burned with the beam off. Needs a design first: how a job is recognised as the same one
-      (a hash of its lines), where the record lives so it survives a restart, a re-home and a
-      position check before it resumes, a few lines of overlap at the seam, and never resuming
-      without an explicit choice in OctoPrint. Wanted for engraves of several hours.
+      burned with the beam off. Wanted for engraves of several hours. Design in "M9 design";
+      the first step (a disarm or an opening door in the middle of a job ends it in an alarm) is
+      done.
 
 ## Open questions
 
@@ -372,4 +371,47 @@ touchscreen's API; it does not use the head camera's photos, so it is independen
   edge, and with a layout a fit over 0.3 mm rms or a print scale more than 2 % from true size.
   The job also refuses to start until the caller says the bed is clear, because it crosses the
   bed at the close height.
-- Still to do: the run on the machine, and netcut fetching the result.
+- On the machine, from inside the plugin (two runs on the same sheet, about 85 s each): four
+  markers, 0.06 mm rms to the layout both times, print scale 0.9994 / 1.0002, the two runs within
+  0.024 mm at every corner. Against photos taken by hand that morning, with a home in between, a
+  constant shift of (+0.08, -0.03) mm. netcut reads the result with `register.py --markers-url`.
+- From Z 330 alone (one photo, registration compared with the close-up one over the sheet): cuts
+  0.35 to 0.40 mm away, 0.6 mm at worst. The markers are 125 to 200 mm from the image centre, where
+  the lens fit (0.95 px residual, 0.4 mm at this height) is the limit; the corners themselves
+  scatter 0.06 mm. A lift of the paper moves a marker there by 0.6 times the lift. Estimated best
+  with a calibration that covers the image edges at this height: 0.1 to 0.15 mm.
+
+## M9 design (2026-12-03; nothing built beyond step 0)
+
+What the bridge can know. It knows a line was sent, not that it was burned: the firmware holds
+up to about 32 moves in its planner. Progress is therefore a bracket: a floor about 40 moves
+behind the last line sent, moved forward only when the position read after the stop matches a
+recent target.
+
+- **The same job.** Lines are numbered from the job marker and a chained SHA-256 runs over them.
+  The digest is checked at the first burn line, at the resume line and at the last line that had
+  been sent. An edit beyond that last line cannot be detected, and the card says so. Any
+  mismatch: alarm, nothing moved.
+- **Where to resume.** A fully burned line is never burned again, vector or raster. The head
+  follows the unfinished line with the beam off as far as the part known to be burned (the floor),
+  then the beam comes on. The length burned twice is only the uncertainty of where it stopped.
+  No overlap by default (`resume_overlap` 0).
+- **The record.** `resume.json` in the plugin's data folder, written atomically by a plugin
+  thread at most every 5 s and at every stop: the last seams with their digests and the reader's
+  state, the sent index and the floor, the stop position, and a fingerprint (mode, module,
+  offsets, backlash, focus, whether the head was homed).
+- **Position.** A home is needed only when the position cannot be trusted: after a quick stop
+  (M410) if that loses steps (to be measured), a restart, a power loss or released motors.
+  Otherwise the position read back at the resume point, within 0.05 mm, is the check.
+- **Resuming.** The owner chooses Resume in OctoPrint, arms as today and presses Start in
+  LightBurn. The bridge passes the burned part through its reader only (no motion), verifies the
+  digests, travels to the resume point, reads the position back, then continues through the
+  unchanged arm check. A record left undecided and the same job sent again: refused at its first
+  burn. No choice, no burn.
+- **Not in the first version:** the rotary. The arm, door and link-guard code is not touched.
+
+Order of work: record a complete LightBurn job, with a dithered image, as a dry run; the pure
+module `resume.py` and its tests; record-only hooks in the bridge; the store and a read-only
+"Stopped job" card (shipped as observation only); measurements on the machine (position after
+M410, planner depth, what the door does to power and motion); then the pass-over, the approach
+and the position check; the Resume commands; validation on scrap.
