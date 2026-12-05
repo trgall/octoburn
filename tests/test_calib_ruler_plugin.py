@@ -85,6 +85,9 @@ def test_the_large_board_through_the_plugin_gives_the_print_scale_and_the_bed_sl
     solved = p._api_closeup_calib_solve({})
     rep = solved["report"]
     assert rep["mode"] == "ruler" and rep["board_name"] == "large" and rep["paper_h"] == 0.1
+    # the large board's corners are freed, sideways and in height, unless asked not to: this one lies flat
+    assert rep["corners"]["refined"] >= 150 and rep["flatness"]["rms_mm"] <= 0.1 and "lie flat" not in rep["warning"]
+    assert np.shape(rep["flatness"]["grid"]) == (16, 12)
     assert rep["scale_x"] == pytest.approx(1.0, abs=0.0005)
     assert rep["scale_y"] == pytest.approx(STRETCH, abs=0.0005)
     assert rep["size_y_mm"] == pytest.approx(340.0 * STRETCH, abs=0.2)
@@ -96,6 +99,12 @@ def test_the_large_board_through_the_plugin_gives_the_print_scale_and_the_bed_sl
     assert solved["model"]["bed_plane"][:2] == pytest.approx(rep["bed"]["tilt"])
     shown = p._status()["closeup"]["calib"]["candidate"]["board"]
     assert shown["size_y_mm"] == rep["size_y_mm"] and shown["tilt_x_per_100"] == rep["tilt_x_per_100"]
+    assert shown["flatness"]["rms_mm"] == rep["flatness"]["rms_mm"]       # the tab gets the heights with the rest
+    plain = p._api_closeup_calib_solve(dict(refine=False))["report"]
+    assert plain["corners"] is None and plain["flatness"] is None
+    assert p._status()["closeup"]["calib"]["candidate"]["board"]["flatness"] is None
+    level = p._api_closeup_calib_solve(dict(heights=False))["report"]
+    assert level["corners"]["refined"] >= 150 and level["flatness"] is None
     # the older fit of the same photos, on request: the stretch goes into the camera
     old = p._api_closeup_calib_solve(dict(ruler=False))
     assert old["report"]["mode"] == "classic" and old["model"]["bed_plane"] is None

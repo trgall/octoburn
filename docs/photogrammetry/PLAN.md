@@ -411,6 +411,51 @@ What changed (`calib_solve.solve_board`, `closeup_plan.calib_poses`, the `closeu
 - **An uneven print** (`refine: true`): every corner is moved to the median of where the photos see
   it, less any shift, turn, scale or shear of the whole board, which stay the fit's own parameters.
   Without that last part the corners and the camera drift off together, further every round.
+- **A board that does not lie flat** (part of `refine`; `heights: false` leaves it out). Thin paper
+  ripples where the ink went on, most toward the edges, taped or not. A raised corner moves in the
+  photo with the viewing angle, so the flat fit cannot follow it. With `refine` the camera, the
+  board and every corner's place and height are fitted together
+  (`_refine_heights`); the 3 x 3 head grid at seven heights sees each corner from 10 to 40
+  directions. The corners may not take what belongs elsewhere: their mean height (the camera's
+  height `e`), a slope of their heights (the bed's tilt), a shift, turn, scale or shear of their
+  places (the board's pose). Each height is drawn to its neighbours along the rows and columns
+  (0.7 mm) and weakly to 0 (1 mm), so a corner seen from few sides cannot run away; heights are
+  not fitted when the viewing directions spread less than 0.1 (tan, rms; the large board's plan
+  gives 0.25).
+  The mean height is then given back to the camera: a rippled sheet rests on the bed at its
+  troughs, so the plane through its waves stands above the bed and a camera height measured from
+  that plane is short by as much. Heights are reported from the low corners up (the 2nd
+  percentile) and `e` moves with them (`flatness.lift_mm`: 0.41 mm on 12-05, 0.24 on 12-04).
+  Measured 2026-12-05 on the large board, printed on thin paper, the same print on two days:
+
+  | | 12-05 (rippled) flat | 12-05 with heights | 12-04 flat | 12-04 with heights |
+  |---|---|---|---|---|
+  | corner heights, rms about their mean / lowest to highest | | 0.30 / 1.4 mm | | 0.14 / 0.9 mm |
+  | fit | 0.80 px | 0.45 px | 0.62 px | 0.49 px |
+  | held-out photos, rms / max | 0.23 / 0.88 mm | 0.17 / 0.48 mm | 0.17 / 0.57 mm | 0.14 / 0.47 mm |
+  | board y | 340.80 mm | 340.88 mm | 341.29 mm | 341.35 mm |
+  | aspect | 0.93756 | 0.93730 | 0.93709 | 0.93703 |
+  | e | -10.78 | -10.45 | -10.65 | -10.30 |
+  | 12 markers from one photo, Z330 ... Z150, rms | 0.17 ... 0.31 mm | 0.14 ... 0.20 mm | 0.13 ... 0.22 mm | 0.15 ... 0.23 mm |
+
+  The last row is the independent check (the 12-marker sheet of 2026-12-04 against its close-up
+  corners, the fit's bed plane applied): the rippled board's camera becomes as good as the flatter
+  board's. Nearly all of that is the camera's height: with the heights but `e` left at the waves'
+  mean plane the row reads 0.19 ... 0.34.
+  The heights are real: two halves of the 12-05 photos (alternate head positions), each fitted
+  on its own, give the same map (correlation 0.91, 0.13 mm rms apart), and one half's heights cut
+  the other half's photo errors from about 0.20 to 0.15 mm. They are the sheet's, not the lens's:
+  the two days' maps (the sheet taped down again in between) do not correlate (0.03), while the
+  corners' sideways offsets, which belong to the print, do (0.70). The fit's own figure for each
+  height is 0.05 mm in the middle and 0.08 at the edges.
+  The ripples are not why the board measured 0.5 mm shorter in y on 12-05: a 0.3 mm wave
+  shortens 340 mm by well under 0.05 mm, and the fit with heights still gives 340.9. The sheet
+  itself was shorter that day (paper takes up and gives off moisture; not tested).
+  Not done: the bed's slope is still the slope of the plane through the waves, not of the bed.
+  The report's `flatness` has the rms, the lowest-to-highest span, the highest and lowest corner
+  and a grid of the heights (row 0 the page's top), and the report warns above 0.2 mm rms.
+  `closeup_calib_solve` turns `refine` on for the large board unless told `refine: false`; the
+  solve takes about 2.5 s instead of 0.5 (one core).
 - **The large board** is a second choice (`board: "large"`; the A4 board stays the default):
   `closeup_board.png?board=large` is its page for Tabloid (11 x 17 in) at 600 dpi. Its plan is a
   3 x 3 head grid at each of Z 330, 285, 240, 195, 150 (60 mm steps), 110 (30 mm) and 80 (25 mm):
@@ -449,7 +494,7 @@ On the tab under "Close-up camera and red dot" choose the large board, give its 
 the clear-bed box and press "Photograph the board", then "Solve the lens"; read the board's size
 and the slope in the card's summary. Then the crosses and "Tie to the beam" as before, and "Use
 this calibration". Through the API: `closeup_calib_capture {stage: "board", board: "large",
-paper_h: 0.1, clear: true}`, `closeup_calib_solve {}` (or `{refine: true}`), then the cross stage.
+paper_h: 0.1, clear: true}`, `closeup_calib_solve {}` (the large board: corners and their heights freed; `{refine: false}` for the plain fit), then the cross stage.
 A camera fitted with the large board is calibrated from Z 80 up, so a close-up below that
 (stand-off under 80 mm) is refused until the stand-off is raised or the A4 board is used.
 

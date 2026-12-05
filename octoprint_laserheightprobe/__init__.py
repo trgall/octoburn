@@ -2916,6 +2916,10 @@ class LaserHeightProbePlugin(
         name = os.path.join(CLOSEUP_DIR, "camera_model_candidate_report.json")
         reports = {} if stage == "board" else (self._read_json(name) or {})
         keep = dict((k, v) for k, v in report.items() if isinstance(v, (int, float, str, type(None))))
+        if report.get("flatness"):
+            keep["flatness"] = report["flatness"]            # the corners' heights, for the tab to show
+        elif stage == "board" and "flatness" in report:
+            keep["flatness"] = None
         reports[stage] = keep
         self._save_json(name, reports)
 
@@ -3216,8 +3220,11 @@ class LaserHeightProbePlugin(
         (accept it with closeup_calib_accept). When the photos have sideways head moves (every
         capture plan here does) the moves are the ruler: the board's printed x / y size and the
         bed's slope are fitted and reported. paper_h: the board's thickness (default: the
-        capture's, 0.1). refine: true also frees every printed corner (an uneven print).
-        ruler: false keeps the older fit (the board taken as true, the bed as level)."""
+        capture's, 0.1). refine: also free every printed corner, sideways (an uneven print) and
+        in height (paper that does not lie flat: the report's "flatness" has the heights);
+        default true for the large board, whose thin sheet ripples, false for the A4 one.
+        heights: false keeps the corners on the board's plane. ruler: false keeps the older fit
+        (the board taken as true, the bed as level)."""
         from . import calib_solve
         session = self._calib_session(data, "board")
         obs = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "obs.json"))
@@ -3227,8 +3234,10 @@ class LaserHeightProbePlugin(
         guess = camera_model.CameraModel.from_dict(info["guess"])
         board = info.get("board") or "a4"
         paper_h = self._calib_paper((data or {}).get("paper_h", info.get("paper_h", 0.0)))
+        refine = (data or {}).get("refine")
         model, pose, report = calib_solve.solve_board(
-            obs, guess, board=board, paper_h=paper_h, refine=(data or {}).get("refine") is True,
+            obs, guess, board=board, paper_h=paper_h, refine=board == "large" if refine is None else refine is True,
+            heights=(data or {}).get("heights") is not False,
             ruler_fit=False if (data or {}).get("ruler") is False else None)
         tilt = report["bed"]["tilt"]             # kept in the model (bed_plane) by the solve
         model.bed_ref = info["flat_bed_z"]
@@ -3270,6 +3279,10 @@ class LaserHeightProbePlugin(
                            % (report["size_x_mm"], report["size_y_mm"], (report["scale_x"] - 1) * 100,
                               (report["scale_y"] - 1) * 100,
                               "not fitted" if tilt is None else "%+.2f X, %+.2f Y" % (tilt[0] * 100, tilt[1] * 100)))
+        flat = report.get("flatness")
+        if flat:
+            self._log_line("Board corners in height: %.2f mm rms about their mean, %.1f mm from lowest to highest (each to "
+                           "about %.2f mm)." % (flat["rms_mm"], flat["peak_to_peak_mm"], flat["sd_mm"]))
         for line in report["warnings"]:
             self._log_line("Calibration: %s." % line)
         self._calib_report("board", report)

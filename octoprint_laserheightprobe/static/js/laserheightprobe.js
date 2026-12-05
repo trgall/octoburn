@@ -148,7 +148,8 @@ $(function () {
         self.closeupCalibMessage = ko.observable("");
         self.closeupCalibBoard = ko.observable("a4");      // or "large": 13 x 17 squares of 20 mm, fills the bed
         self.closeupCalibPaper = ko.observable(0.1);       // mm: the board's thickness
-        self.closeupCalibRefine = ko.observable(false);    // an uneven print: free every corner
+        self.closeupCalibRefine = ko.observable(false);    // an uneven or rippled print: free every corner, and its height
+        self.closeupCalibBoard.subscribe(function (board) { self.closeupCalibRefine(board === "large"); });   // thin Tabloid paper ripples
         self.closeupCalibLarge = ko.pureComputed(function () { return self.closeupCalibBoard() === "large"; });
         self.markersMessage = ko.observable("");
         var closeupDrag = null;
@@ -1301,6 +1302,8 @@ $(function () {
                     t += "; bed slope " + c.board.tilt_x_per_100.toFixed(2) + " / " + c.board.tilt_y_per_100.toFixed(2) + " mm per 100 mm (X / Y)";
                 t += ". ";
             }
+            if (c.board && c.board.flatness)
+                t += "Board off flat: " + c.board.flatness.rms_mm.toFixed(2) + " mm rms, " + c.board.flatness.peak_to_peak_mm.toFixed(1) + " mm lowest to highest. ";
             if (c.board && c.board.warning) t += "Note: " + c.board.warning + ". ";
             if (c.cross) t += "Beam: crosses within " + c.cross.rms_mm.toFixed(2) + " mm (each left out in turn: " +
                 (c.cross.loo_max_mm === null ? "?" : c.cross.loo_max_mm.toFixed(2)) + " mm at worst). ";

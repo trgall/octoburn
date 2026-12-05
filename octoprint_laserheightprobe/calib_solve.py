@@ -19,7 +19,12 @@ into aspect, 2026-12-04), and so are the machine's skew and the bed's tilt again
 motion (about 0.3 mm per 100 mm here). The tilt belongs to the bed, not the camera: it is fitted
 and returned as a surface (plane_surface(), the same kind of thing as the height map's surface
 argument, zero at the board's middle like surface_ref), and it is not fitted when a surface is
-given. refine also frees every printed corner (an uneven print: 0.16 mm rms on the large board).
+given. refine also frees every printed corner (an uneven print: 0.16 mm rms on the large board),
+and its height: thin paper ripples where the ink went on (0.30 mm rms, 1.4 mm from trough to
+crest on the large board, 2026-12-05), and a raised corner moves in the photo with the viewing
+angle, which a flat board cannot follow. The many viewpoints give each corner's height by
+parallax, and the camera's height is then measured from the bed the sheet's troughs rest on, not
+from the plane through its waves.
 Without sideways moves the fit is the old one: one board scale, no tilt.
 
 Stage B uses crosses the beam burned at known LightBurn positions. Their B-frame position is
@@ -64,6 +69,13 @@ THICKNESS_WARN = 0.5       # mm between the board's apparent and stated thicknes
 THICKNESS_REFUSE = 1.0     # mm: the calibration is not accepted as it is
 REFINE_ROUNDS = 6
 REFINE_MIN = 3             # a corner is placed from its own sightings only when this many photos saw it
+# a board that does not lie flat: every corner's height, fitted with its place
+PARALLAX_MIN = 0.1         # the corners' viewing directions must spread this much (tan, rms) to give heights
+HEIGHT_PRIOR = 1.0         # mm against a pixel: a corner seen from too few sides stays near the plane
+HEIGHT_SMOOTH = 0.7        # mm against a pixel, three corners in a row: paper ripples in waves, not spikes
+HEIGHT_ROUNDS = 30
+HEIGHT_LOW = 2.0           # percent: the corners this low are taken to rest on the bed
+FLAT_WARN = 0.2            # mm rms about their mean: say the board is not flat (taped paper at its best: 0.14)
 
 
 def board_spec(name=None):
@@ -111,6 +123,14 @@ def board_world(ids, pose, board=None):
         if str(int(i)) in refined:
             out[n] = refined[str(int(i))]
     return out
+
+
+def board_heights(ids, pose):
+    """How far each of the corners ids stands above the sheet's low corners, taken as resting
+    on the bed (mm; 0 where not measured, and for a pose fitted without heights)."""
+    np = _np()
+    high = pose.get("heights") or {}
+    return np.array([high.get(str(int(i)), 0.0) for i in ids], float)
 
 
 def fit_similarity(src, dst):
@@ -297,7 +317,8 @@ def _plane_errors(model, pose, obs, surface=None, t_hint=(0.0, 0.0), board=None,
     out = []
     for o in obs:
         world = board_world(o["ids"], pose, board)
-        seen = model.to_plane(o["head"], o["px"], paper_h + _heights(surface, world, t_hint))
+        seen = model.to_plane(o["head"], o["px"], paper_h + _heights(surface, world, t_hint) +
+                              board_heights(o["ids"], pose))
         out.append(np.linalg.norm(seen - world, axis=1))
     return out
 
@@ -346,6 +367,175 @@ def _refine(x, free, steps, train, tables, model0, height, priors):
     return x, refined, out
 
 
+def parallax(tables, x, min_views=REFINE_MIN):
+    """How far apart the directions are from which the photos see a corner: the rms spread of
+    (corner - camera) / camera height, the median over the corners seen by min_views photos. A
+    corner's height shows only as a shift with that direction, so no spread, no height."""
+    np = _np()
+    heads, bxy, _, which, ids = tables
+    flat = board_to_world(bxy, _pose_a(x))
+    tan = (flat - heads[:, :2]) / (heads[:, 2] + x[9])[:, None]
+    spread = [float(np.sqrt(tan[ids == i].var(0).sum())) for i in np.unique(ids)
+              if len(set(which[ids == i])) >= min_views]
+    return float(np.median(spread)) if spread else 0.0
+
+
+def _refine_heights(x, free, steps, train, tables, model0, height, priors, board):
+    """A board that does not lie flat: the camera, the board and every corner's own place and
+    height in one fit (the Jacobian is numeric, but a corner only moves its own sightings, so
+    three shifts of all the corners at once give all their columns).
+
+    What is not the corners' to take, held at zero over them (stiff rows in the fit):
+    - a shift, turn, scale or shear of their places: those are the board's pose;
+    - their mean height: the same as the camera's height e (or the board's thickness);
+    - a slope of their heights across the board: the same as the bed's tilt.
+    The mean is then given back: a rippled sheet rests on the bed at its troughs, so its plane
+    stands above the bed (0.4 mm on 2026-12-05) and a camera height measured from that plane is
+    that much short. The heights are returned from the low corners up (HEIGHT_LOW) and e with
+    them; no photo fits better or worse for it, but a sheet of markers read from one photo with
+    the 12-05 camera, Z150 to Z330, came out 0.14 to 0.20 mm rms instead of 0.19 to 0.34 (flat
+    fit: 0.17 to 0.31), the same as with the camera from the flatter board of the day before.
+    A corner seen from few directions has little to say about its height, so each height is
+    drawn to 0 (HEIGHT_PRIOR) and to the line through its neighbours along the rows and columns
+    (HEIGHT_SMOOTH): two halves of one photo set then give the same ripples (0.13 mm rms apart
+    for 0.30 mm rms of ripple; without the smoothing 0.22 for 0.38), and a synthetic 80 mm wave
+    keeps its size (stiffer, 0.2, flattened it by a fifth).
+    Returns (x, places {id: [x, y]}, heights {id: mm}, their formal sd {id: mm}, fit)."""
+    np = _np()
+    heads, bxy, px, which, ids = tables
+    nominal = _bxy(board)
+    nx, ny = board["squares"][0] - 1, board["squares"][1] - 1
+    seen = np.array([i for i in np.unique(ids) if len(set(which[ids == i])) >= REFINE_MIN], int)
+    n, ng = len(seen), len(free)
+    col = -np.ones(len(nominal), int)
+    col[seen] = np.arange(n)
+    ok = col[ids] >= 0
+    ii = col[ids][ok]
+    count = ng + 3 * n                                      # the camera and board, then x y per corner, then heights
+    cd, ch = ng + 2 * np.arange(n), ng + 2 * n + np.arange(n)
+    steps_g = np.asarray(steps, float)[free]
+
+    def resid(p):
+        y = x.copy()
+        y[free] = p[:ng]
+        table = board_to_world(bxy, _pose_a(y))
+        table[ok] += p[ng:ng + 2 * n].reshape(n, 2)[ii]
+        h = height(y, table)
+        h[ok] += p[ch][ii]
+        return (_model_a(y, model0).project_many(heads, np.column_stack([table, h])) - px).ravel()
+
+    rows = []
+    where = np.column_stack([np.ones(n), (nominal[seen] - nominal[seen].mean(0)) / 100.0])
+    for a in where.T:                                        # the gauge
+        for start in (cd, cd + 1, ch):
+            row = np.zeros(count)
+            row[start] = a * 1e4
+            rows.append(row)
+    grid = -np.ones((ny, nx), int)
+    grid[seen // nx, seen % nx] = np.arange(n)
+    for a, b, c in ((grid[:, :-2], grid[:, 1:-1], grid[:, 2:]), (grid[:-2], grid[1:-1], grid[2:])):
+        for ka, kb, kc in zip(a.ravel(), b.ravel(), c.ravel()):
+            if min(ka, kb, kc) >= 0:
+                row = np.zeros(count)
+                row[ch[[ka, kb, kc]]] = np.array([1.0, -2.0, 1.0]) / HEIGHT_SMOOTH
+                rows.append(row)
+    rows = np.array(rows)
+    held = rows.T.dot(rows)
+    held[ch, ch] += 1.0 / HEIGHT_PRIOR ** 2
+    mean = np.zeros(count)
+    for i, m, s in priors:
+        held[i, i] += 1.0 / s ** 2
+        mean[i] = m
+
+    def weights(r):
+        a = np.abs(r)
+        return np.where(a <= HUBER_PX, 1.0, np.sqrt(HUBER_PX / np.maximum(a, 1e-30)))
+
+    def cost(p, w):
+        r = resid(p) * w
+        return r.dot(r) + (p - mean).dot(held).dot(p - mean)
+
+    def normal(p, w):
+        r = resid(p) * w
+        jg = np.empty((len(r), ng))
+        for k in range(ng):
+            dp = np.zeros(count)
+            dp[k] = steps_g[k]
+            jg[:, k] = (resid(p + dp) - resid(p - dp)) * w / (2 * steps_g[k])
+        jc = np.empty((len(r) // 2, 2, 3))
+        for k, start in enumerate((cd, cd + 1, ch)):
+            dp = np.zeros(count)
+            dp[start] = 1e-4
+            jc[:, :, k] = ((resid(p + dp) - resid(p - dp)) * w / 2e-4).reshape(-1, 2)
+        jc, g2, r2 = jc[ok], jg.reshape(-1, 2, ng)[ok], r.reshape(-1, 2)[ok]
+        a, g = np.zeros((count, count)), np.zeros(count)
+        a[:ng, :ng], g[:ng] = jg.T.dot(jg), jg.T.dot(r)
+        cross, own, grad = np.zeros((n, ng, 3)), np.zeros((n, 3, 3)), np.zeros((n, 3))
+        np.add.at(cross, ii, np.einsum("sig,sij->sgj", g2, jc))
+        np.add.at(own, ii, np.einsum("sij,sik->sjk", jc, jc))
+        np.add.at(grad, ii, np.einsum("sij,si->sj", jc, r2))
+        cols = (cd, cd + 1, ch)
+        for k in range(3):
+            a[:ng, cols[k]], a[cols[k], :ng], g[cols[k]] = cross[:, :, k].T, cross[:, :, k], grad[:, k]
+            for m in range(3):
+                a[cols[k], cols[m]] = own[:, k, m]
+        return a + held, g + held.dot(p - mean), r.dot(r) + (p - mean).dot(held).dot(p - mean)
+
+    p = np.zeros(count)
+    p[:ng] = x[free]
+    lam, it = 1e-3, 0
+    for it in range(1, HEIGHT_ROUNDS + 1):
+        w = weights(resid(p))
+        a, g, c0 = normal(p, w)
+        small = True
+        for _ in range(10):
+            pn = p - np.linalg.solve(a + lam * np.diag(np.diag(a) + 1e-12), g)
+            cn = cost(pn, w)
+            if cn < c0:
+                small = c0 - cn <= 1e-6 * c0
+                p, lam = pn, max(lam / 3.0, 1e-12)
+                break
+            lam *= 4.0
+        if small:
+            break
+    w = weights(resid(p))
+    a, g, c0 = normal(p, w)
+    residual = resid(p)
+    cov = np.linalg.pinv(a) * (c0 / max(len(residual) - count + 9, 1))
+    x = x.copy()
+    x[free] = p[:ng]
+    table = board_to_world(nominal[seen], _pose_a(x)) + p[ng:ng + 2 * n].reshape(n, 2)
+    places = dict((str(i), [float(v) for v in table[k]]) for k, i in enumerate(seen))
+    low = float(np.percentile(p[ch], HEIGHT_LOW))
+    x[9] -= low                                              # e, from the bed the troughs rest on
+    high = dict((str(i), float(p[ch[k]] - low)) for k, i in enumerate(seen))
+    sd = dict((str(i), float(np.sqrt(abs(cov[ch[k], ch[k]])))) for k, i in enumerate(seen))
+    return x, places, high, sd, dict(residual=residual, cov=cov[:ng, :ng], iterations=it)
+
+
+def _flatness(high, sd, board):
+    """What the corners' heights say about how the board lies, for the report. Heights are from
+    the sheet's low corners up (lift_mm: their mean, how far the sheet's plane stands off the
+    bed); rms_mm is about that mean. The grid is the board's inner corners as printed, row 0 at
+    the page's top (None: a corner not measured)."""
+    np = _np()
+    nx, ny = board["squares"][0] - 1, board["squares"][1] - 1
+    ids = sorted(int(i) for i in high)
+    h = np.array([high[str(i)] for i in ids])
+    s = np.array([sd[str(i)] for i in ids])
+    edge = np.array([i % nx in (0, nx - 1) or i // nx in (0, ny - 1) for i in ids])
+    grid = [[None] * nx for _ in range(ny)]
+    for i, v in zip(ids, h):
+        grid[i // nx][i % nx] = round(float(v), 2)
+    top, low = ids[int(h.argmax())], ids[int(h.argmin())]
+    return dict(corners=len(ids), rms_mm=float(h.std()), peak_to_peak_mm=float(np.ptp(h)), lift_mm=float(h.mean()),
+                highest=dict(mm=float(h.max()), col=top % nx, row=top // nx),
+                lowest=dict(mm=float(h.min()), col=low % nx, row=low // nx),
+                sd_mm=float(np.median(s)), sd_edge_mm=float(np.median(s[edge])) if edge.any() else None,
+                sd_inner_mm=float(np.median(s[~edge])) if (~edge).any() else None,
+                cols=nx, rows=ny, grid=grid)
+
+
 def _by_height(train, held, errs_train, errs_held, px_train, cut):
     """Per head height: how well the fit holds, in the photo (px) and on the bed (mm)."""
     np = _np()
@@ -371,7 +561,7 @@ def _by_height(train, held, errs_train, errs_held, px_train, cut):
 
 
 def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board=None, paper_h=0.0,
-                ruler_fit=None, refine=False):
+                ruler_fit=None, refine=False, heights=True):
     """Stage A. obs: [{head: (x, y, z), ids: [...], px: [[u, v], ...], holdout: bool}], from any
     mix of heights. board: its name or spec (None: the A4 one). paper_h: the printed surface's
     height above the bare bed (0.1 for paper), so e is measured from the bed itself.
@@ -381,7 +571,10 @@ def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board
     when ruler() says the head's moves allow it, else the old model (one scale, flat); False
     keeps the old model; True insists (CloseupError when the moves do not allow it). The tilt is
     never fitted when surface is given: the map already has it. refine: also free every corner
-    (an uneven print), ruler fits only.
+    (an uneven print), ruler fits only; and, unless heights is False, every corner's height off
+    the board's plane (paper that does not lie flat), when the photos see the corners from
+    directions far enough apart (parallax()). The pose then carries "refined" and "heights" and
+    the report "flatness" (rms, peak to peak, a grid of the heights).
     Returns (model, board pose, report)."""
     np = _np()
     board = board_spec(board)
@@ -424,10 +617,18 @@ def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board
     x[free] = out["x"]
     pose = _pose_a(x)
     residual = out["residual"]
-    corners = None
+    corners = flatness = None
+    spread = parallax(tables, x) if refine and by_ruler else None
     if refine and by_ruler:
-        x, refined, out = _refine(x, free, steps, train, tables, model0, height, priors)
+        if heights and spread >= PARALLAX_MIN:
+            x, refined, high, high_sd, out = _refine_heights(x, free, steps, train, tables, model0, height, priors,
+                                                             board)
+            flatness = dict(_flatness(high, high_sd, board), parallax=spread)
+        else:
+            x, refined, out = _refine(x, free, steps, train, tables, model0, height, priors)
         pose, residual = _pose_a(x), out["residual"]
+        if flatness:
+            pose["heights"] = high
         ideal = board_to_world(_bxy(board)[[int(i) for i in refined]], pose)
         off = np.linalg.norm(np.array(list(refined.values())) - ideal, axis=1)
         pose["refined"] = refined
@@ -459,7 +660,7 @@ def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board
                 f_aspect=_corr(cov, 0, 1))
     scale = (pose["s"], pose["s"] * float(np.hypot(pose["ry"], pose["shear"])))
     size = (board["squares"][0] * board["square"] * scale[0], board["squares"][1] * board["square"] * scale[1])
-    heights = _by_height(train, held, errs_train, errs_held, [r[which == n] for n in range(len(train))], cut)
+    by_z = _by_height(train, held, errs_train, errs_held, [r[which == n] for n in range(len(train))], cut)
     warnings = []
     if abs(corr["f_s"]) > TANGLED:
         warnings.append("focal length and board scale are tangled (%.3f): the photos need sideways "
@@ -476,6 +677,13 @@ def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board
         if bed is not None and max(abs(tilt[0]), abs(tilt[1])) > TILT_WARN:
             warnings.append("the bed under the board slopes %.2f / %.2f mm per 100 mm in X / Y, more than %.1f: "
                             "is the board lying flat?" % (tilt[0] * 100, tilt[1] * 100, TILT_WARN * 100))
+    if flatness and flatness["rms_mm"] > FLAT_WARN:
+        warnings.append("the board does not lie flat: its corners stand up to %.1f mm apart in height (%.2f mm rms "
+                        "about their mean). That is taken into account, but heavier paper or card, or taping it "
+                        "down again, gives a better calibration" % (flatness["peak_to_peak_mm"], flatness["rms_mm"]))
+    elif refine and by_ruler and heights and flatness is None:
+        warnings.append("the corners' heights were not fitted: the photos see them from directions too close "
+                        "together (%.2f, needs %.2f)" % (spread, PARALLAX_MIN))
     for lo, hi, label in BANDS:
         if not any(lo <= o["head"][2] < hi for o in train):
             warnings.append("no photos found the board from the %s heights: the camera is not checked there" % label)
@@ -492,7 +700,7 @@ def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board
         tilt_y_per_100=tilt[1] * 100.0 if bed is not None else None,
         bed=dict(source="fitted" if bed is not None else ("surface" if surface is not None else "flat"),
                  tilt=list(tilt) if bed is not None else None, at=[float(at[0]), float(at[1])]),
-        heights=heights, corners=corners,
+        heights=by_z, corners=corners, flatness=flatness,
         sd=sd, corr=corr, warnings=warnings, board=pose)
     model.residuals = dict(stage_a=dict((k, report[k]) for k in (
         "photos", "holdout_photos", "fit_rms_px", "holdout_rms_mm", "holdout_max_mm", "mode", "paper_h",

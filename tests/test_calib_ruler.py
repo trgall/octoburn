@@ -40,13 +40,14 @@ def bed(xy, tilt=TILT, at=TARGET):
     return tilt[0] * (xy[:, 0] - at[0]) + tilt[1] * (xy[:, 1] - at[1])
 
 
-def photos(poses=None, pose=POSE, tilt=TILT, paper=PAPER, noise=0.0, seed=4, bumps=None):
-    """Board sightings rendered through the true camera: a stretched board on a sloping bed."""
+def photos(poses=None, pose=POSE, tilt=TILT, paper=PAPER, noise=0.0, seed=4, bumps=None, lift=0.0):
+    """Board sightings rendered through the true camera: a stretched board on a sloping bed.
+    bumps: each corner's sideways departure from the board (mm); lift: its height off the sheet's plane."""
     rng = np.random.default_rng(seed)
     model = true_model()
     ids, bxy = cs.board_corners(cs.BOARD_LARGE["squares"], cs.BOARD_LARGE["square"])
     world = cs.board_to_world(bxy, pose) + (0.0 if bumps is None else bumps)
-    pts = np.column_stack([world, paper + bed(world, tilt)])
+    pts = np.column_stack([world, paper + bed(world, tilt) + lift])
     obs = []
     for p in (cp.calib_poses("board", TARGET, guess(), "large") if poses is None else poses):
         head = (p["x"], p["y"], p["z"])
@@ -168,6 +169,115 @@ def test_an_uneven_print_is_put_right_corner_by_corner():
     placed = [int(i) for i in pose["refined"]]
     assert np.abs(seen[placed] - truth[placed]).max() <= 0.06              # each corner where it really is
     assert same_view(fit, pose) <= 0.06
+
+
+# -- a board that does not lie flat -----------------------------------------------------------
+def ripples(amplitude=0.5):
+    """Thin paper as the ink leaves it: waves 80 mm long running across the page, a little askew,
+    held down at the taped edges, resting on the bed at its troughs. Each corner's height."""
+    _, bxy = cs.board_corners(cs.BOARD_LARGE["squares"], cs.BOARD_LARGE["square"])
+    x, y = bxy[:, 0], -bxy[:, 1]
+    wave = amplitude * np.sin(2 * np.pi * (y + 0.35 * x) / 80.0) * np.sin(np.pi * x / 260.0) * np.sin(np.pi * y / 340.0)
+    return wave - wave.min()
+
+
+def heights_of(pose, truth):
+    """(the fitted heights, the true ones) of the corners the fit placed, each less its mean and
+    its slope across the board: those look exactly like the camera's height and the bed's tilt."""
+    _, bxy = cs.board_corners(cs.BOARD_LARGE["squares"], cs.BOARD_LARGE["square"])
+    ids = sorted(int(i) for i in pose["heights"])
+    plane = np.column_stack([np.ones(len(ids)), bxy[ids]])
+    level = lambda h: h - plane.dot(np.linalg.lstsq(plane, h, rcond=None)[0])
+    return level(np.array([pose["heights"][str(i)] for i in ids])), level(np.asarray(truth, float)[ids])
+
+
+def test_a_rippled_board_is_measured_corner_by_corner_in_height():
+    wave = ripples(0.7)                                                    # up to 1.4 mm from trough to crest
+    obs = photos(lift=wave, noise=0.2)
+    flat, flat_pose, flat_rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER)
+    fit, pose, rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER, refine=True)
+    high, truth = heights_of(pose, wave)
+    assert len(high) >= 180
+    assert np.sqrt(((high - truth) ** 2).mean()) <= 0.06                   # each corner's height to 0.06 mm rms
+    assert np.abs(high - truth).max() <= 0.15
+    level = rep["flatness"]
+    assert level["rms_mm"] == pytest.approx(truth.std(), abs=0.05) and level["rms_mm"] > 0.2
+    assert level["peak_to_peak_mm"] == pytest.approx(np.ptp(wave), abs=0.15)
+    # how far the sheet's plane stands off the bed: most of it (few corners are right in a trough)
+    assert 0.6 * wave.mean() <= level["lift_mm"] <= wave.mean() + 0.05
+    # the flat fit measures the camera from the sheet's plane, 0.6 mm above the bed the troughs rest on
+    assert wave.mean() > 0.6 and flat.e == pytest.approx(TRUE["e"] - wave.mean(), abs=0.08)
+    assert fit.e == pytest.approx(TRUE["e"], abs=0.25)
+    assert level["sd_inner_mm"] <= level["sd_edge_mm"] <= 0.1              # the edge corners are seen from fewer sides
+    assert (level["cols"], level["rows"]) == (12, 16) and np.shape(level["grid"]) == (16, 12)
+    assert level["grid"][level["highest"]["row"]][level["highest"]["col"]] == pytest.approx(level["highest"]["mm"], abs=0.006)
+    assert "does not lie flat" in " ".join(rep["warnings"]) and "heavier paper" in " ".join(rep["warnings"])
+    assert flat_rep["flatness"] is None and "lie flat" not in " ".join(flat_rep["warnings"])
+    # the flat fit cannot follow the waves; with the heights the photos fit and the held-out ones agree
+    assert flat_rep["fit_rms_px"] > 0.6 and rep["fit_rms_px"] < 0.35       # 0.2 px of noise is 0.28 over both axes
+    assert flat_rep["holdout_rms_mm"] > 0.13 and rep["holdout_rms_mm"] < 0.1
+    assert rep["holdout_max_mm"] < flat_rep["holdout_max_mm"]
+    assert rep["size_x_mm"] == pytest.approx(260.0 * 0.9993, abs=0.05) and rep["size_y_mm"] == pytest.approx(340.0 * 1.0038, abs=0.07)
+    assert fit.aspect == pytest.approx(TRUE["aspect"], abs=0.0001) and fit.f == pytest.approx(TRUE["f"], abs=0.25)
+    assert same_view(fit, pose) <= 0.2 and same_view(flat, flat_pose) >= 0.4      # mm over a whole photo from Z150
+
+
+def test_a_flat_board_gets_heights_near_zero_and_the_same_camera():
+    obs = photos(noise=0.2)
+    old, _, old_rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER, refine=True, heights=False)
+    fit, pose, rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER, refine=True)
+    assert old_rep["flatness"] is None and "heights" not in pose_of(old_rep)
+    assert rep["flatness"]["rms_mm"] <= 0.05 and rep["flatness"]["peak_to_peak_mm"] <= 0.3
+    assert "lie flat" not in " ".join(rep["warnings"])
+    for name, close in (("f", 0.15), ("aspect", 0.0001), ("cx", 0.2), ("cy", 0.2), ("k1", 0.0005), ("k2", 0.001), ("e", 0.1)):
+        assert getattr(fit, name) == pytest.approx(TRUE[name], abs=close), name
+        assert getattr(fit, name) == pytest.approx(getattr(old, name), abs=close), name
+    assert rep["size_y_mm"] == pytest.approx(old_rep["size_y_mm"], abs=0.03)
+    assert rep["tilt_x_per_100"] == pytest.approx(-0.32, abs=0.03) and rep["tilt_y_per_100"] == pytest.approx(0.32, abs=0.03)
+    assert rep["holdout_rms_mm"] <= 0.1 and same_view(fit, pose) <= 0.05
+
+
+def pose_of(report):
+    return report["board"]
+
+
+def test_a_lifted_or_sloping_sheet_is_the_cameras_height_and_the_beds_tilt_not_the_corners():
+    wave = ripples(0.4)
+    _, bxy = cs.board_corners(cs.BOARD_LARGE["squares"], cs.BOARD_LARGE["square"])
+    world = cs.board_to_world(bxy, POSE)
+    slope = (0.002, -0.001)                                                # the sheet's own, on top of the bed's
+    lift = 0.6 + slope[0] * (world[:, 0] - world[:, 0].mean()) + slope[1] * (world[:, 1] - world[:, 1].mean())
+    fit, pose, rep = cs.solve_board(photos(lift=lift), guess(), board="large", paper_h=PAPER, refine=True)
+    assert rep["flatness"]["rms_mm"] <= 0.01 and rep["flatness"]["peak_to_peak_mm"] <= 0.05     # nothing left for the corners
+    assert fit.e == pytest.approx(TRUE["e"] - 0.6, abs=0.02)               # 0.6 mm up is a camera 0.6 mm nearer
+    assert rep["tilt_x_per_100"] == pytest.approx(-0.32 + 0.2, abs=0.02) and rep["tilt_y_per_100"] == pytest.approx(0.32 - 0.1, abs=0.02)
+    # and the waves come out the same with the lift and the slope under them
+    fit, pose, rep = cs.solve_board(photos(lift=lift + wave), guess(), board="large", paper_h=PAPER, refine=True)
+    high, truth = heights_of(pose, wave)
+    assert np.abs(high - truth).max() <= 0.12
+    ids = sorted(int(i) for i in pose["heights"])
+    raw = np.array([pose["heights"][str(i)] for i in ids])
+    plane = np.column_stack([np.ones(len(ids)), (bxy[ids] - bxy[ids].mean(0)) / 100.0])
+    assert np.abs(np.linalg.lstsq(plane, raw, rcond=None)[0][1:]).max() <= 1e-3      # no slope left in the corners
+    assert np.percentile(raw, cs.HEIGHT_LOW) == pytest.approx(0.0, abs=1e-9)          # measured from the corners that rest on the bed
+    assert fit.e == pytest.approx(TRUE["e"] - 0.6, abs=0.2)                # the waves hardly move the camera
+    places = np.array([pose["refined"][str(i)] for i in ids]) - cs.board_to_world(bxy[ids], pose)
+    assert np.abs(places).max() <= 0.03                                    # a true print: the corners stay put sideways
+
+
+def test_corner_heights_need_the_corners_seen_from_apart_and_can_be_left_out():
+    near = [dict(x=TARGET[0] - 60.0 + dx, y=TARGET[1] + dy, z=z, holdout=(n % 5 == 4))
+            for n, (z, dx, dy) in enumerate((z, dx, dy) for z in (330.0, 300.0) for dx in (-12.0, 0.0, 12.0) for dy in (-12.0, 0.0, 12.0))]
+    obs = photos(poses=near, noise=0.1)
+    assert cs.ruler(obs)["ok"]
+    _, pose, rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER, refine=True)
+    assert rep["flatness"] is None and "heights" not in pose and rep["corners"]["refined"] >= 150
+    assert "heights were not fitted" in " ".join(rep["warnings"])
+    _, pose, rep = cs.solve_board(photos(noise=0.1), guess(), board="large", paper_h=PAPER, refine=True, heights=False)
+    assert rep["flatness"] is None and "heights" not in pose and "not fitted" not in " ".join(rep["warnings"])
+    _, pose, rep = cs.solve_board(photos(noise=0.1), guess(), board="large", paper_h=PAPER, refine=True)
+    assert rep["flatness"]["parallax"] >= 0.2 and len(pose["heights"]) == rep["corners"]["refined"]
+    json.dumps(rep)
 
 
 def test_the_report_gives_every_height_and_warns_about_what_was_not_covered():
