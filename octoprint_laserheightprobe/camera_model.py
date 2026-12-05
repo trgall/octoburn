@@ -30,7 +30,7 @@ from .closeup_libs import CloseupError, np as _np
 
 WIDTH, HEIGHT = 1024, 1280
 FIELDS = ("width", "height", "f", "aspect", "cx", "cy", "k1", "k2", "rvec", "t", "e", "bed_ref", "o_burn",
-          "z_range", "residuals", "created", "surface_ref", "skew")
+          "z_range", "residuals", "created", "surface_ref", "skew", "bed_plane")
 
 
 def rodrigues(rvec):
@@ -47,7 +47,7 @@ def rodrigues(rvec):
 class CameraModel(object):
     def __init__(self, f=814.0, aspect=1.0, cx=WIDTH / 2.0, cy=HEIGHT / 2.0, k1=0.0, k2=0.0, rvec=(0.0, 0.0, 0.0),
                  t=(0.0, 0.0), e=5.0, width=WIDTH, height=HEIGHT, bed_ref=None, o_burn=None,
-                 z_range=None, residuals=None, created=None, surface_ref=None, skew=0.0):
+                 z_range=None, residuals=None, created=None, surface_ref=None, skew=0.0, bed_plane=None):
         self.f, self.cx, self.cy, self.k1, self.k2 = float(f), float(cx), float(cy), float(k1), float(k2)
         self.aspect = float(aspect)              # fy / fx: the photos' pixels are not square
         self.skew = float(skew)
@@ -63,6 +63,11 @@ class CameraModel(object):
         # the height map's value where the calibration board lay (calibrated with no map loaded):
         # surface heights for this camera are map - surface_ref
         self.surface_ref = None if surface_ref is None else float(surface_ref)
+        # the bed's slope against the head's XY motion where the board lay, as the calibration
+        # measured it: (mm per mm along X, along Y, and the camera-centred point where it is 0).
+        # It is the bed's, kept here like bed_ref and surface_ref because the camera was fitted
+        # against it; project() and to_plane() never apply it themselves (bed_surface() does).
+        self.bed_plane = None if bed_plane is None else tuple(float(v) for v in bed_plane)
 
     # -- geometry ------------------------------------------------------------------------------
     def rotation(self):
@@ -115,6 +120,16 @@ class CameraModel(object):
             raise CloseupError("the plane at height %.1f is level with or above the camera" % float(np.max(h)))
         lam = (h - c[2]) / rays[:, 2]
         return c[:2] + rays[:, :2] * lam[:, None]
+
+    def bed_surface(self):
+        """surface(x, y), B frame: the bed's height from the calibration's fitted plane, 0 at the
+        board's middle; None when no slope was fitted (an older model, or a height map was used)."""
+        if self.bed_plane is None:
+            return None
+        np = _np()
+        ax, ay, x0, y0 = self.bed_plane
+        x0, y0 = x0 + self.t[0], y0 + self.t[1]
+        return lambda x, y: ax * (np.asarray(x, float) - x0) + ay * (np.asarray(y, float) - y0)
 
     def nadir(self, head, h, d_bed=0.0):
         """Where the principal ray meets the plane at height h."""

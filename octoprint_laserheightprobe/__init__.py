@@ -85,6 +85,8 @@ AIR_TAG = "laserheightprobe-air"        # purifier lines: kept out of the bridge
 AIR_STEP_S = 2.0
 AIR_STATS_FILE = "purifier_stats.json"   # the purifier fan's running time, kept across restarts
 AIR_FILTER_EVERY_S = 600.0              # how often the filter's life is read (only while idle)
+CALIB_PAPER_H = 0.1          # mm: a calibration board printed on paper
+CALIB_PAPER_MAX = 10.0       # card or foam board; nothing thicker lies flat enough
 DOT_MODEL_FILE = "dot_model.json"       # the red autofocus dot's calibration (redot.py)
 DOT_Z_HIGH = 170.0                      # the first red-dot reading: high enough for 60 mm objects
 DOT_STANDOFF = 100.0                    # the second: this far above the first reading's surface
@@ -2561,7 +2563,8 @@ class LaserHeightProbePlugin(
         from . import compositor
         hm = self._map
         if not hm or not hm.get("nodes") or not hm.get("base"):
-            return None, lambda x, y: 0.0
+            # no map: the bed's slope as the camera's calibration measured it (None before 2026-12)
+            return model.bed_surface(), lambda x, y: 0.0
         base = hm["base"]
         offset = (base["machine_x"] - base["x"], base["machine_y"] - base["y"])
         raw = compositor.surface_from_map(hm["nodes"], hm["start"], hm["spacing"], offset, 0.0)
@@ -2753,9 +2756,13 @@ class LaserHeightProbePlugin(
 
     @octoprint.plugin.BlueprintPlugin.route("/closeup_board.png", methods=["GET"])
     def closeup_board(self):
-        """The ChArUco board to print (A4, 100 %) for the close-up camera calibration."""
+        """The ChArUco board to print at 100 % for the close-up camera calibration: the A4 one,
+        or ?board=large (260 x 340 mm on Tabloid / 11 x 17 in)."""
         from . import calib_solve, cvio
-        return flask.Response(cvio.board_page(calib_solve.BOARD), mimetype="image/png")
+        name = flask.request.args.get("board") or "a4"
+        if name not in calib_solve.BOARDS:
+            return flask.abort(404)
+        return flask.Response(cvio.board_page(calib_solve.BOARDS[name]), mimetype="image/png")
 
     @octoprint.plugin.BlueprintPlugin.route("/closeup_calib/<session>/<int:n>.jpg", methods=["GET"])
     def closeup_calib_photo(self, session, n):
@@ -2821,22 +2828,42 @@ class LaserHeightProbePlugin(
 
     def _api_closeup_calib_capture(self, data):
         """Calibration photos (in the background). stage "board": the printed ChArUco board taped
-        flat near target (LightBurn mm, default the bed's middle), 56 photos from Z40 to Z290.
-        stage "cross": the four burned alignment crosses, 16 photos at Z50/60."""
+        flat near target (LightBurn mm, default the bed's middle), 56 photos from Z40 to Z290;
+        with board "large" (13 x 17 squares of 20 mm, which fills the bed) 63 photos, a 3x3 head
+        grid at each of Z330 down to Z80 and never lower. paper_h: the board's thickness (0.1,
+        paper), kept for the solve. stage "cross": the four burned alignment crosses, 16 photos
+        at Z50/60 (higher when the candidate camera was fitted from higher up)."""
+        from . import calib_solve
+        stage = str((data or {}).get("stage") or "")
+        name = str((data or {}).get("board") or "a4")
+        if name not in calib_solve.BOARDS:
+            raise ValueError("board must be one of: %s" % ", ".join(sorted(calib_solve.BOARDS)))
+        large = stage == "board" and name != "a4"
         if (data or {}).get("clear") is not True:
             raise ValueError("say the bed is clear (clear: true): nothing taller than the calibration board or "
-                             "paper under the head, which goes down to Z40")
+                             "paper under the head, which goes down to Z%.0f"
+                             % (calib_solve.BOARDS[name]["lowest_z"] if large else 40.0))
+        paper_h = self._calib_paper((data or {}).get("paper_h", CALIB_PAPER_H))
         config, model, ctx = self._closeup_setup(need_model=False)
-        stage = str((data or {}).get("stage") or "")
         guess = self._calib_guess()
         o = ctx["o"]
         if stage == "board":
             target = (data or {}).get("target") or (160.0, 175.0)
-            poses = closeup_plan.calib_poses("board", (float(target[0]) + o[0], float(target[1]) + o[1]), guess)
+            poses = closeup_plan.calib_poses("board", (float(target[0]) + o[0], float(target[1]) + o[1]), guess, name)
             poses.sort(key=lambda p: -p["z"])                 # from high to low
+            top, z_max = max(p["z"] for p in poses), self._soft_limit_z()
+            if large and (z_max is None or top > z_max + 1e-6):
+                # the firmware would stop short without a word, and the photo's height would be wrong
+                raise ValueError("the large board is photographed from up to Z%.0f, but the machine's Z limit "
+                                 "%s: use the A4 board" % (top, "is Z%.0f" % z_max if z_max is not None else
+                                                           "cannot be read (M211)"))
         elif stage == "cross":
             crosses = [tuple(float(v) for v in c) for c in ((data or {}).get("crosses") or self.CROSSES_LB)]
-            poses = closeup_plan.calib_poses("cross", [(x + o[0], y + o[1]) for x, y in crosses], guess)
+            # a candidate fitted from Z80 up (the large board) is tied from there up, not from below it
+            candidate = self._read_candidate()
+            lift = max(0.0, math.ceil(candidate.z_range[0]) - closeup_plan.CROSS_Z0) if (
+                candidate is not None and candidate.z_range) else 0.0
+            poses = closeup_plan.calib_poses("cross", [(x + o[0], y + o[1]) for x, y in crosses], guess, lift=lift)
             for p in poses:
                 p["lb"] = list(crosses[p["cross"]])
         else:
@@ -2864,7 +2891,7 @@ class LaserHeightProbePlugin(
         tiles = [dict(p, i=i) for i, p in enumerate(poses)]
         self._save_json(os.path.join(CLOSEUP_DIR, "calib", session, "poses.json"),
                          dict(stage=stage, o=list(o), flat_bed_z=config["flat_bed_z"], poses=tiles,
-                              guess=guess.to_dict(), mesh=self._mesh_loaded()))
+                              guess=guess.to_dict(), mesh=self._mesh_loaded(), board=name, paper_h=paper_h))
         shots = []
 
         def capture(x, y, z, sleep):
@@ -2897,7 +2924,24 @@ class LaserHeightProbePlugin(
             except Exception:
                 self._closeup_finished()
                 raise
-        return dict(started=True, session=session, photos=len(tiles))
+        return dict(started=True, session=session, photos=len(tiles), lowest_z=lowest,
+                    highest_z=max(p["z"] for p in poses))
+
+    def _soft_limit_z(self):
+        """The top of the Z travel from M211, or None when the firmware does not say."""
+        import re
+        found = re.search(r"Max:.*?Z\s*(-?[\d.]+)", " ".join(self._bridge.run(["M211"], 15.0)))
+        return float(found.group(1)) if found else None
+
+    def _calib_paper(self, value):
+        """The calibration board's thickness in mm, checked."""
+        try:
+            paper_h = float(value)
+        except (TypeError, ValueError):
+            raise ValueError("the board's thickness must be a number of mm")
+        if not 0.0 <= paper_h <= CALIB_PAPER_MAX:
+            raise ValueError("the board's thickness %.2f mm is outside 0..%.0f mm" % (paper_h, CALIB_PAPER_MAX))
+        return paper_h
 
     def _calib_detect(self, session):
         """After a calibration capture: find the board corners, or the crosses (aimed with the
@@ -2914,7 +2958,8 @@ class LaserHeightProbePlugin(
                 if not os.path.exists(path):
                     continue
                 with open(path, "rb") as handle:
-                    ids, px = cvio.detect_charuco(cvio.decode(handle.read()), calib_solve.BOARD)
+                    ids, px = cvio.detect_charuco(cvio.decode(handle.read()),
+                                                  calib_solve.board_spec(info.get("board")))
                 if len(ids) >= 6:
                     obs.append(dict(head=[p["x"], p["y"], p["z"] + lift(p["x"], p["y"])], ids=ids, px=px.tolist(),
                                     holdout=p["holdout"]))
@@ -3029,7 +3074,8 @@ class LaserHeightProbePlugin(
 
         finder = markers_job.Finder(model, args, ctx["o"], ctx["limits"], ctx["d_bed"], overview, save, session,
                                     lift=self._calib_lift(dict(mesh=mesh)), approach=config["closeup_approach_mm"],
-                                    info=dict(flat_bed_z=config["flat_bed_z"], mesh=mesh))
+                                    info=dict(flat_bed_z=config["flat_bed_z"], mesh=mesh),
+                                    surface=model.bed_surface())
         plan = dict(tiles=finder.tiles, head_z=args["z"],
                     travel_z=max(float(ctx["current"][2]), closeup_plan.TRAVEL_FLOOR, overview[2]))
         with self._lock:
@@ -3069,7 +3115,11 @@ class LaserHeightProbePlugin(
 
     def _api_closeup_calib_solve(self, data):
         """Stage A: fit the camera to a board session's photos. The result is a candidate
-        (accept it with closeup_calib_accept)."""
+        (accept it with closeup_calib_accept). When the photos have sideways head moves (every
+        capture plan here does) the moves are the ruler: the board's printed x / y size and the
+        bed's slope are fitted and reported. paper_h: the board's thickness (default: the
+        capture's, 0.1). refine: true also frees every printed corner (an uneven print).
+        ruler: false keeps the older fit (the board taken as true, the bed as level)."""
         from . import calib_solve
         session = self._calib_session(data, "board")
         obs = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "obs.json"))
@@ -3077,7 +3127,14 @@ class LaserHeightProbePlugin(
         if not obs or not info:
             raise ValueError("no board photos in session %r" % session)
         guess = camera_model.CameraModel.from_dict(info["guess"])
-        model, pose, report = calib_solve.solve_board(obs, guess)
+        board = info.get("board") or "a4"
+        paper_h = self._calib_paper((data or {}).get("paper_h", info.get("paper_h", 0.0)))
+        model, pose, report = calib_solve.solve_board(
+            obs, guess, board=board, paper_h=paper_h, refine=(data or {}).get("refine") is True,
+            ruler_fit=False if (data or {}).get("ruler") is False else None)
+        tilt = report["bed"]["tilt"]             # kept in the model (bed_plane) by the solve
+        report["warning"] = "; ".join(report["warnings"]) or None
+        report["session"], report["board_name"] = session, board
         raw = self._map_raw()
         ref = None
         if raw is not None:
@@ -3087,7 +3144,8 @@ class LaserHeightProbePlugin(
             # crosses of an independent 18-tile close-up further out (0.32 vs 0.20 mm RMS,
             # 2026-11-21), so the map does not describe the board that well. Stage B does use it.
             t_hint = tuple(self._calib_guess().t)
-            _, bxy = calib_solve.board_corners()
+            spec = calib_solve.board_spec(board)
+            _, bxy = calib_solve.board_corners(spec["squares"], spec["square"])
             mid = calib_solve.board_to_world(bxy, pose).mean(0)
             ref = float(raw(mid[0] + t_hint[0], mid[1] + t_hint[1]))
         model.bed_ref = info["flat_bed_z"]
@@ -3097,6 +3155,13 @@ class LaserHeightProbePlugin(
         self._log_line("Close-up calibration stage A: f %.1f, e %.2f, fit %.2f px, held-out %.3f mm RMS (%.3f max)."
                        % (model.f, model.e, report["fit_rms_px"], report["holdout_rms_mm"] or -1,
                           report["holdout_max_mm"] or -1))
+        if report["mode"] == "ruler":
+            self._log_line("Board %.2f x %.2f mm as printed (%+.3f %% / %+.3f %% from true); bed slope %s mm per 100 mm."
+                           % (report["size_x_mm"], report["size_y_mm"], (report["scale_x"] - 1) * 100,
+                              (report["scale_y"] - 1) * 100,
+                              "not fitted" if tilt is None else "%+.2f X, %+.2f Y" % (tilt[0] * 100, tilt[1] * 100)))
+        for line in report["warnings"]:
+            self._log_line("Calibration: %s." % line)
         self._calib_report("board", report)
         return dict(report=report, model=model.to_dict())
 
@@ -3136,6 +3201,8 @@ class LaserHeightProbePlugin(
         if raw is not None and model.surface_ref is not None:
             ref = model.surface_ref
             surface = lambda x, y: raw(x, y) - ref
+        elif raw is None:
+            surface = model.bed_surface()                    # no map: the slope stage A fitted, if any
         fit, report = calib_solve.solve_tie(
             model, [dict(head=(m["head"][0], m["head"][1], m["head"][2] + lift(m["head"][0], m["head"][1])),
                          px=m["px"], lb=tuple(m["lb"])) for m in marks], tuple(info["o"]), surface=surface)

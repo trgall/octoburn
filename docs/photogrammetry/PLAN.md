@@ -381,6 +381,78 @@ touchscreen's API; it does not use the head camera's photos, so it is independen
   scatter 0.06 mm. A lift of the paper moves a marker there by 0.6 times the lift. Estimated best
   with a calibration that covers the image edges at this height: 0.1 to 0.15 mm.
 
+## Stage A with the head's moves as the ruler (2026-12-04)
+
+What was wrong with the camera calibration in use, measured 2026-12-04 with a 13 x 17 board of
+20 mm squares (260 x 340 mm) photographed from 64 head positions between Z 80 and Z 330:
+
+- The solver took the printed board as true, with one free scale. The printer is 0.38 % long one
+  way; part of that went into the camera's `aspect` (0.93869, refitted 0.9371).
+- It took the bed as level under the head's XY motion. It slopes about -0.2 / +0.33 mm per 100 mm
+  in X / Y (the thickness sensor's scans say -0.23 / +0.33).
+- Its photos were mostly from close in. A camera fitted close is 0.3 to 0.45 mm out across the
+  photo at Z 255 to 330; one fitted only from Z 150 up drifts 0.1 mm at the photo's centre by Z 80.
+
+What changed (`calib_solve.solve_board`, `closeup_plan.calib_poses`, the `closeup_calib_*` commands):
+
+- **The head's moves are the ruler.** When the photos' head positions spread at least 20 mm along
+  both of their principal directions (`calib_solve.ruler`; both capture plans do), the fit frees
+  the board's scale along x and y and its shear, the machine's skew (`CameraModel.skew`) and the
+  bed's slope. Otherwise it is the old fit (one scale, level bed) and the report's warnings say so.
+  `ruler: false` to `closeup_calib_solve` asks for the old fit.
+- **The bed's slope is the bed's.** It is fitted as a plane that is zero at the board's middle (as
+  `surface_ref` is for a height map) and kept with the camera fitted against it
+  (`CameraModel.bed_plane`, `bed_surface()`; absent in older saved models, which load unchanged).
+  The camera's own geometry never applies it. With no height map, close-ups, the tie to the beam
+  and the marker search use it as their bed surface; with a height map they use the map as before.
+  `solve_board` does not fit the slope when it is given a `surface`.
+- **The board's thickness is an input** (`paper_h`, 0.1 mm by default for new sessions), so the
+  camera's height is measured from the bare bed.
+- **An uneven print** (`refine: true`): every corner is moved to the median of where the photos see
+  it, less any shift, turn, scale or shear of the whole board, which stay the fit's own parameters.
+  Without that last part the corners and the camera drift off together, further every round.
+- **The large board** is a second choice (`board: "large"`; the A4 board stays the default):
+  `closeup_board.png?board=large` is its page for Tabloid (11 x 17 in) at 600 dpi. Its plan is a
+  3 x 3 head grid at each of Z 330, 285, 240, 195, 150 (60 mm steps), 110 (30 mm) and 80 (25 mm):
+  63 photos, about 10 minutes, never below Z 80 (the camera cannot find 20 mm squares lower).
+  It refuses when the machine's Z travel (M211) ends below the highest photo. The crosses are then
+  photographed from the lowest height the candidate camera was fitted at (Z 80 / 90, not Z 50 / 60).
+- The report gives the board as printed (scale and size along x and y), the slope, the fit and the
+  held-out check at each height in px and mm, and warnings: a board more than 0.2 % from true, a
+  slope above 0.6 mm per 100 mm, no photos below Z 120, between Z 120 and Z 220, or above Z 220.
+
+On the recorded photos of 2026-12-04 (48 fitted, 16 held out; the starting camera is the one in use):
+
+| Fit | Board (mm; a ruler says 260 x 341.3) | Slope X / Y (mm per 100 mm) | Fit (px) | Held out, rms (mm) |
+|---|---|---|---|---|
+| old (one scale, level) | 260.43 x 340.56 | not fitted | 1.00 | 0.26 |
+| ruler | 259.82 x 341.29 | -0.20 / +0.33 | 0.62 | 0.17 |
+| ruler, corners freed | 259.83 x 341.28 | -0.24 / +0.26 | 0.53 | 0.15 |
+
+Held out by height, ruler fit: 0.07 mm at Z 80, 0.09 at Z 110, 0.13 at Z 150, 0.14 at Z 195, 0.16
+at Z 240, 0.17 at Z 285, 0.20 at Z 330 (old fit: 0.12 to 0.28). The printed corners sit 0.12 mm
+rms (0.43 at worst) from an ideal board with the fitted scales.
+
+Checked against things the fit never saw:
+
+- Four burned crosses, each photographed centred from Z 150, 110 and 80, the camera tied to the
+  beam on their mean: the mean miss is 0.056 mm at Z 80, 0.016 at Z 110 and 0.060 at Z 150
+  (the camera in use: 0.039, 0.014, 0.040). The centre still drifts 0.12 mm between Z 80 and
+  Z 150 (in use: 0.08); the board's scale and the slope do not touch that, and it is not fixed here.
+- A sheet of 12 markers registered from one high photo against its close-up registration, rms over
+  the sheet: 0.13 mm from Z 330, 0.15 at Z 290, 0.17 at Z 255, 0.18 at Z 220, 0.23 at Z 185,
+  0.22 at Z 150 with the fitted slope as the bed (the camera in use: 0.34 to 0.43). Without the
+  slope the same camera gives 0.22 to 0.41: the slope has to be applied where the photo is read.
+
+To run it: print the large board at 100 %, tape it flat in the middle of the bare bed, home (G28).
+On the tab under "Close-up camera and red dot" choose the large board, give its thickness, tick
+the clear-bed box and press "Photograph the board", then "Solve the lens"; read the board's size
+and the slope in the card's summary. Then the crosses and "Tie to the beam" as before, and "Use
+this calibration". Through the API: `closeup_calib_capture {stage: "board", board: "large",
+paper_h: 0.1, clear: true}`, `closeup_calib_solve {}` (or `{refine: true}`), then the cross stage.
+A camera fitted with the large board is calibrated from Z 80 up, so a close-up below that
+(stand-off under 80 mm) is refused until the stand-off is raised or the A4 board is used.
+
 ## M9 design (2026-12-03; nothing built beyond step 0)
 
 What the bridge can know. It knows a line was sent, not that it was burned: the firmware holds

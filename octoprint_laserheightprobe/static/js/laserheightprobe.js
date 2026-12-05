@@ -146,6 +146,10 @@ $(function () {
         self.closeupMessage = ko.observable("");
         self.closeupCalibClear = ko.observable(false);
         self.closeupCalibMessage = ko.observable("");
+        self.closeupCalibBoard = ko.observable("a4");      // or "large": 13 x 17 squares of 20 mm, fills the bed
+        self.closeupCalibPaper = ko.observable(0.1);       // mm: the board's thickness
+        self.closeupCalibRefine = ko.observable(false);    // an uneven print: free every corner
+        self.closeupCalibLarge = ko.pureComputed(function () { return self.closeupCalibBoard() === "large"; });
         self.markersMessage = ko.observable("");
         var closeupDrag = null;
         self.rotary = ko.observable(null);
@@ -1291,6 +1295,13 @@ $(function () {
             var t = "";
             if (c.board) t += "Lens: fits the board photos within " + c.board.fit_rms_px.toFixed(2) + " px; held-back photos within " +
                 (c.board.holdout_rms_mm === null ? "?" : c.board.holdout_rms_mm.toFixed(2)) + " mm. ";
+            if (c.board && c.board.mode === "ruler") {
+                t += "Board as printed: " + c.board.size_x_mm.toFixed(2) + " x " + c.board.size_y_mm.toFixed(2) + " mm";
+                if (c.board.tilt_x_per_100 !== null && c.board.tilt_x_per_100 !== undefined)
+                    t += "; bed slope " + c.board.tilt_x_per_100.toFixed(2) + " / " + c.board.tilt_y_per_100.toFixed(2) + " mm per 100 mm (X / Y)";
+                t += ". ";
+            }
+            if (c.board && c.board.warning) t += "Note: " + c.board.warning + ". ";
             if (c.cross) t += "Beam: crosses within " + c.cross.rms_mm.toFixed(2) + " mm (each left out in turn: " +
                 (c.cross.loo_max_mm === null ? "?" : c.cross.loo_max_mm.toFixed(2)) + " mm at worst). ";
             if (c.board && c.cross) t += "Good if both are under about 0.3 mm.";
@@ -1298,14 +1309,19 @@ $(function () {
         });
         self.closeupCalibCapture = function (stage) {
             self.closeupCalibMessage("");
-            command("closeup_calib_capture", {stage: stage, clear: true}).done(function (out) {
+            var ask = {stage: stage, clear: true};
+            if (stage === "board") {
+                ask.board = self.closeupCalibBoard();
+                ask.paper_h = number(self.closeupCalibPaper());
+            }
+            command("closeup_calib_capture", ask).done(function (out) {
                 self.closeupCalibClear(false);
                 self.closeupCalibMessage(out.photos + " photos started; the head comes back up at the end.");
             }).fail(fail(self.closeupCalibMessage));
         };
         self.closeupCalibSolve = function () {
             self.closeupCalibMessage("Solving...");
-            command("closeup_calib_solve", {}).done(function () {
+            command("closeup_calib_solve", {paper_h: number(self.closeupCalibPaper()), refine: self.closeupCalibRefine()}).done(function () {
                 self.closeupCalibMessage("Lens solved: now the crosses.");
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));

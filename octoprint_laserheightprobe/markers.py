@@ -36,13 +36,19 @@ LIMITS = dict(side=0.02, rms=0.3, scale=0.02, off_centre=10.0)
 NEEDS = dict(affine=3, similarity=2)    # markers a fit needs
 
 
-def to_lightburn(model, head, px, h, o, d_bed=0.0):
-    """LightBurn mm (N, 2) of pixels px (N, 2) on the plane h above the bed, seen from head."""
+def to_lightburn(model, head, px, h, o, d_bed=0.0, surface=None):
+    """LightBurn mm (N, 2) of pixels px (N, 2) on the plane h above the bed, seen from head.
+    surface(x, y), B frame: the bed's own height under each point (a sloping bed moves a point
+    read from high up by 0.2 mm and more), added to h."""
     np = _np()
-    return model.to_plane(head, px, h, d_bed) - np.asarray(o, float)
+    xy = model.to_plane(head, px, h, d_bed)
+    if surface is not None:
+        for _ in range(3):                       # the height depends on where the point is: settles at once
+            xy = model.to_plane(head, px, h + np.asarray(surface(xy[:, 0], xy[:, 1]), float), d_bed)
+    return xy - np.asarray(o, float)
 
 
-def observe(model, head, gray, h, o, d_bed=0.0, dictionary=DICTIONARY, margin=EDGE_MARGIN):
+def observe(model, head, gray, h, o, d_bed=0.0, dictionary=DICTIONARY, margin=EDGE_MARGIN, surface=None):
     """The markers in one photo taken at head (machine X, Y, Z), as marker dicts."""
     np = _np()
     if gray.shape[0] != model.height or gray.shape[1] != model.width:
@@ -53,7 +59,7 @@ def observe(model, head, gray, h, o, d_bed=0.0, dictionary=DICTIONARY, margin=ED
     nadir = np.array(model.nadir(head, h, d_bed)) - np.asarray(o, float)
     out = []
     for i, px in zip(ids, corners):
-        lb = to_lightburn(model, head, px, h, o, d_bed)
+        lb = to_lightburn(model, head, px, h, o, d_bed, surface)
         cut = bool(px.min() < margin or px[:, 0].max() > model.width - 1 - margin
                    or px[:, 1].max() > model.height - 1 - margin)
         out.append(dict(id=int(i), corners_lb=lb, corners_px=px, head=head, cut=cut,

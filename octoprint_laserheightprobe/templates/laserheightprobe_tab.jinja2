@@ -685,11 +685,22 @@
       <summary><i class="fas fa-camera"></i> Close-up camera and red dot <span class="muted" data-bind="text: closeupCalibText"></span></summary>
       <p class="muted lhp-small">Only needed once, or after the camera or the module is knocked. Each step uses the newest photos; nothing is used until the last button.</p>
       <ol>
-        <li><a href="plugin/laserheightprobe/closeup_board.png" target="_blank">Print the board</a> on A4 at 100 % (no scaling) and tape it flat in the middle of the bare bed.</li>
+        <li>Board:
+          <select class="input-xlarge" data-bind="value: closeupCalibBoard">
+            <option value="a4">A4: 13 x 18 squares of 15 mm (close-ups, Z40 to Z290)</option>
+            <option value="large">Large: 13 x 17 squares of 20 mm, 260 x 340 mm (Z80 to Z330)</option>
+          </select>
+          <a href="plugin/laserheightprobe/closeup_board.png" target="_blank" data-bind="visible: !closeupCalibLarge()">Print the board</a>
+          <a href="plugin/laserheightprobe/closeup_board.png?board=large" target="_blank" data-bind="visible: closeupCalibLarge">Print the board</a>
+          <span data-bind="visible: !closeupCalibLarge()">on A4</span><span data-bind="visible: closeupCalibLarge">on Tabloid (11 x 17 in), 600 dpi,</span>
+          at 100 % (no scaling) and tape it flat in the middle of the bare bed. It need not print true to size: the head's own moves measure it.
+          Its thickness: <input type="number" class="input-mini" step="0.05" min="0" max="10" data-bind="value: closeupCalibPaper"> mm (paper 0.1).</li>
         <li><label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibClear">
-          The bed holds nothing but the board (or the crosses' paper): the head goes down to Z40.</label>
-          <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('board'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the board (about 25 min)</button>
-          <button class="btn btn-small" data-bind="click: closeupCalibSolve, enable: canProbe() && !running() && closeupCalibInfo().board">Solve the lens</button></li>
+          The bed holds nothing but the board (or the crosses' paper): the head goes down to
+          <span data-bind="text: closeupCalibLarge() ? 'Z80 for the large board' : 'Z40'"></span>.</label>
+          <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('board'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the board (<span data-bind="text: closeupCalibLarge() ? '63 photos, about 10 min' : 'about 25 min'"></span>)</button>
+          <button class="btn btn-small" data-bind="click: closeupCalibSolve, enable: canProbe() && !running() && closeupCalibInfo().board">Solve the lens</button>
+          <label class="checkbox inline"><input type="checkbox" data-bind="checked: closeupCalibRefine"> uneven print (place every corner from the photos)</label></li>
         <li>Take the board off. Burn the four alignment crosses (16 mm, at LightBurn (60, 100), (200, 100), (60, 250), (200, 250)) on
           fresh paper, and photograph them before anything moves:
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('cross'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the crosses (about 7 min)</button>

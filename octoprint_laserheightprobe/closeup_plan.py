@@ -14,6 +14,13 @@ BOARD_HIGH = ((120.0, ((0, 0), (-40, -40), (40, -40), (-40, 40), (40, 40))),
               (200.0, ((0, 0), (-60, 0), (60, 0))),
               (290.0, ((0, 0), (0, -60), (0, 60))))
 HOLDOUT_Z = 45.0                       # the whole level, plus one corner of each other level
+# Stage A with the large board (13 x 17 squares of 20 mm): a 3x3 head grid at every height from
+# the lowest the camera can find its squares (Z80: none at Z60, 2026-12-04) to the top of the
+# travel. A fit from close photos alone was 0.3-0.45 mm out across the photo at Z255-330, and one
+# from high photos alone drifted 0.1 mm at the photo's centre by Z80. Nothing goes below Z80.
+BOARD_LARGE_LEVELS = ((80.0, 25.0), (110.0, 30.0), (150.0, 60.0), (195.0, 60.0), (240.0, 60.0), (285.0, 60.0),
+                      (330.0, 60.0))
+CROSS_Z0 = 50.0                        # the lowest cross photo
 # Stage B (burned crosses): each cross centred, then moved across the photo, and one higher.
 CROSS_POSES = ((50.0, 0.0, 0.0), (50.0, 15.0, 0.0), (50.0, 0.0, 15.0), (60.0, 0.0, 0.0))
 
@@ -187,9 +194,21 @@ def plan(box_lb, h, standoff, ctx, model):
                 seconds=seconds, o=(ox, oy), clearance=clearance)
 
 
-def calib_poses(stage, target, model):
+def calib_poses(stage, target, model, board="a4", lift=0.0):
     """Head positions for calibration photos. stage "board": target is the board's middle in the
-    B frame. stage "cross": target is the list of burned crosses in the B frame (LB + o)."""
+    B frame; board "a4" or "large" picks the plan. stage "cross": target is the list of burned
+    crosses in the B frame (LB + o), and lift raises every cross photo (a camera fitted from Z80 up
+    is tied from Z80 up, not from below what it was fitted at)."""
+    if stage == "board" and board == "large":
+        poses = []
+        for z, d in BOARD_LARGE_LEVELS:
+            for j, dy in enumerate((-d, 0.0, d)):
+                for i, dx in enumerate((-d, 0.0, d)):
+                    held = (i == 2 and j == 2) or (i == 0 and j == 1)     # a corner and an edge of every level
+                    poses.append(_pose(target, dx, dy, z, model, holdout=held))
+        return poses
+    if stage == "board" and board != "a4":
+        raise ValueError("unknown board %r (a4 or large)" % (board,))
     if stage == "board":
         poses = []
         for z, d in BOARD_LEVELS:
@@ -202,6 +221,8 @@ def calib_poses(stage, target, model):
                 poses.append(_pose(target, dx, dy, z, model, holdout=False))
         return poses
     if stage == "cross":
-        return [_pose(cross, dx, dy, z, model, cross=n, holdout=False)
+        if lift < 0:
+            raise ValueError("cross photos are never taken lower than Z%.0f" % CROSS_Z0)
+        return [_pose(cross, dx, dy, z + lift, model, cross=n, holdout=False)
                 for n, cross in enumerate(target) for z, dx, dy in CROSS_POSES]
     raise ValueError("unknown calibration stage %r (board or cross)" % (stage,))

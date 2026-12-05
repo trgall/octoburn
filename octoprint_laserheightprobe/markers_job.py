@@ -99,13 +99,16 @@ class Finder(object):
     model: the camera. args: arguments(). o, limits, d_bed: as _closeup_setup's ctx. overview:
     the high pose (x, y, z). save(name, data): keeps a photo (bytes) or a JSON file (anything
     else) in the session's folder. lift(x, y): how far the firmware's bed levelling raises the
-    head there. approach: closeup_approach_mm. info: more for poses.json."""
+    head there. approach: closeup_approach_mm. info: more for poses.json. surface(x, y): the
+    bed's height under the sheet (the calibration's fitted plane), None for a level bed."""
 
-    def __init__(self, model, args, o, limits, d_bed, overview, save, session, lift=None, approach=0.0, info=None):
+    def __init__(self, model, args, o, limits, d_bed, overview, save, session, lift=None, approach=0.0, info=None,
+                 surface=None):
         self.model, self.args, self.session = model, args, session
         self.o, self.limits, self.d_bed = tuple(o), limits, d_bed
         self._save, self._lift, self._approach = save, lift or (lambda x, y: 0.0), float(approach or 0.0)
         self._info = dict(info or {})
+        self._surface = surface
         self.wanted = args["ids"] or (sorted(args["layout"]) if args["layout"] else None)
         self.tiles, self.shots = [], []
         self.high, self.close = [], []
@@ -152,7 +155,8 @@ class Finder(object):
         self._save(name, jpeg)
         head = (pose[0], pose[1], pose[2] + self._lift(pose[0], pose[1]))
         a = self.args
-        found = markers.observe(self.model, head, cvio.decode(jpeg), a["paper_h"], self.o, self.d_bed, a["dictionary"])
+        found = markers.observe(self.model, head, cvio.decode(jpeg), a["paper_h"], self.o, self.d_bed, a["dictionary"],
+                                surface=self._surface)
         self.shots.append(dict(file=name, stage=tile["stage"], x=pose[0], y=pose[1], z=pose[2], head=list(head),
                                id=tile.get("id"), found=sorted(m["id"] for m in found)))
         if tile["stage"] == "high":

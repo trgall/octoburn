@@ -197,18 +197,19 @@ def _edge_corners(g, quad, cells=6, passes=2):
     return quad
 
 
-def board_page(spec, dpi=600, page_mm=(210.0, 297.0)):
-    """A printable A4 page (PNG) with the board centred at its true size when printed at dpi,
-    100 %, and a caption saying so."""
+def board_page(spec, dpi=600, page_mm=None):
+    """A printable page (PNG; the board's own page size, A4 unless it says otherwise) with the
+    board centred at its true size when printed at dpi, 100 %, and a caption saying so."""
     np, cv2 = _np(), _cv()
     mm = dpi / 25.4
+    page_mm = page_mm or spec.get("page") or (210.0, 297.0)
     bw, bh = spec["squares"][0] * spec["square"], spec["squares"][1] * spec["square"]
     board = charuco_board(spec).generateImage((int(round(bw * mm)), int(round(bh * mm))), marginSize=0, borderBits=1)
     page = np.full((int(round(page_mm[1] * mm)), int(round(page_mm[0] * mm))), 255, np.uint8)
     y0, x0 = (page.shape[0] - board.shape[0]) // 2, (page.shape[1] - board.shape[1]) // 2
     page[y0:y0 + board.shape[0], x0:x0 + board.shape[1]] = board
-    caption = ("ChArUco %dx%d, %g mm squares, %s. Print at 100%% (no fit to page). Tape flat."
-               % (spec["squares"][0], spec["squares"][1], spec["square"], spec["dictionary"]))
+    caption = ("ChArUco %dx%d, %g mm squares, %s. Print at %d dpi, 100%% (no fit to page). Tape flat."
+               % (spec["squares"][0], spec["squares"][1], spec["square"], spec["dictionary"], dpi))
     cv2.putText(page, caption, (x0, y0 + board.shape[0] + int(5 * mm)), cv2.FONT_HERSHEY_SIMPLEX,
                 dpi / 600.0, 0, max(1, int(dpi / 300)), cv2.LINE_AA)
     ok, buf = cv2.imencode(".png", page)

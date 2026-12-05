@@ -1,0 +1,302 @@
+"""Stage A when the printed board is not true to size and the bed is not level.
+
+The head's own moves are the ruler: the same board seen from head positions a known distance
+apart fixes the photo's scale each way, so the board's printed size along x and y, the bed's
+slope against the head's XY motion and the machine's skew can all be fitted (measured on the
+A350, 2026-12-04: a printer 0.38 % long one way, a bed sloping 0.3 mm per 100 mm). Photos from
+close and from high go into one fit. Without sideways moves the old fit is used, and says so.
+"""
+import json
+
+import numpy as np
+import pytest
+
+from lhp_pkg import calib_solve as cs
+from lhp_pkg import camera_model as cm
+from lhp_pkg import closeup_plan as cp
+from lhp_pkg import markers as mk
+from lhp_pkg.closeup_libs import CloseupError
+
+TRUE = dict(f=821.2, aspect=0.9371, cx=522.5, cy=631.9, k1=-0.023, k2=0.030, rvec=(-0.0126, 0.0068, 0.0313),
+            e=-10.6, skew=0.0022)
+# the large board's top-left corner on the bed (camera-centred): it then lies about the plan's target
+POSE = dict(bx=30.0, by=345.0, psi=0.008, s=0.9993, ry=1.0038 / 0.9993, shear=-0.0008)
+TILT = (-0.0032, 0.0032)            # mm per mm along X, Y
+TARGET = (160.0, 175.0)
+PAPER = 0.1
+
+
+def true_model():
+    return cm.CameraModel(t=(0.0, 0.0), **TRUE)
+
+
+def guess():
+    """What the plugin starts from: the camera in use, calibrated the old way."""
+    return cm.CameraModel(f=820.4, aspect=0.9387, cx=524.0, cy=633.8, k1=-0.0244, k2=0.0322,
+                          rvec=(-0.0106, 0.0054, 0.03), e=-10.76, t=(0.0, 0.0))
+
+
+def bed(xy, tilt=TILT, at=TARGET):
+    return tilt[0] * (xy[:, 0] - at[0]) + tilt[1] * (xy[:, 1] - at[1])
+
+
+def photos(poses=None, pose=POSE, tilt=TILT, paper=PAPER, noise=0.0, seed=4, bumps=None):
+    """Board sightings rendered through the true camera: a stretched board on a sloping bed."""
+    rng = np.random.default_rng(seed)
+    model = true_model()
+    ids, bxy = cs.board_corners(cs.BOARD_LARGE["squares"], cs.BOARD_LARGE["square"])
+    world = cs.board_to_world(bxy, pose) + (0.0 if bumps is None else bumps)
+    pts = np.column_stack([world, paper + bed(world, tilt)])
+    obs = []
+    for p in (cp.calib_poses("board", TARGET, guess(), "large") if poses is None else poses):
+        head = (p["x"], p["y"], p["z"])
+        px = model.project(head, pts)
+        keep = (px[:, 0] > 25) & (px[:, 0] < 999) & (px[:, 1] > 25) & (px[:, 1] < 1255)
+        if keep.sum() >= 6:
+            obs.append(dict(head=head, ids=[int(i) for i in np.where(keep)[0]],
+                            px=(px[keep] + rng.normal(0, noise, (int(keep.sum()), 2))).tolist(), holdout=p["holdout"]))
+    return obs
+
+
+def same_view(fit, pose, head=(224.0, 181.0, 150.0)):
+    """The largest mm difference, over a whole photo, between where the fitted and the true camera
+    put a pixel on the bed."""
+    grid = np.array([[u, v] for u in np.linspace(60, 964, 7) for v in np.linspace(60, 1220, 7)])
+    truth = true_model().to_plane(head, grid, PAPER)
+    for _ in range(3):
+        truth = true_model().to_plane(head, grid, PAPER + bed(truth))
+    mine = fit.to_plane(head, grid, PAPER)
+    for _ in range(3):
+        mine = fit.to_plane(head, grid, PAPER + bed(mine))
+    return float(np.abs(mine - truth).max())
+
+
+def test_a_stretched_board_on_a_sloping_bed_is_measured_by_the_heads_moves():
+    fit, pose, rep = cs.solve_board(photos(), guess(), board="large", paper_h=PAPER)
+    assert rep["mode"] == "ruler" and rep["ruler"]["ok"]
+    assert rep["scale_x"] == pytest.approx(0.9993, abs=0.0002)             # within 0.02 %
+    assert rep["scale_y"] == pytest.approx(1.0038, abs=0.0002)
+    assert rep["size_x_mm"] == pytest.approx(260.0 * 0.9993, abs=0.05)
+    assert rep["size_y_mm"] == pytest.approx(340.0 * 1.0038, abs=0.07)
+    assert rep["tilt_x_per_100"] == pytest.approx(-0.32, abs=0.02)         # mm per 100 mm
+    assert rep["tilt_y_per_100"] == pytest.approx(0.32, abs=0.02)
+    assert rep["bed"]["source"] == "fitted"
+    assert fit.aspect == pytest.approx(TRUE["aspect"], abs=0.0001)         # the stretch is not in the camera
+    assert fit.skew == pytest.approx(TRUE["skew"], abs=0.0001)
+    assert fit.e == pytest.approx(TRUE["e"], abs=0.02)
+    assert rep["holdout_photos"] >= 10 and rep["holdout_max_mm"] <= 0.02   # held-out photos, every corner
+    assert same_view(fit, pose) <= 0.02
+    assert fit.z_range == (80.0, 330.0)
+
+
+def test_noisy_corners_still_give_the_board_and_the_bed():
+    fit, pose, rep = cs.solve_board(photos(noise=0.2), guess(), board="large", paper_h=PAPER)
+    assert rep["scale_x"] == pytest.approx(0.9993, abs=0.0002) and rep["scale_y"] == pytest.approx(1.0038, abs=0.0002)
+    assert rep["tilt_x_per_100"] == pytest.approx(-0.32, abs=0.03) and rep["tilt_y_per_100"] == pytest.approx(0.32, abs=0.03)
+    assert rep["holdout_rms_mm"] <= 0.1 and same_view(fit, pose) <= 0.05       # 0.2 px is 0.08 mm from Z330
+
+
+def test_the_old_fit_puts_the_boards_stretch_into_the_camera():
+    obs = photos()
+    old, _, old_rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER, ruler_fit=False)
+    new, _, new_rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER)
+    assert old_rep["mode"] == "classic" and old_rep["tilt_x_per_100"] is None and old_rep["bed"]["source"] == "flat"
+    assert old_rep["scale_x"] == old_rep["scale_y"]                        # one scale: the board taken as true
+    assert abs(old.aspect - TRUE["aspect"]) > 0.001                        # 0.45 % of stretch has to go somewhere
+    assert old_rep["holdout_rms_mm"] > 5 * new_rep["holdout_rms_mm"] + 0.05
+    assert "taken as printed true" in " ".join(old_rep["warnings"])
+
+
+def test_the_heads_moves_are_a_ruler_only_when_they_spread_both_ways():
+    at = lambda *xyz: dict(head=xyz)
+    grid = [at(x, y, 150.0) for x in (0.0, 30.0) for y in (0.0, 30.0)]
+    assert cs.ruler(grid)["ok"] and cs.ruler(grid)["positions"] == 4
+    line = [at(x, 2.0 * x, z) for x in (0.0, 30.0, 60.0) for z in (100.0, 200.0)]      # far, but all along one line
+    assert not cs.ruler(line)["ok"] and cs.ruler(line)["span_mm"][1] < 1.0
+    small = [at(x, y, 150.0) for x in (0.0, 15.0) for y in (0.0, 15.0)]                # under RULER_MM across
+    assert not cs.ruler(small)["ok"]
+    assert not cs.ruler([at(0.0, 0.0, z) for z in (80.0, 150.0, 330.0)])["ok"]         # one spot, three heights
+    assert not cs.ruler(grid[:2])["ok"]                                                # two photos are a line
+
+
+def test_photos_from_one_spot_fall_back_to_the_old_fit_and_say_so():
+    poses = [p for p in cp.calib_poses("board", TARGET, guess(), "large") if p["dx"] == 0 and p["dy"] == 0]
+    for p in poses:
+        p["holdout"] = False
+    obs = photos(poses, pose=dict(POSE, s=1.0, ry=1.0, shear=0.0), tilt=(0.0, 0.0))
+    fit, pose, rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER)
+    assert rep["mode"] == "classic" and not rep["ruler"]["ok"]
+    assert rep["bed"]["tilt"] is None and fit.skew == 0.0
+    assert pose["ry"] == 1.0 and pose["shear"] == 0.0
+    said = " ".join(rep["warnings"])
+    assert "taken as printed true" in said and "sideways" in said
+    with pytest.raises(CloseupError, match="sideways"):
+        cs.solve_board(obs, guess(), board="large", paper_h=PAPER, ruler_fit=True)
+
+
+def test_a_height_map_given_to_the_fit_keeps_the_slope_from_being_fitted_twice():
+    surface = lambda x, y: TILT[0] * (np.asarray(x, float) - TARGET[0]) + TILT[1] * (np.asarray(y, float) - TARGET[1])
+    fit, pose, rep = cs.solve_board(photos(), guess(), board="large", paper_h=PAPER, surface=surface)
+    assert rep["mode"] == "ruler" and rep["bed"] == dict(source="surface", tilt=None, at=rep["bed"]["at"])
+    assert rep["tilt_x_per_100"] is None and "tilt_x" not in rep["sd"]
+    assert rep["scale_y"] == pytest.approx(1.0038, abs=0.0002) and rep["holdout_max_mm"] <= 0.02
+    assert fit.e == pytest.approx(TRUE["e"], abs=0.02)
+
+
+def test_the_boards_thickness_is_an_input_so_the_camera_is_measured_from_the_bed():
+    obs = photos(paper=3.0)                                               # a board on 3 mm card
+    right, _, _ = cs.solve_board(obs, guess(), board="large", paper_h=3.0)
+    wrong, _, _ = cs.solve_board(obs, guess(), board="large", paper_h=0.1)
+    assert right.e == pytest.approx(TRUE["e"], abs=0.02)
+    assert wrong.e == pytest.approx(TRUE["e"] - 2.9, abs=0.05)             # the camera 2.9 mm too close to the bed
+
+
+def test_an_uneven_print_is_put_right_corner_by_corner():
+    _, bxy = cs.board_corners(cs.BOARD_LARGE["squares"], cs.BOARD_LARGE["square"])
+    rng = np.random.default_rng(11)
+    # a print that wanders: a slow wave across the page plus a little per corner (0.16 mm rms seen)
+    bumps = np.column_stack([0.2 * np.sin(bxy[:, 1] / 60.0), 0.15 * np.cos(bxy[:, 0] / 50.0)]) + rng.normal(0, 0.03, bxy.shape)
+    obs = photos(bumps=bumps, noise=0.1)
+    plain, _, plain_rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER)
+    fit, pose, rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER, refine=True)
+    assert plain_rep["corners"] is None
+    assert rep["corners"]["refined"] >= 180 and 0.1 <= rep["corners"]["rms_mm"] <= 0.25
+    assert rep["fit_rms_px"] < 0.5 * plain_rep["fit_rms_px"]
+    assert rep["holdout_rms_mm"] < 0.5 * plain_rep["holdout_rms_mm"] and rep["holdout_rms_mm"] <= 0.07
+    truth = cs.board_to_world(bxy, POSE) + bumps
+    seen = cs.board_world(range(len(bxy)), pose, "large")
+    placed = [int(i) for i in pose["refined"]]
+    assert np.abs(seen[placed] - truth[placed]).max() <= 0.06              # each corner where it really is
+    assert same_view(fit, pose) <= 0.06
+
+
+def test_the_report_gives_every_height_and_warns_about_what_was_not_covered():
+    obs = photos(noise=0.2)
+    _, _, rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER)
+    assert [row["z"] for row in rep["heights"]] == [80.0, 110.0, 150.0, 195.0, 240.0, 285.0, 330.0]
+    for row in rep["heights"]:
+        assert row["photos"] >= 6 and row["holdout_photos"] >= 1
+        assert 0.1 <= row["rms_px"] <= 0.4 and row["rms_mm"] <= 0.15 and row["holdout_rms_mm"] <= 0.15
+    assert rep["heights"][0]["rms_mm"] < rep["heights"][-1]["rms_mm"]      # the same pixels are more mm from high up
+    said = " ".join(rep["warnings"])
+    assert "0.38 % long along its y" in said and "along its x" not in said  # x is 0.07 % short: under 0.2 %
+    assert "heights" not in said
+    low = [o for o in obs if o["head"][2] <= 110.0]
+    _, _, low_rep = cs.solve_board(low, guess(), board="large", paper_h=PAPER)
+    said = " ".join(low_rep["warnings"])
+    assert "middle (Z120 to Z220)" in said and "high (above Z220)" in said and "close" not in said
+    steep = photos(tilt=(0.009, 0.0))
+    _, _, steep_rep = cs.solve_board(steep, guess(), board="large", paper_h=PAPER)
+    assert "is the board lying flat" in " ".join(steep_rep["warnings"])
+
+
+def test_the_report_and_the_model_survive_json():
+    fit, pose, rep = cs.solve_board(photos(), guess(), board="large", paper_h=PAPER, refine=True)
+    json.dumps(rep)
+    assert fit.residuals["stage_a"]["mode"] == "ruler" and fit.residuals["stage_a"]["paper_h"] == PAPER
+    assert cm.CameraModel.from_dict(json.loads(json.dumps(fit.to_dict()))).skew == fit.skew
+
+
+# -- the bed's slope travels with the camera fitted against it --------------------------------
+def test_the_fit_leaves_its_slope_in_the_model_and_drops_one_it_did_not_fit():
+    obs = photos()
+    fit, pose, rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER)
+    assert fit.bed_plane == pytest.approx(tuple(rep["bed"]["tilt"]) + tuple(rep["bed"]["at"]))
+    assert rep["bed"]["at"] == pytest.approx(TARGET, abs=8.0)             # the board's middle, as first read
+    across = fit.bed_surface()(np.array([60.0, 160.0]), np.array([175.0, 175.0]))
+    assert across[1] - across[0] == pytest.approx(-0.32, abs=0.02)
+    stale = guess()
+    stale.bed_plane = (0.01, 0.01, 0.0, 0.0)                               # the camera in use had a slope
+    old, _, _ = cs.solve_board(obs, stale, board="large", paper_h=PAPER, ruler_fit=False)
+    assert old.bed_plane is None
+
+
+OLD_MODEL = dict(width=1024, height=1280, f=820.37, aspect=0.93869, cx=523.96, cy=633.78, k1=-0.0244, k2=0.0322,
+                 rvec=[-0.0106, 0.0054, 0.03], t=[-59.05, -1.39], e=-10.757, bed_ref=31.95, o_burn=[5.6, 5.7],
+                 z_range=[60.0, 290.0], residuals=dict(stage_a=dict(photos=26)), created=1796023381.5,
+                 surface_ref=None, skew=0.0)
+
+
+def test_a_model_saved_before_the_bed_slope_existed_loads_unchanged():
+    model = cm.CameraModel.from_dict(OLD_MODEL)
+    assert model.bed_plane is None and model.bed_surface() is None
+    again = model.to_dict()
+    assert again.pop("bed_plane") is None and again == OLD_MODEL
+    head, px = (200.0, 150.0, 150.0), [[100.0, 200.0], [900.0, 1100.0]]
+    fresh = cm.CameraModel(**dict((k, v) for k, v in OLD_MODEL.items() if v is not None))
+    assert np.array_equal(model.to_plane(head, px, 0.1), fresh.to_plane(head, px, 0.1))
+
+
+def test_the_bed_slope_is_kept_with_the_model_and_follows_the_tie_to_the_beam():
+    model = cm.CameraModel.from_dict(dict(OLD_MODEL, bed_plane=[-0.0032, 0.0032, 224.0, 181.0]))
+    surface = model.bed_surface()
+    # zero at the board's middle, which the fit saw camera-centred: t puts it in the beam frame
+    assert float(surface(224.0 - 59.05, 181.0 - 1.39)) == pytest.approx(0.0, abs=1e-12)
+    assert float(surface(324.0 - 59.05, 181.0 - 1.39)) == pytest.approx(-0.32)
+    assert list(surface(np.array([164.95, 164.95]), np.array([179.61, 279.61]))) == pytest.approx([0.0, 0.32])
+    assert cm.CameraModel.from_dict(json.loads(json.dumps(model.to_dict()))).bed_plane == model.bed_plane
+    same = cs.plane_surface((-0.0032, 0.0032), (224.0, 181.0), model.t)
+    assert float(same(100.0, 50.0)) == pytest.approx(float(surface(100.0, 50.0)))
+
+
+def test_a_point_on_a_sloping_bed_is_read_at_its_own_height():
+    model = cm.CameraModel.from_dict(dict(OLD_MODEL, bed_plane=[-0.0032, 0.0032, 224.0, 181.0]))
+    surface, o, head = model.bed_surface(), (5.6, 5.7), (224.0, 181.0, 330.0)
+    spots = np.array([[40.0, 300.0], [165.0, 180.0], [290.0, 60.0]])       # B frame, across the slope
+    px = model.project(head, np.column_stack([spots, 0.1 + surface(spots[:, 0], spots[:, 1])]))
+    flat = mk.to_lightburn(model, head, px, 0.1, o) + o
+    sloped = mk.to_lightburn(model, head, px, 0.1, o, surface=surface) + o
+    assert np.abs(sloped - spots).max() < 1e-4
+    assert np.abs(flat - spots).max() > 0.2                               # 0.8 mm of height, far off the axis
+
+
+# -- the capture plan ---------------------------------------------------------------------------
+class Offset(object):
+    """The A350's camera, as far as aiming goes: it looks about 59 mm to the -X side of the beam."""
+
+    def centre_offset(self, z, h, margin=0, d_bed=0.0):
+        return -59.0 + 0.006 * z, -1.4 - 0.011 * z
+
+
+def test_the_large_board_is_photographed_on_a_grid_at_every_height_and_never_low():
+    poses = cp.calib_poses("board", (165.6, 180.7), Offset(), "large")       # LightBurn (160, 175) on the A350
+    assert sorted(set(p["z"] for p in poses)) == [80.0, 110.0, 150.0, 195.0, 240.0, 285.0, 330.0]
+    assert len(poses) == 7 * 9
+    assert min(p["z"] for p in poses) >= cs.BOARD_LARGE["lowest_z"] == 80.0
+    for z in (80.0, 110.0, 150.0, 195.0, 240.0, 285.0, 330.0):
+        level = [p for p in poses if p["z"] == z]
+        assert len(set((p["x"], p["y"]) for p in level)) == 9
+        assert sum(1 for p in level if p["holdout"]) == 2                  # a corner and an edge of every level
+        assert cs.ruler([dict(head=(p["x"], p["y"], p["z"])) for p in level if not p["holdout"]])["ok"]
+    # inside the A350's soft limits (X -19..326, Y -10..347, Z 0..334), the 2 mm approach step included
+    assert min(p["x"] for p in poses) - 2.0 >= -19.0 and max(p["x"] for p in poses) <= 326.0
+    assert min(p["y"] for p in poses) - 2.0 >= -10.0 and max(p["y"] for p in poses) <= 347.0
+    assert max(p["z"] for p in poses) <= 334.0
+    assert max(abs(p["dx"]) for p in poses) == 60.0 and max(abs(p["dx"]) for p in poses if p["z"] == 80.0) == 25.0
+    for p in poses:
+        assert round(p["x"], 1) == p["x"] and round(p["y"], 1) == p["y"]
+    with pytest.raises(ValueError, match="unknown board"):
+        cp.calib_poses("board", (165.6, 180.7), Offset(), "huge")
+
+
+def test_the_a4_boards_plan_is_what_it_was():
+    assert cp.calib_poses("board", (160.0, 175.0), Offset()) == cp.calib_poses("board", (160.0, 175.0), Offset(), "a4")
+    assert len(cp.calib_poses("board", (160.0, 175.0), Offset())) == 56
+
+
+def test_cross_photos_can_be_lifted_but_never_lowered():
+    crosses = [(65.6, 105.7), (205.6, 105.7)]
+    low = cp.calib_poses("cross", crosses, Offset())
+    high = cp.calib_poses("cross", crosses, Offset(), lift=30.0)
+    assert sorted(set(p["z"] for p in low)) == [50.0, 60.0] and sorted(set(p["z"] for p in high)) == [80.0, 90.0]
+    assert [(p["dx"], p["dy"], p["cross"]) for p in low] == [(p["dx"], p["dy"], p["cross"]) for p in high]
+    with pytest.raises(ValueError, match="never"):
+        cp.calib_poses("cross", crosses, Offset(), lift=-5.0)
+
+
+def test_both_boards_are_known_by_name():
+    assert cs.board_spec() is cs.BOARD and cs.board_spec("a4") is cs.BOARD and cs.board_spec("large") is cs.BOARD_LARGE
+    ids, xy = cs.board_corners(cs.BOARD_LARGE["squares"], cs.BOARD_LARGE["square"])
+    assert len(ids) == 12 * 16 and xy[1][0] - xy[0][0] == pytest.approx(20.0)
+    with pytest.raises(CloseupError, match="unknown board"):
+        cs.board_spec("poster")

@@ -569,7 +569,7 @@ check must simply be habitual. This is an open question.
 | A2 backlash | `bridge_backlash_x`; `FlatEmitter` (`rotary_gcode.py`, the `bx` logic); `closeup_approach_mm` | default 0; `bridge_backlash_y`; the step 3 generator and solver |
 | C1 to C7, C9, C10 | `camera_model.py`, `closeup/camera_model.json`, `calib_solve.solve_board`, `sheet_calib.py` | `sheet_calib` not wired into the plugin; `z_range` not enforced |
 | C8 `t` | `CameraModel.t`, `o_burn`, `calib_solve.solve_tie` | an explicit "tied" state; fixed-arrival crosses |
-| B2 | `height_map.json`, `heightmap.py`, firmware mesh; `sheet_calib` `gx, gy` (discarded) | storing the plane; a sensor-grid source |
+| B2 | `height_map.json`, `heightmap.py`, firmware mesh; `sheet_calib` `gx, gy` (discarded); the plane stage A fits with the head's moves as the ruler (`CameraModel.bed_plane`, PLAN.md) | a sensor-grid source |
 | B5 to B7 | offline only (`fusion.py`, `tools/`) | a provider for the touchscreen sensor with reject and anchor rules; stored landing offset |
 | B8 | `redot.py`, `closeup/dot_model.json` | nothing; not yet calibrated on this machine |
 | B9 | `stereo.py`, `locate.py`, `fusion.py` (offline) | wiring (PLAN M3, M4) |
