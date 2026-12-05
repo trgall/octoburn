@@ -195,6 +195,15 @@ def _bytes_file(name, body):
         return _Bytes()
 
 
+class WorkOffsetError(ValueError):
+    """The mode check's refusal of a work offset (dx, dy, dz in .shift): the automatic home tells it
+    from the other refusals by its type, not its words."""
+
+    def __init__(self, message, shift):
+        ValueError.__init__(self, message)
+        self.shift = shift
+
+
 class LaserHeightProbePlugin(
     octoprint.plugin.SettingsPlugin,
     octoprint.plugin.TemplatePlugin,
@@ -477,6 +486,8 @@ class LaserHeightProbePlugin(
         if event == getattr(Events, "CONNECTED", "Connected"):
             self._b_frame_reconnected()
             self._detected = None
+            self._auto_home_tried = self._auto_home_cleared = False   # one automatic home of each kind per connect
+            self._auto_offset = None
             threading.Thread(target=self._detect_quietly, name="laserheightprobe-detect",
                              daemon=True).start()
         if event == getattr(Events, "CONNECTED", "Connected") and self._mesh:
@@ -524,6 +535,7 @@ class LaserHeightProbePlugin(
         if cmd and cmd.lstrip().upper().startswith("G28"):
             self._homed = True                    # any home (ours, a job's, LightBurn's)
             self._homed_at = time.time()
+            self._auto_offset = None              # the work offset the automatic mode met: the mode check looks again
             if _g28_homes_x(cmd):
                 # X homes ~12 mm differently with the probe on than with the 10W seated (2026-11-22):
                 # note which head this home was made with, once it has finished. A G28 Y or Z (the
@@ -877,14 +889,19 @@ class LaserHeightProbePlugin(
         add("lightburn", "ok" if self._grbl_client else "warn",
             "LightBurn is connected." if self._grbl_client else "LightBurn is not connected.")
         if not mode:
+            home_note = self._auto_home_note()               # auto_home on and a home is due
             if not self._settings.get_boolean(["auto_mode"]):
                 add("mode", "bad", "No mode set: press %s mode." % ("Rotary" if d.get("rotary") else "Flat"))
             elif getattr(self, "_auto_paused", False):
                 add("mode", "bad", "LightBurn's moves are off (you pressed Off): press %s mode to carry on."
                     % ("Rotary" if d.get("rotary") else "Flat"))
+            elif home_note and self._homed:
+                add("mode", "info", home_note)               # a work origin, about to be cleared
             elif getattr(self, "_auto_why", None):
                 add("mode", "bad", "The mode cannot be set: %s." % self._auto_why.rstrip("."),
                     "tab:rotary" if d.get("rotary") else None)
+            elif home_note:
+                add("mode", "info", home_note)
             elif not self._homed:
                 add("mode", "info", "%s mode is set automatically once the printer has been homed (G28) since it connected."
                     % ("Rotary" if d.get("rotary") else "Flat"))
@@ -994,12 +1011,87 @@ class LaserHeightProbePlugin(
             out = self._api_bridge_mode(data)
         except Exception as exception:                       # noqa: BLE001
             self._auto_why = str(exception)
+            self._auto_offset = exception.shift if isinstance(exception, WorkOffsetError) else None
+            if self._auto_offset is not None and getattr(self, "_auto_home_cleared", False) \
+                    and self._settings.get_boolean(["auto_home"]):
+                self._auto_why = ("a work origin survived an automatic home (X%+.2f Y%+.2f Z%+.2f): clear it at "
+                                  "the touchscreen" % self._auto_offset)
             self._auto_retry_at = time.time() + self.AUTO_MODE_RETRY_S
             return None
         self._auto_why = None
         self._log_line("Mode set automatically (%s): %s" % ("the rotary is plugged in" if d.get("rotary") else "no rotary",
                                                             out.get("describe")))
         return out
+
+    AUTO_HOME_WAIT_S = 8.0           # after the detection: its replies must not queue behind the home
+
+    def _auto_home_want(self):
+        """Why the automatic home would home now: "connect" (not homed since the printer connected),
+        "offset" (the automatic mode was refused for a work offset), or None. Each once per connect;
+        the clearing home is allowed again once a mode has been set."""
+        if not self._settings.get_boolean(["auto_home"]):
+            return None
+        if not self._homed:
+            return None if getattr(self, "_auto_home_tried", False) else "connect"
+        if getattr(self, "_auto_offset", None) is not None and not getattr(self, "_auto_home_cleared", False):
+            return "offset"
+        return None
+
+    def _auto_home_wait(self):
+        """What stops the head homing by itself just now, in words for the status, or None."""
+        b = self._grbl
+        if getattr(self, "_auto_paused", False):
+            return "you pressed Off"
+        if b is None:
+            return "the LightBurn bridge is off"
+        if b.context is not None:
+            return "a mode is set"                           # and only a mode can be armed
+        if not self._printer.is_operational() or self._printer.is_printing() or self._printer.is_paused():
+            return "the printer is not connected, or busy"
+        if self._running():
+            return "a routine is running"
+        if b.state() != "Idle":
+            return "the LightBurn bridge is not idle"
+        d = self._detected
+        if d is None:
+            return "what is fitted is not detected yet"
+        if not d.get("laser"):
+            return "no laser is fitted"
+        if d.get("rotary"):
+            return "the rotary is plugged in, so the head does not home by itself: home it (G28) yourself"
+        if self._door and self._door[1] == "open":           # no enclosure (never read): not held back
+            return "the enclosure door is open"
+        if time.time() - (d.get("at") or 0.0) < self.AUTO_HOME_WAIT_S:
+            return "the printer has only just connected"
+        return None
+
+    def _auto_home_note(self):
+        """The status line while an automatic home is due: what it does or what it waits for."""
+        want = self._auto_home_want()
+        if want is None:
+            return None
+        what = "after connecting" if want == "connect" else "to clear a work origin"
+        why = self._auto_home_wait()
+        return "Homing automatically %s%s." % (what, " once it can: %s" % why if why else "")
+
+    def _auto_home_step(self):
+        """auto_home on: home (one G28) after a connect, and once more when the automatic mode is
+        refused for a work offset (a G28 from OctoPrint clears the touchscreen's origin). The head
+        moves by itself, so only with nothing running, no mode, no rotary and the door not open.
+        Sends nothing but the home: no mode, no arming."""
+        want = self._auto_home_want()
+        if want is None or self._auto_home_wait() is not None:
+            return None
+        if want == "connect":
+            self._auto_home_tried = True
+            self._log_line("Homed automatically after connecting.")
+        else:
+            self._log_line("Homed automatically to clear a work origin (X%+.2f Y%+.2f Z%+.2f)." % self._auto_offset)
+            self._auto_home_cleared = True
+            self._auto_offset = self._auto_why = None
+            self._auto_retry_at = 0.0                        # the mode is tried again once this home is done
+        self._printer.commands(["G28"])
+        return want
 
     def _api_set_option(self, data):
         """A tab switch saved as a setting (only the ones listed in UI_OPTIONS)."""
@@ -1062,6 +1154,10 @@ class LaserHeightProbePlugin(
         nothing running), measure there with the red dot and set the focus."""
         while getattr(self, "_frame_watching", False):
             time.sleep(2.0)
+            try:
+                self._auto_home_step()
+            except Exception:                                # noqa: BLE001 - never kill the watcher
+                self._logger.exception("automatic home")
             try:
                 self._auto_mode_step()
             except Exception:                                # noqa: BLE001 - never kill the watcher
@@ -1598,8 +1694,8 @@ class LaserHeightProbePlugin(
         # work offset (LightBurn's G92 Z0) is millimetres.
         z_tolerance = MESH_Z_TOLERANCE if (self._mesh and self._mesh.get("loaded_at")) else 0.02
         if max(abs(shift[0]), abs(shift[1])) > 0.02 or abs(shift[2]) > z_tolerance:
-            raise ValueError("a work offset is in force (X%+.2f Y%+.2f Z%+.2f): home with G28 X Y Z "
-                             "first" % shift)
+            raise WorkOffsetError("a work offset is in force (X%+.2f Y%+.2f Z%+.2f): home with G28 X Y Z "
+                                  "first" % shift, shift)
         module = config_module.find_module(config["laser_modules"], config["selected_module"])
         if module is None:
             raise ValueError("pick the laser module in the OctoBurn settings first")
@@ -1688,6 +1784,8 @@ class LaserHeightProbePlugin(
             context.describe += " (DRY RUN: every burn at S0)"
             describe = context.describe
         self._grbl.set_context(context)
+        self._auto_home_cleared = False                    # a mode is set: a later work origin may be cleared again
+        self._auto_offset = None
         self._log_line("LightBurn bridge: %s%s." % (describe, ", LASER ARMED for %d min"
                                                     % config["bridge_arm_minutes"] if laser_until else ""))
         return dict(ok=True, mode=mode, describe=describe, laser=bool(laser_until))

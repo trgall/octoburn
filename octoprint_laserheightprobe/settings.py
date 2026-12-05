@@ -92,6 +92,7 @@ DEFAULTS = dict(
     module_gap=10.0,                # mm from the module's lowest point to its focus (10: the bare 10W hood)
     focus_after_frame=False,
     auto_mode=True,             # set flat or rotary mode by itself, from whether the rotary is plugged in
+    auto_home=False,            # home by itself after a connect and to clear a work origin (the head moves unasked)
     flat_focus_height=0.0,      # the automatic flat mode's material thickness (the last one used)    # after each LightBurn Frame in flat mode, focus there with the red dot     # mm short the head stops moving +X (split-line burns 2026-11-22)
     bridge_arm_minutes=30,
     bridge_seg_mm=5.0,
@@ -258,7 +259,7 @@ XY_OFFSET_LIMIT = 60.0
 INTEGERS = ("samples", "max_samples", "probe_feed", "z_feed", "xy_feed", "here_square_n",
             "bridge_port", "bridge_arm_minutes", "pointer_s_max", "pointer_minutes", "headcam_quality",
             "closeup_max_tiles", "closeup_jpeg_quality", "closeup_repeat_minutes")
-BOOLEANS = ("home_first", "focus_after_frame", "auto_mode", "lightburn_invert", "tap_test", "bridge_enabled", "verify_pin", "closeup_fresh_overview",
+BOOLEANS = ("home_first", "focus_after_frame", "auto_mode", "auto_home", "lightburn_invert", "tap_test", "bridge_enabled", "verify_pin", "closeup_fresh_overview",
             "purifier_enabled", "purifier_enclosure_fan", "burn_closeup_after")
 
 CLOSEUP_BASES = ("headcam", "usb")          # where the close-up image's base comes from

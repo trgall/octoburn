@@ -1975,3 +1975,163 @@ def test_after_the_alarm_is_cleared_and_the_laser_armed_again_a_new_job_burns(mo
     sent = len(sender.lines)
     assert stream(job) == ["ok"] * len(job)
     assert any("S" in l for l in moves(sender.lines[sent:]))     # burning again
+
+
+def _auto_home_plugin(module, tmp_path, shift=0.0, on=True):
+    """A flat 10W, connected and detected a while ago, not homed, no mode: the automatic home's moment."""
+    from lhp_pkg import grbl_bridge
+    rig = Rig(shift=shift)
+    rig.machine.rotary = False
+    p = make_plugin(module, rig, tmp_path)
+    p._grbl = grbl_bridge.Bridge(BridgeSender())
+    p._settings.values.update(laser_modules="10W = 8.6, 0, 0", flat_bed_z=13.6, auto_home=on)
+    p._detect_quietly = lambda: None                      # the connect detects on a thread: here by hand
+    p.on_event("Connected", {})
+    p._api_detect({})
+    p._detected["at"] = 0.0                               # the wait after the detection is over
+    return p
+
+
+def _homes(p):
+    return [c for c in getattr(p._printer, "sent_commands", []) if c.startswith("G28")]
+
+
+def _home_sent(p):
+    """What OctoPrint's sent hook tells the plugin once the G28 has gone out."""
+    p.gcode_sent(None, "sent", "G28", None, "G28", tags=set())
+    p._homed_at = 0.0                                     # and the 45 s the home is given are over
+
+
+def test_the_automatic_home_is_off_by_default(module, tmp_path):
+    p = _auto_home_plugin(module, tmp_path, on=False)
+    assert module.LaserHeightProbePlugin().get_settings_defaults()["auto_home"] is False
+    assert p._auto_home_step() is None and _homes(p) == []
+    assert any("once the printer has been homed (G28)" in c["text"] for c in p._status()["ready"])
+
+
+def test_the_automatic_home_homes_once_after_a_connect(module, tmp_path):
+    p = _auto_home_plugin(module, tmp_path)
+    p._detected["at"] = __import__("time").time()         # detected just now: its replies come first
+    assert p._auto_home_step() is None and _homes(p) == []
+    assert any("Homing automatically after connecting once it can: the printer has only just connected" in c["text"]
+               for c in p._status()["ready"])
+    p._detected["at"] = 0.0
+    assert any(c["text"] == "Homing automatically after connecting." for c in p._status()["ready"])
+    before = list(p._printer.sent_commands)
+    assert p._auto_home_step() == "connect"
+    assert p._printer.sent_commands == before + ["G28"] and _homes(p) == ["G28"]     # the home and nothing else
+    assert any("Homed automatically after connecting" in line for line in p._log)
+    assert p._grbl.context is None                        # no mode, nothing armed: the automatic mode's job
+    # the home did not take (not seen sent): no second try on this connect
+    assert p._auto_home_step() is None and _homes(p) == ["G28"]
+    assert any("once the printer has been homed (G28)" in c["text"] for c in p._status()["ready"])
+    # a reconnect gives a fresh one, after its own detection
+    p.on_event("Connected", {})
+    assert p._auto_home_step() is None                    # not detected yet
+    p._api_detect({})
+    p._detected["at"] = 0.0
+    assert p._auto_home_step() == "connect" and _homes(p) == ["G28", "G28"]
+    _home_sent(p)
+    assert p._auto_home_step() is None and _homes(p) == ["G28", "G28"]      # homed: nothing more to do
+    p._auto_mode_step()
+    assert p._grbl.context.mode == "flat" and p._grbl.context.laser_until is None
+
+
+def test_the_automatic_home_waits_for_everything_that_makes_a_moving_head_unsafe(module, tmp_path, monkeypatch):
+    import time as _t
+    from lhp_pkg import grbl_bridge
+    p = _auto_home_plugin(module, tmp_path)
+    says = lambda: [c["text"] for c in p._status()["ready"] if c["key"] == "mode"][0]      # noqa: E731
+
+    def held(text=None):
+        assert p._auto_home_step() is None and _homes(p) == []
+        if text:
+            assert text in says()
+
+    monkeypatch.setattr(p._printer, "is_printing", lambda: True)
+    held("the printer is not connected, or busy")
+    monkeypatch.undo()
+    monkeypatch.setattr(p._printer, "is_paused", lambda: True)
+    held("the printer is not connected, or busy")
+    monkeypatch.undo()
+    p._printer.inner.operational = False
+    held("the printer is not connected, or busy")
+    p._printer.inner.operational = True
+    p._running = lambda: True                             # a routine of the plugin's is running
+    assert p._auto_home_wait() == "a routine is running"
+    held()
+    del p._running
+    p._door = (_t.time(), "open")
+    held("the enclosure door is open")
+    p._door = None                                        # no enclosure, or never read: not held back
+    p._detected["rotary"] = True
+    held("the rotary is plugged in")
+    p._detected["rotary"] = False
+    p._detected["laser"] = False                          # a 3D print head
+    held()
+    p._detected["laser"] = True
+    detected, p._detected = p._detected, None             # still detecting
+    held()
+    p._detected = detected
+    p._auto_paused = True                                 # Off was pressed
+    held()
+    p._auto_paused = False
+    bridge, p._grbl = p._grbl, None                       # the bridge is off in the settings
+    held()
+    p._grbl = bridge
+    # a mode is set (only a mode can be armed), armed or not
+    p._grbl.set_context(grbl_bridge.FlatContext(20.0, 0.0, 0.0, laser_until=_t.monotonic() + 600))
+    assert p._grbl.context.laser_armed()[0] is True
+    assert p._auto_home_step() is None and _homes(p) == []
+    p._grbl.context.laser_until = None
+    assert p._auto_home_step() is None and _homes(p) == []
+    p._grbl.set_context(None)
+    p._door = (_t.time(), "closed")
+    assert p._auto_home_step() == "connect" and _homes(p) == ["G28"]
+
+
+def test_the_automatic_home_clears_a_work_origin_once(module, tmp_path):
+    p = _auto_home_plugin(module, tmp_path, shift=11.0)
+    assert p._auto_home_step() == "connect"
+    _home_sent(p)
+    assert p._auto_mode_step() is None and p._grbl.context is None
+    assert p._auto_why == "a work offset is in force (X+0.00 Y+0.00 Z+11.00): home with G28 X Y Z first"
+    assert p._auto_home_step() is None                    # the mode check detected again just now
+    assert any("Homing automatically to clear a work origin once it can" in c["text"] for c in p._status()["ready"])
+    p._detected["at"] = 0.0
+    assert p._auto_home_step() == "offset" and _homes(p) == ["G28", "G28"]
+    assert any("Homed automatically to clear a work origin (X+0.00 Y+0.00 Z+11.00)" in line for line in p._log)
+    _home_sent(p)
+    # the fake's origin survives a home: the mode is refused again, and no third home follows
+    assert p._auto_mode_step() is None and p._grbl.context is None
+    assert "a work origin survived an automatic home (X+0.00 Y+0.00 Z+11.00): clear it at the touchscreen" == p._auto_why
+    p._detected["at"] = 0.0
+    assert p._auto_home_step() is None and _homes(p) == ["G28", "G28"]
+    mode = [c for c in p._status()["ready"] if c["key"] == "mode"][0]
+    assert mode["level"] == "bad" and "survived an automatic home" in mode["text"]
+    # cleared by hand: the mode sets itself, and that gives the clearing home back
+    p._printer.machine.shift = 0.0
+    p._auto_retry_at = 0.0
+    assert p._auto_mode_step() is not None and p._grbl.context.mode == "flat" and p._auto_why is None
+    p._api_bridge_mode(dict(mode="off", auto=True))       # the mode drops (not the user's Off)
+    p._printer.machine.shift = 11.0
+    assert p._auto_mode_step() is None and "work offset is in force" in p._auto_why
+    p._detected["at"] = 0.0
+    assert p._auto_home_step() == "offset" and _homes(p) == ["G28", "G28", "G28"]
+    assert p._grbl.context is None
+
+
+def test_a_work_offset_is_refused_in_the_same_words_with_the_automatic_home_off(module, tmp_path):
+    p = _auto_home_plugin(module, tmp_path, shift=11.0, on=False)
+    p._homed = True
+    with pytest.raises(ValueError, match=r"a work offset is in force \(X\+0.00 Y\+0.00 Z\+11.00\): home with G28 X Y Z first") as e:
+        p._api_bridge_mode(dict(mode="flat", height=0))
+    assert isinstance(e.value, module.WorkOffsetError) and e.value.shift[2] == pytest.approx(11.0)
+    assert p._auto_mode_step() is None and "home with G28 X Y Z first" in p._auto_why
+    p._detected["at"] = 0.0
+    assert p._auto_home_step() is None and _homes(p) == []
+    assert any("The mode cannot be set: a work offset is in force" in c["text"] for c in p._status()["ready"])
+    # a home by hand forgets the offset it met; a second refusal is in the same words
+    _home_sent(p)
+    p._auto_retry_at = 0.0
+    assert p._auto_offset is None and p._auto_mode_step() is None and "home with G28 X Y Z first" in p._auto_why

@@ -147,6 +147,16 @@
   <div class="control-group">
     <div class="controls">
       <label class="checkbox">
+        <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.auto_home">
+        Home by itself after connecting, and to clear a work origin
+      </label>
+      <span class="help-block"><strong>The head moves by itself:</strong> Z up, then X and Y to the home corner (G28), whenever OctoPrint connects to the printer, and once more when a work origin stops the mode being set. Only with a laser fitted, the enclosure door not open, the rotary unplugged, no mode set and nothing running.</span>
+      <span class="help-block">Off by default. Switch it on only if nothing is ever left where the head would hit it on its way up and to the corner.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <div class="controls">
+      <label class="checkbox">
         <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.tap_test">
         Tap test before every automatic job and calibration
       </label>
