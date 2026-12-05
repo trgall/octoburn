@@ -169,3 +169,90 @@ def test_the_board_page_can_be_asked_for_by_name():
     assert len(ids) == 12 * 16
     step = np.median(np.diff(px[np.argsort(ids)][:12, 0]))
     assert step == pytest.approx(20.0 / 25.4 * 100, rel=0.005)
+
+
+# -- the board's thickness against the calibration in use --------------------------------------
+def board_session(tmp_path, thick, name="20261205-120000"):
+    """A large-board session as the capture leaves it, the board really thick mm thick (stated: paper)."""
+    import test_calib_ruler as ruler
+    folder = os.path.join(str(tmp_path), "closeup", "calib", name)
+    os.makedirs(folder)
+    with open(os.path.join(folder, "obs.json"), "w") as handle:
+        json.dump(ruler.photos(paper=thick), handle)
+    with open(os.path.join(folder, "poses.json"), "w") as handle:
+        json.dump(dict(stage="board", o=[4.0, -2.5], flat_bed_z=13.6, poses=[], guess=ruler.guess().to_dict(),
+                       mesh=False, board="large", paper_h=PAPER), handle)
+    return ruler
+
+
+def in_use(tmp_path, model):
+    with open(os.path.join(str(tmp_path), "closeup", "camera_model.json"), "w") as handle:
+        json.dump(model.to_dict(), handle)
+
+
+def tied(tmp_path):
+    """The candidate as after the crosses (stage B keeps what stage A left in the model)."""
+    name = os.path.join(str(tmp_path), "closeup", "camera_model_candidate.json")
+    model = json.load(open(name))
+    model["residuals"]["stage_b"] = dict(rms_mm=0.1, max_mm=0.2, loo_max_mm=0.2, photos=16)
+    with open(name, "w") as handle:
+        json.dump(model, handle)
+
+
+def test_a_first_calibration_has_no_thickness_check(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path, model=False)
+    board_session(tmp_path, 3.0)
+    rep = p._api_closeup_calib_solve({})["report"]
+    assert rep["apparent_thickness"] is None and rep["thickness_stated"] is None
+    assert rep["thickness_difference"] is None and rep["thickness_refused"] is False
+    assert "thick" not in (rep["warning"] or "")
+    tied(tmp_path)
+    assert p._api_closeup_calib_accept({})["ok"]
+
+
+def test_a_board_about_as_thick_as_stated_passes_without_a_word(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path)
+    ruler = board_session(tmp_path, 0.4)
+    in_use(tmp_path, ruler.true_model())
+    rep = p._api_closeup_calib_solve({})["report"]
+    assert rep["apparent_thickness"] == pytest.approx(0.4, abs=0.05) and rep["thickness_stated"] == 0.1
+    assert rep["thickness_difference"] == pytest.approx(0.3, abs=0.05) and rep["thickness_refused"] is False
+    assert "thick" not in (rep["warning"] or "")
+    assert p._status()["closeup"]["calib"]["candidate"]["board"]["apparent_thickness"] == rep["apparent_thickness"]
+    tied(tmp_path)
+    assert p._api_closeup_calib_accept({})["ok"]
+
+
+def test_a_board_somewhat_thicker_than_stated_is_mentioned_and_can_be_used(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path)
+    ruler = board_session(tmp_path, 0.9)
+    in_use(tmp_path, ruler.true_model())
+    rep = p._api_closeup_calib_solve({})["report"]
+    assert rep["apparent_thickness"] == pytest.approx(0.9, abs=0.05) and rep["thickness_refused"] is False
+    assert rep["warning"].endswith("the board looks about 0.9 mm thick against the calibration in use, but its "
+                                   "thickness was given as 0.1 mm")
+    tied(tmp_path)
+    assert p._api_closeup_calib_accept({})["ok"]
+
+
+def test_card_entered_as_paper_is_not_accepted_until_corrected_or_overridden(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path)
+    ruler = board_session(tmp_path, 3.0)
+    in_use(tmp_path, ruler.true_model())
+    rep = p._api_closeup_calib_solve({})["report"]
+    assert rep["apparent_thickness"] == pytest.approx(3.0, abs=0.05) and rep["thickness_refused"] is True
+    assert "looks about 3.0 mm thick" in rep["warning"] and "correct the thickness and solve again" in rep["warning"]
+    assert p._status()["closeup"]["calib"]["candidate"]["board"]["thickness_refused"] is True
+    tied(tmp_path)
+    with pytest.raises(ValueError, match="about 3.0 mm thick.*given as 0.1 mm: correct the thickness field and solve again"):
+        p._api_closeup_calib_accept({})
+    assert p._closeup_model().e == pytest.approx(ruler.TRUE["e"])          # still the one in use
+    # corrected: solved again with the true thickness
+    rep = p._api_closeup_calib_solve(dict(paper_h=3.0))["report"]
+    assert rep["apparent_thickness"] == pytest.approx(3.0, abs=0.05) and rep["thickness_refused"] is False
+    assert "thick" not in (rep["warning"] or "")
+    # or the camera really was moved: said so
+    p._api_closeup_calib_solve({})
+    tied(tmp_path)
+    assert p._api_closeup_calib_accept(dict(thickness_ok=True))["ok"]
+    assert p._closeup_model().e == pytest.approx(ruler.TRUE["e"] - 2.9, abs=0.05)

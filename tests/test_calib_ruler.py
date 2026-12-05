@@ -300,3 +300,45 @@ def test_both_boards_are_known_by_name():
     assert len(ids) == 12 * 16 and xy[1][0] - xy[0][0] == pytest.approx(20.0)
     with pytest.raises(CloseupError, match="unknown board"):
         cs.board_spec("poster")
+
+
+# -- the board's thickness, checked against the camera in use ----------------------------------
+def test_a_board_thicker_than_stated_shows_as_its_true_thickness_against_the_camera_in_use():
+    for thick in (0.1, 1.3, 3.0):
+        fit, _, _ = cs.solve_board(photos(paper=thick), guess(), board="large", paper_h=0.1)
+        seen = cs.apparent_thickness(fit, true_model(), 0.1)
+        assert seen["apparent"] == pytest.approx(thick, abs=0.05) and seen["stated"] == 0.1
+        assert seen["difference"] == pytest.approx(thick - 0.1, abs=0.05)
+        assert (seen["warn"], seen["refuse"]) == (thick > 0.6, thick > 1.1)
+    assert seen["text"] == "the board looks about 3.0 mm thick against the calibration in use, but its " \
+                           "thickness was given as 0.1 mm"
+    # foam board entered as it is, and paper entered as foam board
+    fit, _, _ = cs.solve_board(photos(paper=3.0), guess(), board="large", paper_h=3.0)
+    assert cs.apparent_thickness(fit, true_model(), 3.0)["warn"] is False
+    fit, _, _ = cs.solve_board(photos(paper=0.1), guess(), board="large", paper_h=3.0)
+    thin = cs.apparent_thickness(fit, true_model(), 3.0)
+    assert thin["apparent"] == pytest.approx(0.1, abs=0.05) and thin["refuse"] and "0.1 mm thick" in thin["text"]
+
+
+def test_the_thickness_check_has_its_limits_and_compares_like_with_like():
+    new = true_model()
+    assert cs.apparent_thickness(new, None, 0.1) is None                  # a first calibration
+    assert cs.apparent_thickness(new, cm.CameraModel(width=640, height=480, **TRUE), 0.1) is None
+    for off, warn, refuse in ((0.4, False, False), (-0.4, False, False), (0.7, True, False), (1.2, True, True)):
+        seen = cs.apparent_thickness(new, cm.CameraModel(**dict(TRUE, e=TRUE["e"] + off)), 0.1)
+        assert seen["apparent"] == pytest.approx(0.1 + off) and (seen["warn"], seen["refuse"]) == (warn, refuse)
+        assert (seen["text"] is None) == (not warn) and seen["against"] == 0.0
+    low = cs.apparent_thickness(new, cm.CameraModel(**dict(TRUE, e=TRUE["e"] - 0.8)), 0.1)
+    assert low["apparent"] == pytest.approx(-0.7) and "0.8 mm further from the board" in low["text"]
+    # the bed reference moved up 2 mm between the two calibrations: the camera is that much nearer it
+    new.bed_ref = 15.6
+    old = cm.CameraModel(bed_ref=13.6, residuals=dict(stage_a=dict(paper_h=0.2)), **dict(TRUE, e=TRUE["e"] + 2.0))
+    seen = cs.apparent_thickness(new, old, 0.1)
+    assert seen["apparent"] == pytest.approx(0.1) and seen["against"] == 0.2
+    json.dumps(seen)
+
+
+def test_a_model_saved_before_the_thickness_was_recorded_is_compared_as_it_is():
+    old = cm.CameraModel.from_dict(OLD_MODEL)                              # stage_a has no paper_h
+    seen = cs.apparent_thickness(cm.CameraModel.from_dict(dict(OLD_MODEL, e=-11.657)), old, 0.1)
+    assert seen["against"] == 0.0 and seen["apparent"] == pytest.approx(1.0) and seen["warn"] and not seen["refuse"]

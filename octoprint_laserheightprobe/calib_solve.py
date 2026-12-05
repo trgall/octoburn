@@ -56,6 +56,12 @@ RULER_MM = 20.0            # the head must have moved this far sideways, both wa
 SCALE_WARN = 0.002         # a board more than 0.2 % off true size: say so (it is fitted either way)
 TILT_WARN = 0.006          # mm per mm: a bed (or board) sloping more than 0.6 mm per 100 mm
 BANDS = ((0.0, 120.0, "close (below Z120)"), (120.0, 220.0, "middle (Z120 to Z220)"), (220.0, 1e9, "high (above Z220)"))
+# the board's thickness cannot be fitted (a thicker board looks exactly like a lower camera), but
+# the camera does not move on the head: a new fit's e against the one in use gives it away. e has
+# moved about 0.3 mm between fits of the same photos, so this tells card or foam board from paper,
+# not 0.1 mm from 0.2
+THICKNESS_WARN = 0.5       # mm between the board's apparent and stated thickness: say so
+THICKNESS_REFUSE = 1.0     # mm: the calibration is not accepted as it is
 REFINE_ROUNDS = 6
 REFINE_MIN = 3             # a corner is placed from its own sightings only when this many photos saw it
 
@@ -155,6 +161,34 @@ def plane_surface(tilt, at, t=(0.0, 0.0)):
     ax, ay = float(tilt[0]), float(tilt[1])
     x0, y0 = float(at[0]) + float(t[0]), float(at[1]) + float(t[1])
     return lambda x, y: ax * (np.asarray(x, float) - x0) + ay * (np.asarray(y, float) - y0)
+
+
+def apparent_thickness(model, accepted, paper_h):
+    """How thick the board looks to the camera model in use. The camera is Z + e - h above a point
+    at height h, so a board really T thick solved as paper_h gives e = (the true e) - T + paper_h:
+    T = paper_h + accepted e - new e, with the accepted e moved to the new fit's bed reference.
+    The accepted model's e is taken as measured from the bare bed: whatever thickness it was
+    solved with (residuals.stage_a.paper_h, reported as "against"; an older model has none and
+    was solved as 0) is taken as true. None when there is nothing to compare with: no model in
+    use, or one of another photo size.
+    Returns dict(apparent, stated, difference, against, warn, refuse, text)."""
+    if accepted is None or (accepted.width, accepted.height) != (model.width, model.height):
+        return None
+    moved = model.bed_ref - accepted.bed_ref if None not in (model.bed_ref, accepted.bed_ref) else 0.0
+    stated = float(paper_h)
+    difference = accepted.e - moved - model.e
+    apparent = stated + difference
+    was = ((accepted.residuals or {}).get("stage_a") or {}).get("paper_h")
+    warn, refuse = abs(difference) > THICKNESS_WARN, abs(difference) > THICKNESS_REFUSE
+    text = None
+    if warn and apparent >= 0:
+        text = ("the board looks about %.1f mm thick against the calibration in use, but its thickness was given "
+                "as %g mm" % (apparent, stated))
+    elif warn:
+        text = ("the camera looks %.1f mm further from the board than the calibration in use puts it, with the "
+                "board's thickness given as %g mm" % (-difference, stated))
+    return dict(apparent=round(apparent, 2), stated=stated, difference=round(difference, 2),
+                against=float(was) if was is not None else 0.0, warn=bool(warn), refuse=bool(refuse), text=text)
 
 
 # -- the solver ------------------------------------------------------------------------------

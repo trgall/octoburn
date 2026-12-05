@@ -1334,7 +1334,15 @@ $(function () {
             }).fail(fail(self.closeupCalibMessage));
         };
         self.closeupCalibAccept = function () {
-            command("closeup_calib_accept", {}).done(function () {
+            var board = (self.closeupCalibInfo().candidate || {}).board || {}, ask = {};
+            if (board.thickness_refused) {
+                // far from the stated thickness: only a camera moved on the head explains it
+                if (!window.confirm("The board looks about " + board.apparent_thickness.toFixed(1) + " mm thick against the " +
+                                    "calibration in use; you said " + board.thickness_stated + ". If the thickness is wrong, " +
+                                    "cancel, correct it and solve again. Use this calibration anyway (the camera was moved on the head)?")) return;
+                ask.thickness_ok = true;
+            }
+            command("closeup_calib_accept", ask).done(function () {
                 self.closeupCalibMessage("The new calibration is in use.");
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));

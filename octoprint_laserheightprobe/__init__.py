@@ -3231,6 +3231,19 @@ class LaserHeightProbePlugin(
             obs, guess, board=board, paper_h=paper_h, refine=(data or {}).get("refine") is True,
             ruler_fit=False if (data or {}).get("ruler") is False else None)
         tilt = report["bed"]["tilt"]             # kept in the model (bed_plane) by the solve
+        model.bed_ref = info["flat_bed_z"]
+        # the camera has not moved on the head since the calibration in use: its height says how
+        # thick this board really is (nothing to say with no calibration in use)
+        thick = calib_solve.apparent_thickness(model, self._closeup_model(), paper_h)
+        report.update(apparent_thickness=thick and thick["apparent"], thickness_stated=thick and thick["stated"],
+                      thickness_difference=thick and thick["difference"],
+                      thickness_refused=bool(thick and thick["refuse"]))
+        if thick:
+            model.residuals["thickness"] = thick             # closeup_calib_accept looks here
+            if thick["warn"]:
+                report["warnings"].append(thick["text"] + (
+                    ": correct the thickness and solve again (this calibration is not accepted as it is)"
+                    if thick["refuse"] else ""))
         report["warning"] = "; ".join(report["warnings"]) or None
         report["session"], report["board_name"] = session, board
         raw = self._map_raw()
@@ -3246,8 +3259,7 @@ class LaserHeightProbePlugin(
             _, bxy = calib_solve.board_corners(spec["squares"], spec["square"])
             mid = calib_solve.board_to_world(bxy, pose).mean(0)
             ref = float(raw(mid[0] + t_hint[0], mid[1] + t_hint[1]))
-        model.bed_ref = info["flat_bed_z"]
-        model.t = tuple(self._calib_guess().t)                   # until the crosses tie it (stage B)
+        model.t = tuple(self._calib_guess().t)                  # until the crosses tie it (stage B)
         model.surface_ref = ref
         self._save_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate.json"), model.to_dict())
         self._log_line("Close-up calibration stage A: f %.1f, e %.2f, fit %.2f px, held-out %.3f mm RMS (%.3f max)."
@@ -3311,10 +3323,16 @@ class LaserHeightProbePlugin(
         return dict(report=report, model=fit.to_dict())
 
     def _api_closeup_calib_accept(self, data):
-        """Use the candidate camera model for close-ups."""
+        """Use the candidate camera model for close-ups. thickness_ok: true accepts one whose
+        board looked much thicker or thinner than its stated thickness (the camera was moved on
+        the head, so the calibration in use no longer says where it is)."""
         model = self._read_candidate()
         if model is None or not model.residuals or "stage_b" not in model.residuals:
             raise ValueError("finish both calibration stages first (board, then crosses)")
+        thick = model.residuals.get("thickness") or {}
+        if thick.get("refuse") and (data or {}).get("thickness_ok") is not True:
+            raise ValueError("%s: correct the thickness field and solve again (thickness_ok: true accepts it as it "
+                             "is, for a camera that was moved on the head)" % thick["text"])
         self._save_json(os.path.join(CLOSEUP_DIR, CAMERA_MODEL_FILE), model.to_dict())
         self._camera_model = model
         self._closeup_base = None
