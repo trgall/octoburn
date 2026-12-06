@@ -2855,12 +2855,23 @@ class LaserHeightProbePlugin(
     @octoprint.plugin.BlueprintPlugin.route("/closeup_board.png", methods=["GET"])
     def closeup_board(self):
         """The ChArUco board to print at 100 % for the close-up camera calibration: the A4 one,
-        or ?board=large (260 x 340 mm on Tabloid / 11 x 17 in)."""
+        or ?board=large (260 x 340 mm on Tabloid / 11 x 17 in), or one sheet of the two of
+        ?board=split with &sheet=a or b (Letter card, landscape; sheet B's page is 144.1 mm
+        high: cut it there, so the pair fits the bed)."""
         from . import calib_solve, cvio
         name = flask.request.args.get("board") or "a4"
         if name not in calib_solve.BOARDS:
             return flask.abort(404)
-        return flask.Response(cvio.board_page(calib_solve.BOARDS[name]), mimetype="image/png")
+        sheets = calib_solve.sheets_of(calib_solve.BOARDS[name])
+        if len(sheets) == 1:
+            return flask.Response(cvio.board_page(sheets[0]), mimetype="image/png")
+        names = [calib_solve.sheet_name(k).lower() for k in range(len(sheets))]
+        which = (flask.request.args.get("sheet") or "").lower()
+        if which not in names:
+            return flask.make_response("This board is %d sheets, each printed on its own page: ask for sheet=%s."
+                                       % (len(sheets), " or sheet=".join(names)), 400)
+        return flask.Response(cvio.board_page(sheets[names.index(which)], name="Sheet %s. " % which.upper()),
+                              mimetype="image/png")
 
     @octoprint.plugin.BlueprintPlugin.route("/closeup_calib/<session>/<int:n>.jpg", methods=["GET"])
     def closeup_calib_photo(self, session, n):
@@ -2916,6 +2927,8 @@ class LaserHeightProbePlugin(
         name = os.path.join(CLOSEUP_DIR, "camera_model_candidate_report.json")
         reports = {} if stage == "board" else (self._read_json(name) or {})
         keep = dict((k, v) for k, v in report.items() if isinstance(v, (int, float, str, type(None))))
+        if report.get("sheets"):
+            keep["sheets"] = report["sheets"]                # each sheet's size and place
         if report.get("flatness"):
             keep["flatness"] = report["flatness"]            # the corners' heights, for the tab to show
         elif stage == "board" and "flatness" in report:
@@ -2932,7 +2945,9 @@ class LaserHeightProbePlugin(
         """Calibration photos (in the background). stage "board": the printed ChArUco board taped
         flat near target (LightBurn mm, default the bed's middle), 56 photos from Z40 to Z290;
         with board "large" (13 x 17 squares of 20 mm, which fills the bed) 63 photos, a 3x3 head
-        grid at each of Z330 down to Z80 and never lower. paper_h: the board's thickness (0.1,
+        grid at each of Z330 down to Z80 and never lower; board "split" (two Letter sheets side
+        by side, 13 x 10 and 13 x 6 squares of 20 mm, laid by hand: target is the middle of the
+        pair) is photographed the same way. paper_h: the board's thickness (0.1,
         paper), kept for the solve. stage "cross": the four burned alignment crosses, 16 photos
         at Z50/60 (higher when the candidate camera was fitted from higher up)."""
         from . import calib_solve
@@ -3054,17 +3069,19 @@ class LaserHeightProbePlugin(
         if info["stage"] == "board":
             from . import calib_solve
             lift = self._calib_lift(info)
+            sheets = calib_solve.sheets_of(calib_solve.board_spec(info.get("board")))
             obs = []
             for p in info["poses"]:
                 path = self._calib_path(session, "%03d.jpg" % p["i"])
                 if not os.path.exists(path):
                     continue
                 with open(path, "rb") as handle:
-                    ids, px = cvio.detect_charuco(cvio.decode(handle.read()),
-                                                  calib_solve.board_spec(info.get("board")))
+                    ids, px, sheet = cvio.detect_sheets(cvio.decode(handle.read()), sheets)
                 if len(ids) >= 6:
                     obs.append(dict(head=[p["x"], p["y"], p["z"] + lift(p["x"], p["y"])], ids=ids, px=px.tolist(),
                                     holdout=p["holdout"]))
+                    if len(sheets) > 1:                      # which sheet each corner is on; ids count on that sheet
+                        obs[-1]["sheet"] = sheet
             self._save_json(os.path.join(CLOSEUP_DIR, "calib", session, "obs.json"), obs)
             out.update(photos=len(info["poses"]), found=len(obs), corners=sum(len(o["ids"]) for o in obs))
         else:
@@ -3222,9 +3239,12 @@ class LaserHeightProbePlugin(
         bed's slope are fitted and reported. paper_h: the board's thickness (default: the
         capture's, 0.1). refine: also free every printed corner, sideways (an uneven print) and
         in height (paper that does not lie flat: the report's "flatness" has the heights);
-        default true for the large board, whose thin sheet ripples, false for the A4 one.
-        heights: false keeps the corners on the board's plane. ruler: false keeps the older fit
-        (the board taken as true, the bed as level)."""
+        default true for the large board, whose thin sheet ripples, and for the two sheets,
+        false for the A4 one. heights: false keeps the corners on the board's plane; that is the
+        default for the two sheets (card lies flat, and each sheet's own height and slope over
+        the bed are fitted anyway), true for the others. ruler: false keeps the older fit (the
+        board taken as true, the bed as level). The two sheets are each measured on their own:
+        the report's "sheets" has each one's size, and where sheet B was found from sheet A."""
         from . import calib_solve
         session = self._calib_session(data, "board")
         obs = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "obs.json"))
@@ -3236,8 +3256,8 @@ class LaserHeightProbePlugin(
         paper_h = self._calib_paper((data or {}).get("paper_h", info.get("paper_h", 0.0)))
         refine = (data or {}).get("refine")
         model, pose, report = calib_solve.solve_board(
-            obs, guess, board=board, paper_h=paper_h, refine=board == "large" if refine is None else refine is True,
-            heights=(data or {}).get("heights") is not False,
+            obs, guess, board=board, paper_h=paper_h, refine=board != "a4" if refine is None else refine is True,
+            heights=(data or {}).get("heights", board != "split") is not False,
             ruler_fit=False if (data or {}).get("ruler") is False else None)
         tilt = report["bed"]["tilt"]             # kept in the model (bed_plane) by the solve
         model.bed_ref = info["flat_bed_z"]
@@ -3264,9 +3284,7 @@ class LaserHeightProbePlugin(
             # crosses of an independent 18-tile close-up further out (0.32 vs 0.20 mm RMS,
             # 2026-11-21), so the map does not describe the board that well. Stage B does use it.
             t_hint = tuple(self._calib_guess().t)
-            spec = calib_solve.board_spec(board)
-            _, bxy = calib_solve.board_corners(spec["squares"], spec["square"])
-            mid = calib_solve.board_to_world(bxy, pose).mean(0)
+            mid = calib_solve.board_middle(board, pose)
             ref = float(raw(mid[0] + t_hint[0], mid[1] + t_hint[1]))
         model.t = tuple(self._calib_guess().t)                  # until the crosses tie it (stage B)
         model.surface_ref = ref
@@ -3279,6 +3297,14 @@ class LaserHeightProbePlugin(
                            % (report["size_x_mm"], report["size_y_mm"], (report["scale_x"] - 1) * 100,
                               (report["scale_y"] - 1) * 100,
                               "not fitted" if tilt is None else "%+.2f X, %+.2f Y" % (tilt[0] * 100, tilt[1] * 100)))
+        for part in report["sheets"] or ():
+            self._log_line("Sheet %s: %.2f x %.2f mm as printed (%+.3f %% / %+.3f %% from true), %d corners in %d photos%s."
+                           % (part["name"], part["size_x_mm"], part["size_y_mm"], (part["scale_x"] - 1) * 100,
+                              (part["scale_y"] - 1) * 100, part["corners"], part["photos"],
+                              "" if "offset_mm" not in part else
+                              "; found %.1f mm along and %.1f mm down from sheet A's top-left corner, turned %+.2f deg%s"
+                              % (part["offset_mm"][0], part["offset_mm"][1], part["turn_deg"],
+                                 "" if part.get("step_mm") is None else ", %+.2f mm above its bed" % part["step_mm"])))
         flat = report.get("flatness")
         if flat:
             self._log_line("Board corners in height: %.2f mm rms about their mean, %.1f mm from lowest to highest (each to "

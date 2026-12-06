@@ -196,10 +196,11 @@ def plan(box_lb, h, standoff, ctx, model):
 
 def calib_poses(stage, target, model, board="a4", lift=0.0):
     """Head positions for calibration photos. stage "board": target is the board's middle in the
-    B frame; board "a4" or "large" picks the plan. stage "cross": target is the list of burned
+    B frame; board "a4" picks the plan, or "large" or "split" (two sheets about as big together:
+    the same plan, target the middle of the pair). stage "cross": target is the list of burned
     crosses in the B frame (LB + o), and lift raises every cross photo (a camera fitted from Z80 up
     is tied from Z80 up, not from below what it was fitted at)."""
-    if stage == "board" and board == "large":
+    if stage == "board" and board in ("large", "split"):
         poses = []
         for z, d in BOARD_LARGE_LEVELS:
             for j, dy in enumerate((-d, 0.0, d)):
@@ -208,7 +209,7 @@ def calib_poses(stage, target, model, board="a4", lift=0.0):
                     poses.append(_pose(target, dx, dy, z, model, holdout=held))
         return poses
     if stage == "board" and board != "a4":
-        raise ValueError("unknown board %r (a4 or large)" % (board,))
+        raise ValueError("unknown board %r (a4, large or split)" % (board,))
     if stage == "board":
         poses = []
         for z, d in BOARD_LEVELS:

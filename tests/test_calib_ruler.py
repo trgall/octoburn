@@ -452,3 +452,209 @@ def test_a_model_saved_before_the_thickness_was_recorded_is_compared_as_it_is():
     old = cm.CameraModel.from_dict(OLD_MODEL)                              # stage_a has no paper_h
     seen = cs.apparent_thickness(cm.CameraModel.from_dict(dict(OLD_MODEL, e=-11.657)), old, 0.1)
     assert seen["against"] == 0.0 and seen["apparent"] == pytest.approx(1.0) and seen["warn"] and not seen["refuse"]
+
+
+# -- a board of two sheets, laid side by side by hand --------------------------------------------
+SHEET_A = dict(bx=30.0, by=336.5, psi=0.008, s=0.9993, ry=1.0038 / 0.9993, shear=-0.0008)
+
+
+def sheet_b(gap=3.0, turn=0.7, along=0.0, s=1.0006, sy=1.0021, shear=0.0005):
+    """Sheet B's pose: its top edge gap mm below sheet A's bottom edge, moved along it, turned (degrees),
+    and printed to its own scale."""
+    down = 200.0 * 1.0038 + gap
+    c, sn = np.cos(SHEET_A["psi"]), np.sin(SHEET_A["psi"])
+    return dict(bx=SHEET_A["bx"] + along * c + down * sn, by=SHEET_A["by"] + along * sn - down * c,
+                psi=SHEET_A["psi"] + np.radians(turn), s=s, ry=sy / s, shear=shear)
+
+
+def split_photos(b=None, noise=0.0, seed=4, lift=(0.0, 0.0), poses=None):
+    """Sightings of the two sheets through the true camera, as the plugin stores them: each corner's
+    number on its own sheet, and which sheet. lift: each sheet's height off the bed (mm, or per corner)."""
+    rng = np.random.default_rng(seed)
+    model = true_model()
+    pts = []
+    for spec, pose, up in zip(cs.BOARD_SPLIT["sheets"], (SHEET_A, b or sheet_b()), lift):
+        world = cs.board_to_world(cs.board_corners(spec["squares"], spec["square"])[1], pose)
+        pts.append(np.column_stack([world, PAPER + bed(world) + up]))
+    obs = []
+    for p in (cp.calib_poses("board", TARGET, guess(), "split") if poses is None else poses):
+        head, ids, px, sheet = (p["x"], p["y"], p["z"]), [], [], []
+        for k, at in enumerate(pts):
+            uv = model.project(head, at)
+            keep = (uv[:, 0] > 25) & (uv[:, 0] < 999) & (uv[:, 1] > 25) & (uv[:, 1] < 1255)
+            ids += [int(i) for i in np.where(keep)[0]]
+            px += (uv[keep] + rng.normal(0, noise, (int(keep.sum()), 2))).tolist()
+            sheet += [k] * int(keep.sum())
+        if len(ids) >= 6:
+            obs.append(dict(head=head, ids=ids, px=px, sheet=sheet, holdout=p["holdout"]))
+    return obs
+
+
+def e_at_target(fit):
+    """The camera's height constant where the truth's bed is zero: the fit measures e from its own
+    bed plane, which is zero at the middle of the corners wherever the sheets lay."""
+    return fit.e - float(fit.bed_surface()(*TARGET))
+
+
+def close_to_truth(fit, loose=1.0):
+    for name, close in (("f", 0.01), ("aspect", 1e-5), ("cx", 0.01), ("cy", 0.01), ("k1", 1e-5), ("k2", 1e-5), ("skew", 1e-5)):
+        assert getattr(fit, name) == pytest.approx(TRUE[name], abs=close * loose), name
+    assert e_at_target(fit) == pytest.approx(TRUE["e"], abs=0.005 * loose)
+
+
+def test_two_sheets_laid_by_hand_are_each_measured_on_their_own():
+    obs = split_photos()                                                   # 3 mm apart, 0.7 degrees askew
+    alone = [o for o in obs if len(set(o["sheet"])) == 1]
+    assert len(alone) == 12 and all(o["head"][2] <= 150.0 for o in alone)  # from close, some photos show one sheet
+    fit, pose, rep = cs.solve_board(obs, guess(), board="split", paper_h=PAPER)
+    assert rep["mode"] == "ruler" and rep["photos"] == sum(1 for o in obs if not o["holdout"])
+    assert rep["points"] == sum(len(o["ids"]) for o in obs if not o["holdout"])
+    close_to_truth(fit)
+    assert rep["tilt_x_per_100"] == pytest.approx(-0.32, abs=0.005) and rep["tilt_y_per_100"] == pytest.approx(0.32, abs=0.005)
+    a, b = rep["sheets"]
+    assert (a["name"], b["name"]) == ("A", "B") and (a["corners"], b["corners"]) == (108, 60)
+    assert 6 <= b["photos"] < a["photos"] == rep["photos"]                 # sheet A is in every photo, B in those that reach it
+    # each sheet's printed size, for a ruler: they are not the same print
+    assert (a["size_x_mm"], a["size_y_mm"]) == pytest.approx((260.0 * 0.9993, 200.0 * 1.0038), abs=0.01)
+    assert (b["size_x_mm"], b["size_y_mm"]) == pytest.approx((260.0 * 1.0006, 120.0 * 1.0021), abs=0.01)
+    assert (a["shear"], b["shear"]) == pytest.approx((-0.0008, 0.0005), abs=2e-5)
+    assert (rep["size_x_mm"], rep["size_y_mm"]) == (a["size_x_mm"], a["size_y_mm"])       # the first sheet's
+    # where sheet B was found from sheet A: told, not used
+    assert b["offset_mm"] == pytest.approx([0.0, 200.0 * 1.0038 + 3.0], abs=0.01) and b["turn_deg"] == pytest.approx(0.7, abs=0.002)
+    assert b["step_mm"] == pytest.approx(0.0, abs=0.005) and "offset_mm" not in a
+    assert rep["holdout_photos"] >= 10 and rep["holdout_max_mm"] <= 0.02 and same_view(fit, pose) <= 0.02
+    said = " ".join(rep["warnings"])
+    assert "sheet A is printed 0.38 % long along its y" in said and "sheet B is printed 0.21 % long along its y" in said
+    assert "not down" not in said and rep["flatness"] is None and a["flatness"] is None
+    assert [row["z"] for row in rep["heights"]] == [80.0, 110.0, 150.0, 195.0, 240.0, 285.0, 330.0]
+    assert all(row["photos"] >= 6 and row["holdout_photos"] >= 1 for row in rep["heights"])
+    assert set(rep["sd"]) >= set(("f", "s", "ry", "s_b", "ry_b", "shear_b", "up_b", "tilt_x_b"))
+    assert len(pose["sheets"]) == 2 and pose["bx"] == pose["sheets"][0]["bx"]
+    seen = cs.board_world(range(168), pose, "split")                       # corners numbered through the sheets
+    assert np.abs(seen[108:] - cs.board_to_world(cs.board_corners((13, 6), 20.0)[1], sheet_b())).max() <= 0.01
+    assert cs.board_middle("split", pose) == pytest.approx(seen.mean(0))
+    json.dumps(rep)
+
+
+def test_the_camera_does_not_change_with_where_the_second_sheet_lies():
+    fits = []
+    for gap, turn, along in ((3.0, 0.7, 0.0), (14.0, -1.6, 6.0), (0.5, 0.0, -4.0)):
+        fit, pose, rep = cs.solve_board(split_photos(sheet_b(gap=gap, turn=turn, along=along)), guess(), board="split",
+                                        paper_h=PAPER)
+        close_to_truth(fit)
+        b = rep["sheets"][1]
+        assert b["offset_mm"] == pytest.approx([along, 200.0 * 1.0038 + gap], abs=0.01) and b["turn_deg"] == pytest.approx(turn, abs=0.002)
+        fits.append([fit.f, fit.aspect * 1e3, fit.cx, fit.cy, fit.k1 * 1e3, fit.k2 * 1e3, e_at_target(fit),
+                     rep["sheets"][0]["size_y_mm"], b["size_x_mm"], b["size_y_mm"]])
+    assert np.abs(np.array(fits) - fits[0]).max() <= 0.01                  # nothing was measured from sheet to sheet
+
+
+def test_a_photo_with_a_few_corners_of_one_sheet_gives_what_it_has_and_a_sheet_must_be_seen():
+    obs = split_photos()
+    both = [o for o in obs if len(set(o["sheet"])) == 2 and not o["holdout"]]
+    for o in both[:6]:                                                     # all but two of sheet B's corners lost
+        keep = [n for n, k in enumerate(o["sheet"]) if k == 0] + [n for n, k in enumerate(o["sheet"]) if k == 1][:2]
+        o["ids"], o["px"], o["sheet"] = [o["ids"][n] for n in keep], [o["px"][n] for n in keep], [o["sheet"][n] for n in keep]
+    fit, pose, rep = cs.solve_board(obs, guess(), board="split", paper_h=PAPER)
+    assert rep["points"] == sum(len(o["ids"]) for o in obs if not o["holdout"])
+    assert rep["sheets"][1]["photos"] == sum(1 for o in obs if 1 in o["sheet"] and not o["holdout"])
+    close_to_truth(fit)
+    few = [o for o in obs if 1 not in o["sheet"] or o["holdout"]] + [o for o in obs if 1 in o["sheet"] and not o["holdout"]][:5]
+    with pytest.raises(CloseupError, match="only 5 calibration photos found sheet B"):
+        cs.solve_board(few, guess(), board="split", paper_h=PAPER)
+    with pytest.raises(CloseupError, match="found sheet B"):
+        cs.solve_board([o for o in obs if 1 not in o["sheet"]], guess(), board="split", paper_h=PAPER)
+
+
+def test_a_sheet_that_is_not_down_is_reported_and_leaves_the_camera_alone():
+    # card with something under it: sheet B 0.3 mm up. Its plane is its own, so the bed and the camera stay
+    fit, pose, rep = cs.solve_board(split_photos(lift=(0.0, 0.3)), guess(), board="split", paper_h=PAPER)
+    close_to_truth(fit)
+    b = rep["sheets"][1]
+    assert b["step_mm"] == pytest.approx(0.3, abs=0.005) and b["step_max_mm"] == pytest.approx(0.3, abs=0.005)
+    assert rep["tilt_y_per_100"] == pytest.approx(0.32, abs=0.005) and rep["holdout_max_mm"] <= 0.02
+    assert (b["size_x_mm"], b["size_y_mm"]) == pytest.approx((260.0 * 1.0006, 120.0 * 1.0021), abs=0.01)
+    assert "sheet B is not down on the same bed as sheet A: it stands up to 0.30 mm above it" in " ".join(rep["warnings"])
+    # sheet A up instead: the bed is under the lower sheet, and the camera is measured from there
+    fit, pose, rep = cs.solve_board(split_photos(lift=(0.3, 0.0)), guess(), board="split", paper_h=PAPER)
+    close_to_truth(fit)
+    assert rep["sheets"][1]["step_mm"] == pytest.approx(-0.3, abs=0.005) and "0.30 mm below it" in " ".join(rep["warnings"])
+    assert rep["holdout_max_mm"] <= 0.02
+    # one edge of sheet B up: flat at its top edge, 0.5 mm up at its bottom
+    edge = 0.5 * (np.arange(60) // 12) / 4.0
+    fit, pose, rep = cs.solve_board(split_photos(lift=(0.0, edge)), guess(), board="split", paper_h=PAPER)
+    close_to_truth(fit)
+    b = rep["sheets"][1]
+    assert b["step_mm"] == pytest.approx(0.25, abs=0.01) and b["step_max_mm"] == pytest.approx(0.5, abs=0.01)
+    assert b["slope_per_100"][1] == pytest.approx(-0.5 / 0.8, abs=0.02) and abs(b["slope_per_100"][0]) <= 0.02
+    assert "stands up to 0.50 mm above it" in " ".join(rep["warnings"]) and rep["holdout_max_mm"] <= 0.02
+
+
+def test_two_sheets_with_noisy_corners_and_one_of_them_up_still_give_the_camera():
+    obs = split_photos(lift=(0.0, 0.3), noise=0.2)
+    plain, _, plain_rep = cs.solve_board(obs, guess(), board="split", paper_h=PAPER)
+    fit, pose, rep = cs.solve_board(obs, guess(), board="split", paper_h=PAPER, refine=True, heights=False)
+    for model in (plain, fit):
+        for name, close in (("f", 0.15), ("aspect", 0.0001), ("cx", 0.2), ("cy", 0.2), ("k1", 0.0005), ("k2", 0.001)):
+            assert getattr(model, name) == pytest.approx(TRUE[name], abs=close), name
+        assert e_at_target(model) == pytest.approx(TRUE["e"], abs=0.05)
+    assert rep["corners"]["refined"] == 168 and rep["flatness"] is None
+    for out in (plain_rep, rep):
+        assert out["sheets"][1]["step_mm"] == pytest.approx(0.3, abs=0.06) and "not down" in " ".join(out["warnings"])
+        assert out["sheets"][0]["size_y_mm"] == pytest.approx(200.0 * 1.0038, abs=0.05)
+        assert out["sheets"][1]["size_y_mm"] == pytest.approx(120.0 * 1.0021, abs=0.06)
+        assert out["holdout_rms_mm"] <= 0.1
+    assert same_view(fit, pose) <= 0.06
+    # with the corners' heights as well: each sheet's own flatness, and the low corners are sheet A's
+    fit, pose, rep = cs.solve_board(obs, guess(), board="split", paper_h=PAPER, refine=True)
+    a, b = rep["sheets"]
+    assert np.shape(a["flatness"]["grid"]) == (9, 12) and np.shape(b["flatness"]["grid"]) == (5, 12)
+    assert a["flatness"]["rms_mm"] <= 0.06 and b["flatness"]["rms_mm"] <= 0.08 and "lie flat" not in " ".join(rep["warnings"])
+    assert b["flatness"]["lift_mm"] - a["flatness"]["lift_mm"] == pytest.approx(0.3, abs=0.08)
+    assert rep["flatness"]["corners"] == 168 and "grid" not in rep["flatness"] and len(pose["heights"]) == 168
+    assert e_at_target(fit) == pytest.approx(TRUE["e"], abs=0.15) and rep["holdout_rms_mm"] <= 0.1
+
+
+def test_a_single_board_solves_to_the_same_numbers_as_before_there_were_sheets():
+    # f, aspect, cx, cy, k1, e, the board's size, the bed's slope, the fit: as the solver gave them before
+    was = (821.1989130337491, 0.9370996042609185, 522.5534335039998, 631.8917010818785, -0.023029644808282203,
+           -10.598196149257436, 259.82026227533845, 341.29011947748205, -0.3128138681703655, 0.28247353529719843,
+           0.08693401014720512)
+    high = (821.1817992313437, 0.9370969107731388, 522.5305273156697, 631.9064379016684, -0.022834619765896624,
+            -10.78254986020937, 259.8254810029724, 341.29953682898923, -0.3216187742607359, 0.2799134852557482,
+            0.09065553598665385)
+    for obs, kw, old in ((photos(noise=0.2), {}, was), (photos(lift=ripples(0.7), noise=0.2), dict(refine=True), high)):
+        fit, pose, rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER, **kw)
+        now = (fit.f, fit.aspect, fit.cx, fit.cy, fit.k1, fit.e, rep["size_x_mm"], rep["size_y_mm"], rep["tilt_x_per_100"],
+               rep["fit_rms_px"], rep["holdout_rms_mm"])
+        assert now == pytest.approx(old, rel=1e-9, abs=1e-9)
+        assert rep["sheets"] is None and "sheets" not in pose
+    assert rep["flatness"]["rms_mm"] == pytest.approx(0.23762961406532326, abs=1e-9)
+    assert pose["heights"]["100"] == pytest.approx(-0.08277862011210424, abs=1e-9)
+    assert pose["refined"]["100"] == pytest.approx([131.51424037147024, 165.12317646295372], abs=1e-9)
+
+
+def test_the_two_sheets_are_photographed_as_the_large_board_is():
+    poses = cp.calib_poses("board", (165.6, 180.7), Offset(), "split")
+    assert poses == cp.calib_poses("board", (165.6, 180.7), Offset(), "large")
+    assert min(p["z"] for p in poses) >= cs.BOARD_SPLIT["lowest_z"] == 80.0
+    obs = split_photos()
+    for z in (80.0, 110.0, 150.0, 195.0, 240.0, 285.0, 330.0):
+        level = [o for o in obs if o["head"][2] == z]
+        assert len(level) == 9 and sum(1 for o in level if o["holdout"]) == 2
+        assert cs.ruler([o for o in level if not o["holdout"]])["ok"]
+        assert all(any(k in o["sheet"] for o in level if not o["holdout"]) for k in (0, 1))     # both sheets, every height
+    assert all(set(o["sheet"]) == set((0, 1)) for o in obs if o["head"][2] >= 195.0)
+    # the middle of the pair is on sheet A, so from close sheet B is in fewer photos: 3 of 9 at Z80, 6 at Z110 and Z150
+    assert [sum(1 for o in obs if o["head"][2] == z and 1 in o["sheet"]) for z in (80.0, 110.0, 150.0)] == [3, 6, 6]
+
+
+def test_the_board_of_two_sheets_is_known_by_name_and_numbers_its_corners_through():
+    board = cs.board_spec("split")
+    assert board is cs.BOARD_SPLIT and [s["squares"] for s in cs.sheets_of(board)] == [(13, 10), (13, 6)]
+    assert [s["first_id"] for s in cs.sheets_of(board)] == [0, 120] and cs.sheets_of(cs.BOARD_LARGE) == [cs.BOARD_LARGE]
+    assert sum(s["page"][1] for s in board["sheets"]) == pytest.approx(360.0) and board["sheets"][0]["page"] == (279.4, 215.9)
+    old = [dict(head=(0.0, 0.0, 100.0), ids=[0, 5], px=[[1.0, 2.0], [3.0, 4.0]])]
+    assert cs._through(old, cs.BOARD_LARGE) is old                           # a session of one board: as it is
+    two = cs._through([dict(old[0], ids=[0, 5, 0, 59], sheet=[0, 0, 1, 1])], board)
+    assert two[0]["ids"] == [0, 5, 108, 167]

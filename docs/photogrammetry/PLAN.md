@@ -498,6 +498,88 @@ paper_h: 0.1, clear: true}`, `closeup_calib_solve {}` (the large board: corners 
 A camera fitted with the large board is calibrated from Z 80 up, so a close-up below that
 (stand-off under 80 mm) is refused until the stand-off is raised or the A4 board is used.
 
+### A target of two sheets side by side (2026-12-06; synthetic and recorded photos only)
+
+The large board's thin Tabloid paper ripples. Letter card lies flat but is too small for one board,
+so the target can be two sheets (`board: "split"`, "Two Letter sheets" on the tab): sheet A, 13 x 10
+squares of 20 mm (260 x 200 mm, marker ids 0..64) on a whole Letter page, and sheet B, 13 x 6
+squares (260 x 120 mm, ids 120..158) on a page cut to 144.1 mm, laid long edge to long edge
+(279.4 x 360 mm together). They are laid by hand, so **nothing is measured from one sheet to the
+other**: only within each.
+
+- **The board spec** (`calib_solve.BOARDS`) is one sheet, as before, or `dict(sheets=(sheet, ...),
+  lowest_z)`; a sheet whose marker ids do not start at 0 says `first_id`. `sheets_of(board)` gives
+  the list either way.
+- **Detection** reads each photo once per sheet (`cvio.detect_sheets`): the marker ids do not
+  overlap, so a photo of one sheet, both, or parts of both needs no guessing. `obs.json` keeps each
+  corner's number on its own sheet in `ids` and, for a board of several sheets only, a parallel
+  `sheet` list; a session of one board has no `sheet` and solves to the same numbers as before
+  (the recorded 2026-12-05 large-board set, plain, corners freed and with heights: every figure of
+  the model and the report identical). A photo is kept when it has 6 corners in all, however few
+  of one sheet; a sheet must be in 6 fitted photos.
+- **The fit** has one camera, one ruler (the head's moves) and one bed. Each sheet has its own
+  place and turn, its own printed scale along x and y and its own shear, and with `refine` its own
+  corners. The print scale is per sheet, not shared, although both come off one printer: sharing
+  it gains nothing that shows (a whole photo read from Z 330, 16 synthetic sets at 0.4 px of
+  corner noise: 0.020 mm rms shared, 0.021 per sheet), and if the sheets differ by 0.1 % the
+  shared scale is the worse (0.024 mm; `cy` 0.10 px rms against 0.06). Each sheet's own size
+  still comes out to 0.01 to 0.02 mm (sd), sheet B's 120 mm side the least well.
+- **Heights.** The fitted bed is sheet A's plane. Each later sheet has its own plane over it
+  (three more numbers: how far its middle stands up, its slope along X and Y), free in every ruler
+  fit: stiff card with something under it, or with an edge up, is then not pushed into the bed's
+  slope or the camera. The camera's height is measured from the lowest sheet (with corner heights
+  on: from the lowest corners of all the sheets, as for one board), since a sheet cannot be below
+  the bed. With corner heights on, each sheet's corners keep to their own sheet's plane (mean and
+  slope held per sheet), so the sheet's plane and its corners do not trade. One plane for both
+  sheets would be better determined when both are down (the bed's slope then comes from 320 mm
+  of corners, not sheet A's 200), but a sheet 0.3 mm up would then tilt the bed by 0.14 mm per
+  100 mm and show as a step of 0.08 mm between the sheets' corners (the best plane through both). The price: sheet B's step is its height over sheet A's
+  plane carried 160 mm on, so it carries that plane's slope error (0.03 to 0.05 mm at 0.2 px).
+  A sheet more than 0.2 mm off the bed's plane anywhere is reported in plain words.
+  `closeup_calib_solve` frees the corners sideways for the two sheets (`refine`) but leaves their
+  heights out unless told `heights: true`: flat card has none worth fitting, and the low-corner
+  reference costs about 0.1 mm of camera height when the heights are only noise (true of the
+  large board too).
+- **The capture plan** is the large board's (63 photos, Z 330 to Z 80), `target` the middle of the
+  pair. That middle lies on sheet A, so from close sheet B is in fewer photos: 3 of 9 at Z 80,
+  6 of 9 at Z 110 and Z 150, all from Z 195 up.
+- **The report** has `sheets`: for each its size as printed (for a ruler), corners, photos and
+  flatness, and for sheet B where it was found from sheet A (`offset_mm` along A's x and down its
+  page from top-left corner to top-left corner, `turn_deg`), and its plane (`step_mm`,
+  `slope_per_100`, `step_max_mm`). The top-level size is sheet A's.
+  `closeup_board.png?board=split&sheet=a` (or `b`) is each sheet's page.
+
+How it should compare with the one large board, synthetic, 0.4 px of corner noise, flat sheets,
+16 sets each (rms error; the last column is the whole photo read from Z 290 / Z 330):
+
+| Fit | Target | f (px) | aspect | cx / cy (px) | k1 / k2 | e (mm) | Whole photo, rms (mm) | max at Z 330 |
+|---|---|---|---|---|---|---|---|---|
+| plain | large, 192 corners | 0.07 | 0.00003 | 0.06 / 0.04 | 0.0003 / 0.0003 | 0.007 | 0.013 / 0.015 | 0.04 |
+| plain | two sheets, 108 + 60 | 0.05 | 0.00004 | 0.05 / 0.06 | 0.0002 / 0.0003 | 0.016 | 0.018 / 0.021 | 0.05 |
+| corners freed sideways | large | 0.07 | 0.00003 | 0.07 / 0.07 | 0.0003 / 0.0003 | 0.008 | 0.021 / 0.024 | 0.06 |
+| corners freed sideways (the two sheets' default) | two sheets | 0.05 | 0.00005 | 0.06 / 0.08 | 0.0002 / 0.0003 | 0.024 | 0.027 / 0.030 | 0.08 |
+| corners and heights (the large board's default) | large | 0.07 | 0.00003 | 0.06 / 0.06 | 0.0003 / 0.0003 | 0.105 | 0.062 / 0.063 | 0.13 |
+| corners and heights | two sheets | 0.05 | 0.00005 | 0.07 / 0.08 | 0.0002 / 0.0003 | 0.116 | 0.071 / 0.072 | 0.16 |
+
+The two sheets give a whole high photo about a quarter to a third worse than the one board, at a
+level (0.03 mm) that does not matter; the focal length and the lens terms are no worse, the aspect,
+`cy` and the camera's height a little (sheet B is short in y, and the bed is fitted from sheet A).
+
+Noise alone is far below what the recorded photos show (0.17 mm held out), which is the lens
+pattern, the print and the paper; flat card should help the last of those. As a check on real
+photos, the 2026-12-05 large-board set was read as if it were two sheets (rows 0 to 8 as sheet A,
+rows 11 to 15 as sheet B, the two rows between dropped): sheet B came out 220.45 to 220.48 mm down
+(220.5 expected), 0.3 to 0.6 mm along and -0.06 degrees from sheet A (the one-board fit's own
+corner places, read the same way, say 0.05 to 0.3 mm and -0.05 to -0.10 degrees: mostly the
+print), and on a plane sloping about +1.0 to +1.3 mm per 100 mm in Y against sheet A's, which is
+what the one-board height map shows for those rows (+0.97 against the whole, -0.09 for the
+others). Fit and held-out photos: 0.45 px and 0.17 mm, as for the one board.
+
+Not tried: the two sheets on the machine, detection on card, the tab in a browser.
+To run it: `closeup_calib_capture {stage: "board", board: "split", paper_h: <the card's
+thickness>, clear: true}` (optionally `target: [x, y]`, LightBurn mm, the middle of the pair;
+default (160, 175)), then `closeup_calib_solve {}`.
+
 ## M9 design (2026-12-03; nothing built beyond step 0)
 
 What the bridge can know. It knows a line was sent, not that it was burned: the firmware holds

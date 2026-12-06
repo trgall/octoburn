@@ -146,11 +146,11 @@ $(function () {
         self.closeupMessage = ko.observable("");
         self.closeupCalibClear = ko.observable(false);
         self.closeupCalibMessage = ko.observable("");
-        self.closeupCalibBoard = ko.observable("a4");      // or "large": 13 x 17 squares of 20 mm, fills the bed
+        self.closeupCalibBoard = ko.observable("a4");      // or "large": 13 x 17 squares of 20 mm, fills the bed; or "split": two Letter sheets
         self.closeupCalibPaper = ko.observable(0.1);       // mm: the board's thickness
         self.closeupCalibRefine = ko.observable(false);    // an uneven or rippled print: free every corner, and its height
-        self.closeupCalibBoard.subscribe(function (board) { self.closeupCalibRefine(board === "large"); });   // thin Tabloid paper ripples
-        self.closeupCalibLarge = ko.pureComputed(function () { return self.closeupCalibBoard() === "large"; });
+        self.closeupCalibBoard.subscribe(function (board) { self.closeupCalibRefine(board !== "a4"); });   // thin Tabloid paper ripples
+        self.closeupCalibLarge = ko.pureComputed(function () { return self.closeupCalibBoard() !== "a4"; });   // photographed from Z80 to Z330
         self.markersMessage = ko.observable("");
         var closeupDrag = null;
         self.rotary = ko.observable(null);
@@ -1297,6 +1297,14 @@ $(function () {
             if (c.board) t += "Lens: fits the board photos within " + c.board.fit_rms_px.toFixed(2) + " px; held-back photos within " +
                 (c.board.holdout_rms_mm === null ? "?" : c.board.holdout_rms_mm.toFixed(2)) + " mm. ";
             if (c.board && c.board.mode === "ruler") {
+                if (c.board.sheets) {
+                    t += c.board.sheets.map(function (s) {
+                        return "Sheet " + s.name + " as printed: " + s.size_x_mm.toFixed(2) + " x " + s.size_y_mm.toFixed(2) + " mm" +
+                            (s.offset_mm ? " (found " + s.offset_mm[0].toFixed(1) + " mm along and " + s.offset_mm[1].toFixed(1) +
+                                " mm down from sheet A's top-left corner, turned " + s.turn_deg.toFixed(2) + " deg, " +
+                                s.step_mm.toFixed(2) + " mm above its bed)" : "");
+                    }).join("; ");
+                } else
                 t += "Board as printed: " + c.board.size_x_mm.toFixed(2) + " x " + c.board.size_y_mm.toFixed(2) + " mm";
                 if (c.board.tilt_x_per_100 !== null && c.board.tilt_x_per_100 !== undefined)
                     t += "; bed slope " + c.board.tilt_x_per_100.toFixed(2) + " / " + c.board.tilt_y_per_100.toFixed(2) + " mm per 100 mm (X / Y)";

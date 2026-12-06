@@ -27,6 +27,14 @@ parallax, and the camera's height is then measured from the bed the sheet's trou
 from the plane through its waves.
 Without sideways moves the fit is the old one: one board scale, no tilt.
 
+A board may be several sheets laid side by side (BOARD_SPLIT: two of Letter card, which lies flat
+but is too small for one board). They are placed by hand, so nothing is measured from one sheet to
+another: each has its own place, turn, printed scale and shear in the fit, and the camera comes
+out the same wherever the second sheet lies. What they share is what is not theirs: the camera
+and the head's moves. The bed is the first sheet's: its plane is the fitted bed, and each later
+sheet has its own plane over that (stiff card with something under it, or an edge up), free and
+reported, so a sheet that is not down does not bend the bed or the camera.
+
 Stage B uses crosses the beam burned at known LightBurn positions. Their B-frame position is
 LB + o_burn, the bridge offset in force when they were burned. It fits t, the camera centre
 relative to the head in the beam frame.
@@ -47,12 +55,25 @@ BOARD = dict(squares=(13, 18), square=15.0, marker=11.0, dictionary="DICT_4X4_25
 # top of the Z travel still see it edge to edge. The camera cannot find it below about Z80.
 BOARD_LARGE = dict(squares=(13, 17), square=20.0, marker=15.0, dictionary="DICT_4X4_250", page=(279.4, 431.8),
                    lowest_z=80.0)
-BOARDS = dict(a4=BOARD, large=BOARD_LARGE)
+# Letter card lies flat, but one page is too small: two sheets, 13 x 10 and 13 x 6 squares of 20 mm
+# (260 x 200 and 260 x 120 mm; the second page cut to 144.1 mm, so the pair is 360 mm long). Their
+# marker ids do not overlap (0..64 and 120..158), so a photo of both is read sheet by sheet.
+BOARD_SPLIT = dict(sheets=(
+    dict(squares=(13, 10), square=20.0, marker=15.0, dictionary="DICT_4X4_250", first_id=0, page=(279.4, 215.9)),
+    dict(squares=(13, 6), square=20.0, marker=15.0, dictionary="DICT_4X4_250", first_id=120, page=(279.4, 144.1))),
+    lowest_z=80.0)
+BOARDS = dict(a4=BOARD, large=BOARD_LARGE, split=BOARD_SPLIT)
 STAGE_A = ("f", "aspect", "cx", "cy", "k1", "k2", "r0", "r1", "r2", "e", "bx", "by", "psi", "s")
 STEPS_A = (1e-3, 1e-7, 1e-3, 1e-3, 1e-6, 1e-6, 1e-7, 1e-7, 1e-7, 1e-4, 1e-4, 1e-4, 1e-7, 1e-7)
 # with the head's moves as the ruler: the board's y / x scale and shear, the machine's skew, the bed's tilt
 RULER_A = ("ry", "shear", "skew", "tilt_x", "tilt_y")
 STEPS_RULER = (1e-7, 1e-7, 1e-7, 1e-7, 1e-7)
+# every sheet after the first, after those 19: its own place, turn, scale, y / x scale and shear,
+# and its own plane over the bed's (how far its middle stands up, its slope along X and Y)
+SHEET_A = ("bx", "by", "psi", "s", "ry", "shear")
+SHEET_PLANE = ("up", "tilt_x", "tilt_y")
+STEPS_SHEET = (1e-4, 1e-4, 1e-7, 1e-7, 1e-7, 1e-7, 1e-4, 1e-7, 1e-7)
+SHEET_MIN = 6              # training photos that must show a sheet
 TILT_PRIOR = 0.0175        # rad (1 degree): a tilt and a principal point shift look alike
 HUBER_PX = 1.0
 TANGLED = 0.95             # |corr(f, s)| above this: f and the board scale are not separated (a good fit: about 0.2)
@@ -76,10 +97,13 @@ HEIGHT_SMOOTH = 0.7        # mm against a pixel, three corners in a row: paper r
 HEIGHT_ROUNDS = 30
 HEIGHT_LOW = 2.0           # percent: the corners this low are taken to rest on the bed
 FLAT_WARN = 0.2            # mm rms about their mean: say the board is not flat (taped paper at its best: 0.14)
+STEP_WARN = 0.2            # mm one sheet stands above another, middle or edge: it is not down on the bed
 
 
 def board_spec(name=None):
-    """The board called name ("a4", "large"), or a spec passed straight through; None: the A4 one."""
+    """The board called name ("a4", "large", "split"), or a spec passed straight through; None:
+    the A4 one. A spec is one sheet (squares, square, marker, dictionary, page, lowest_z; first_id
+    when its marker ids do not start at 0) or dict(sheets=(sheet, ...), lowest_z)."""
     if name is None:
         return BOARD
     if isinstance(name, dict):
@@ -87,6 +111,15 @@ def board_spec(name=None):
     if name not in BOARDS:
         raise CloseupError("unknown board %r (%s)" % (name, " or ".join(sorted(BOARDS))))
     return BOARDS[name]
+
+
+def sheets_of(board):
+    """The board's sheets: its own, or the one sheet it is."""
+    return list(board.get("sheets") or (board,))
+
+
+def sheet_name(k):
+    return "ABCDEFGH"[k]
 
 
 # -- the board -------------------------------------------------------------------------------
@@ -101,7 +134,37 @@ def board_corners(squares=BOARD["squares"], square=BOARD["square"]):
 
 
 def _bxy(board):
-    return board_corners(board["squares"], board["square"])[1]
+    """Every inner corner in its own sheet's mm, sheet after sheet: the board's corners numbered through."""
+    return _np().vstack([board_corners(s["squares"], s["square"])[1] for s in sheets_of(board)])
+
+
+def _sheet_of(board):
+    """Which sheet each of those corners is on."""
+    np = _np()
+    return np.concatenate([np.full(len(_bxy(s)), k) for k, s in enumerate(sheets_of(board))])
+
+
+def _through(obs, board):
+    """obs with the corners numbered through the board's sheets. A photo of a board of several
+    sheets says which sheet each corner is on ("sheet", beside "ids": the corner's number on that
+    sheet); one sheet needs neither, and is passed as it is."""
+    np = _np()
+    if len(sheets_of(board)) == 1:
+        return obs
+    first = np.cumsum([0] + [len(_bxy(s)) for s in sheets_of(board)])
+    return [dict(o, ids=[int(first[k] + i) for k, i in zip(o.get("sheet") or [0] * len(o["ids"]), o["ids"])])
+            for o in obs]
+
+
+def _flat(board, pose):
+    """Where the fitted board's corners lie on the bed, each sheet by its own pose."""
+    np = _np()
+    return np.vstack([board_to_world(_bxy(s), p) for s, p in zip(sheets_of(board), pose.get("sheets") or [pose])])
+
+
+def board_middle(board, pose):
+    """The middle of the board's corners on the bed."""
+    return _flat(board_spec(board), pose).mean(0)
 
 
 def board_to_world(bxy, pose):
@@ -116,8 +179,8 @@ def board_to_world(bxy, pose):
 
 def board_world(ids, pose, board=None):
     """Where the corners ids lie on the bed: each refined corner where the photos put it, the
-    rest on the fitted board."""
-    out = board_to_world(_bxy(board_spec(board))[list(ids)], pose)
+    rest on the fitted board. ids are numbered through the board's sheets."""
+    out = _flat(board_spec(board), pose)[list(ids)]
     refined = pose.get("refined") or {}
     for n, i in enumerate(ids):
         if str(int(i)) in refined:
@@ -150,11 +213,22 @@ def fit_similarity(src, dst):
 
 
 def init_board(obs, model, board=None, paper_h=0.0):
-    """The board's pose from the highest photo, read through a nominal camera."""
-    best = max(obs, key=lambda o: (o["head"][2], len(o["ids"])))
-    bxy = _bxy(board_spec(board))
-    plane = model.to_plane(best["head"], best["px"], paper_h)
-    return fit_similarity(bxy[best["ids"]], plane)
+    """The board's pose from the highest photo, read through a nominal camera; of several
+    sheets, each from the highest photo that shows it (the pose is then the first sheet's, with
+    "sheets": every sheet's)."""
+    np = _np()
+    board = board_spec(board)
+    obs = _through(obs, board)
+    bxy, of = _bxy(board), _sheet_of(board)
+    poses = []
+    for k in range(len(sheets_of(board))):
+        mine = [(o, [n for n, i in enumerate(o["ids"]) if of[i] == k]) for o in obs]
+        best, pick = max(mine, key=lambda m: (len(m[1]) >= 3, m[0]["head"][2], len(m[1])))
+        if len(pick) < 3:
+            raise CloseupError("no photo found sheet %s of the board" % sheet_name(k))
+        plane = model.to_plane(best["head"], np.asarray(best["px"], float)[pick], paper_h)
+        poses.append(fit_similarity(bxy[np.asarray(best["ids"])[pick]], plane))
+    return poses[0] if len(poses) == 1 else dict(poses[0], sheets=poses)
 
 
 def ruler(obs):
@@ -285,13 +359,23 @@ def _model_a(x, base):
     return m
 
 
-def _pose_a(x):
-    return dict(bx=float(x[10]), by=float(x[11]), psi=float(x[12]), s=float(x[13]), ry=float(x[14]), shear=float(x[15]))
+def _pose_a(x, k=0):
+    i = 10 if k == 0 else 10 + 9 * k                         # sheet k's nine start there
+    return dict(zip(SHEET_A, (float(v) for v in x[i:i + 6])))
+
+
+def _world(bxy, x, sheet):
+    """Board mm to the bed, each row by the pose of the sheet it is on."""
+    out = board_to_world(bxy, _pose_a(x))
+    for k in range(1, (len(x) - 19) // 9 + 1):
+        out[sheet == k] = board_to_world(bxy[sheet == k], _pose_a(x, k))
+    return out
 
 
 def _stack(obs, board=None):
     np = _np()
-    bxy = _bxy(board_spec(board))
+    board = board_spec(board)
+    bxy = _bxy(board)
     heads, pts, px, which, ids = [], [], [], [], []
     for n, o in enumerate(obs):
         k = len(o["ids"])
@@ -300,7 +384,8 @@ def _stack(obs, board=None):
         px.append(np.asarray(o["px"], float).reshape(-1, 2))
         which.append(np.full(k, n))
         ids.append(np.asarray(o["ids"], int))
-    return np.vstack(heads), np.vstack(pts), np.vstack(px), np.concatenate(which), np.concatenate(ids)
+    ids = np.concatenate(ids)
+    return np.vstack(heads), np.vstack(pts), np.vstack(px), np.concatenate(which), ids, _sheet_of(board)[ids]
 
 
 def _heights(surface, xy, t_hint):
@@ -327,9 +412,10 @@ def _refine(x, free, steps, train, tables, model0, height, priors):
     """An uneven print: in turn, give every corner the median of where the photos see it, and
     refit the camera and the board to those corners. Only each corner's departure from the fitted
     board is kept, less any shift, turn, scale or shear of the whole (those stay the fit's own
-    parameters): left free, the corners and the camera drift off together, further every round."""
+    parameters): left free, the corners and the camera drift off together, further every round.
+    Sheet by sheet: each sheet's pose is its own."""
     np = _np()
-    heads, bxy, px, which, ids = tables
+    heads, bxy, px, which, ids, sheet = tables
     seen_by = dict((int(i), np.where(ids == i)[0]) for i in np.unique(ids))
     seen_by = dict((i, k) for i, k in seen_by.items() if len(set(which[k])) >= REFINE_MIN)
     first = np.array([k[0] for k in seen_by.values()], int)
@@ -339,30 +425,34 @@ def _refine(x, free, steps, train, tables, model0, height, priors):
 
     def place():
         model = _model_a(x, model0)
-        ideal = board_to_world(bxy, _pose_a(x))
+        ideal = _world(bxy, x, sheet)
         table = ideal + off
         back = np.empty_like(table)
         for n, o in enumerate(train):
             k = which == n
-            back[k] = model.to_plane(o["head"], px[k], height(x, table[k]))
+            back[k] = model.to_plane(o["head"], px[k], height(x, table[k], sheet[k]))
         for k in seen_by.values():
             off[k] = np.median(back[k], axis=0) - ideal[k[0]]
-        rows = np.column_stack([ideal[first], np.ones(len(first))])
-        whole = np.linalg.lstsq(rows, off[first], rcond=None)[0]
-        for k in seen_by.values():
-            off[k] -= np.append(ideal[k[0]], 1.0).dot(whole)
+        for s in np.unique(sheet[first]):
+            mine = first[sheet[first] == s]
+            rows = np.column_stack([ideal[mine], np.ones(len(mine))])
+            whole = np.linalg.lstsq(rows, off[mine], rcond=None)[0]
+            for k in seen_by.values():
+                if sheet[k[0]] == s:
+                    off[k] -= np.append(ideal[k[0]], 1.0).dot(whole)
 
     def resid(v):
         y = x.copy()
         y[free] = v
-        table = board_to_world(bxy, _pose_a(y)) + off
-        return (_model_a(y, model0).project_many(heads, np.column_stack([table, height(y, table)])) - px).ravel()
+        table = _world(bxy, y, sheet) + off
+        return (_model_a(y, model0).project_many(heads, np.column_stack([table, height(y, table, sheet)])) -
+                px).ravel()
 
     for _ in range(REFINE_ROUNDS):
         place()
         out = lm(resid, x[free], steps[free], priors=priors, huber=HUBER_PX, max_iter=40)
         x[free] = out["x"]
-    table = board_to_world(bxy, _pose_a(x)) + off
+    table = _world(bxy, x, sheet) + off
     refined = dict((str(i), [float(v) for v in table[k[0]]]) for i, k in seen_by.items())
     return x, refined, out
 
@@ -372,15 +462,15 @@ def parallax(tables, x, min_views=REFINE_MIN):
     (corner - camera) / camera height, the median over the corners seen by min_views photos. A
     corner's height shows only as a shift with that direction, so no spread, no height."""
     np = _np()
-    heads, bxy, _, which, ids = tables
-    flat = board_to_world(bxy, _pose_a(x))
+    heads, bxy, _, which, ids, sheet = tables
+    flat = _world(bxy, x, sheet)
     tan = (flat - heads[:, :2]) / (heads[:, 2] + x[9])[:, None]
     spread = [float(np.sqrt(tan[ids == i].var(0).sum())) for i in np.unique(ids)
               if len(set(which[ids == i])) >= min_views]
     return float(np.median(spread)) if spread else 0.0
 
 
-def _refine_heights(x, free, steps, train, tables, model0, height, priors, board):
+def _refine_heights(x, free, steps, train, tables, model0, height, priors, board, stand):
     """A board that does not lie flat: the camera, the board and every corner's own place and
     height in one fit (the Jacobian is numeric, but a corner only moves its own sightings, so
     three shifts of all the corners at once give all their columns).
@@ -389,6 +479,9 @@ def _refine_heights(x, free, steps, train, tables, model0, height, priors, board
     - a shift, turn, scale or shear of their places: those are the board's pose;
     - their mean height: the same as the camera's height e (or the board's thickness);
     - a slope of their heights across the board: the same as the bed's tilt.
+    Of several sheets all this is held sheet by sheet: each has its own pose, and a later
+    sheet's mean height and slope are its own plane's (stand(), over the first sheet's, which is
+    the bed's). The low corners are then the lowest of all the sheets, planes and all.
     The mean is then given back: a rippled sheet rests on the bed at its troughs, so its plane
     stands above the bed (0.4 mm on 2026-12-05) and a camera height measured from that plane is
     that much short. The heights are returned from the low corners up (HEIGHT_LOW) and e with
@@ -402,9 +495,8 @@ def _refine_heights(x, free, steps, train, tables, model0, height, priors, board
     keeps its size (stiffer, 0.2, flattened it by a fifth).
     Returns (x, places {id: [x, y]}, heights {id: mm}, their formal sd {id: mm}, fit)."""
     np = _np()
-    heads, bxy, px, which, ids = tables
-    nominal = _bxy(board)
-    nx, ny = board["squares"][0] - 1, board["squares"][1] - 1
+    heads, bxy, px, which, ids, sheet = tables
+    nominal, of, sheets = _bxy(board), _sheet_of(board), sheets_of(board)
     seen = np.array([i for i in np.unique(ids) if len(set(which[ids == i])) >= REFINE_MIN], int)
     n, ng = len(seen), len(free)
     col = -np.ones(len(nominal), int)
@@ -418,27 +510,32 @@ def _refine_heights(x, free, steps, train, tables, model0, height, priors, board
     def resid(p):
         y = x.copy()
         y[free] = p[:ng]
-        table = board_to_world(bxy, _pose_a(y))
+        table = _world(bxy, y, sheet)
         table[ok] += p[ng:ng + 2 * n].reshape(n, 2)[ii]
-        h = height(y, table)
+        h = height(y, table, sheet)
         h[ok] += p[ch][ii]
         return (_model_a(y, model0).project_many(heads, np.column_stack([table, h])) - px).ravel()
 
     rows = []
-    where = np.column_stack([np.ones(n), (nominal[seen] - nominal[seen].mean(0)) / 100.0])
-    for a in where.T:                                        # the gauge
-        for start in (cd, cd + 1, ch):
-            row = np.zeros(count)
-            row[start] = a * 1e4
-            rows.append(row)
-    grid = -np.ones((ny, nx), int)
-    grid[seen // nx, seen % nx] = np.arange(n)
-    for a, b, c in ((grid[:, :-2], grid[:, 1:-1], grid[:, 2:]), (grid[:-2], grid[1:-1], grid[2:])):
-        for ka, kb, kc in zip(a.ravel(), b.ravel(), c.ravel()):
-            if min(ka, kb, kc) >= 0:
+    first = 0
+    for k, spec in enumerate(sheets):
+        mine = of[seen] == k
+        where = np.column_stack([np.ones(n), (nominal[seen] - nominal[seen][mine].mean(0)) / 100.0]) * mine[:, None]
+        for a in where.T:                                    # the gauge
+            for start in (cd, cd + 1, ch):
                 row = np.zeros(count)
-                row[ch[[ka, kb, kc]]] = np.array([1.0, -2.0, 1.0]) / HEIGHT_SMOOTH
+                row[start] = a * 1e4
                 rows.append(row)
+        nx, ny = spec["squares"][0] - 1, spec["squares"][1] - 1
+        grid = -np.ones((ny, nx), int)
+        grid[(seen[mine] - first) // nx, (seen[mine] - first) % nx] = np.arange(n)[mine]
+        first += nx * ny
+        for a, b, c in ((grid[:, :-2], grid[:, 1:-1], grid[:, 2:]), (grid[:-2], grid[1:-1], grid[2:])):
+            for ka, kb, kc in zip(a.ravel(), b.ravel(), c.ravel()):
+                if min(ka, kb, kc) >= 0:
+                    row = np.zeros(count)
+                    row[ch[[ka, kb, kc]]] = np.array([1.0, -2.0, 1.0]) / HEIGHT_SMOOTH
+                    rows.append(row)
     rows = np.array(rows)
     held = rows.T.dot(rows)
     held[ch, ch] += 1.0 / HEIGHT_PRIOR ** 2
@@ -501,28 +598,39 @@ def _refine_heights(x, free, steps, train, tables, model0, height, priors, board
     w = weights(resid(p))
     a, g, c0 = normal(p, w)
     residual = resid(p)
-    cov = np.linalg.pinv(a) * (c0 / max(len(residual) - count + 9, 1))
+    cov = np.linalg.pinv(a) * (c0 / max(len(residual) - count + 9 * len(sheets), 1))
     x = x.copy()
     x[free] = p[:ng]
-    table = board_to_world(nominal[seen], _pose_a(x)) + p[ng:ng + 2 * n].reshape(n, 2)
+    table = _world(nominal[seen], x, of[seen]) + p[ng:ng + 2 * n].reshape(n, 2)
     places = dict((str(i), [float(v) for v in table[k]]) for k, i in enumerate(seen))
-    low = float(np.percentile(p[ch], HEIGHT_LOW))
+    up = p[ch] + stand(x, table, of[seen])
+    low = float(np.percentile(up, HEIGHT_LOW))
     x[9] -= low                                              # e, from the bed the troughs rest on
-    high = dict((str(i), float(p[ch[k]] - low)) for k, i in enumerate(seen))
+    high = dict((str(i), float(up[k] - low)) for k, i in enumerate(seen))
     sd = dict((str(i), float(np.sqrt(abs(cov[ch[k], ch[k]])))) for k, i in enumerate(seen))
     return x, places, high, sd, dict(residual=residual, cov=cov[:ng, :ng], iterations=it)
 
 
-def _flatness(high, sd, board):
+def _flatness(high, sd, board, first=0):
     """What the corners' heights say about how the board lies, for the report. Heights are from
     the sheet's low corners up (lift_mm: their mean, how far the sheet's plane stands off the
     bed); rms_mm is about that mean. The grid is the board's inner corners as printed, row 0 at
-    the page's top (None: a corner not measured)."""
+    the page's top (None: a corner not measured).
+    Of several sheets: the same over all their corners (the low corners are the lowest of them
+    all), and under "sheets" each sheet's own."""
     np = _np()
+    if len(sheets_of(board)) > 1:
+        parts = []
+        for spec in sheets_of(board):
+            parts.append(_flatness(high, sd, spec, first))
+            first += len(_bxy(spec))
+        h = np.array(list(high.values()))
+        return dict(corners=len(h), rms_mm=float(h.std()), peak_to_peak_mm=float(np.ptp(h)), lift_mm=float(h.mean()),
+                    sd_mm=float(np.median(list(sd.values()))), sheets=parts)
     nx, ny = board["squares"][0] - 1, board["squares"][1] - 1
-    ids = sorted(int(i) for i in high)
-    h = np.array([high[str(i)] for i in ids])
-    s = np.array([sd[str(i)] for i in ids])
+    ids = sorted(int(i) - first for i in high if first <= int(i) < first + nx * ny)
+    h = np.array([high[str(i + first)] for i in ids])
+    s = np.array([sd[str(i + first)] for i in ids])
     edge = np.array([i % nx in (0, nx - 1) or i // nx in (0, ny - 1) for i in ids])
     grid = [[None] * nx for _ in range(ny)]
     for i, v in zip(ids, h):
@@ -563,7 +671,9 @@ def _by_height(train, held, errs_train, errs_held, px_train, cut):
 def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board=None, paper_h=0.0,
                 ruler_fit=None, refine=False, heights=True):
     """Stage A. obs: [{head: (x, y, z), ids: [...], px: [[u, v], ...], holdout: bool}], from any
-    mix of heights. board: its name or spec (None: the A4 one). paper_h: the printed surface's
+    mix of heights; of a board of several sheets also sheet: [...], the sheet each corner is on
+    (ids are then the corners' numbers on their own sheets). A photo may show one sheet, all, or
+    parts. board: its name or spec (None: the A4 one). paper_h: the printed surface's
     height above the bare bed (0.1 for paper), so e is measured from the bed itself.
     surface(x, y), B frame: the bed's height under the board (it is ~1.8 mm uneven), with
     t_hint the camera offset guess that turns the fit's camera-centred points into the B frame.
@@ -575,10 +685,20 @@ def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board
     the board's plane (paper that does not lie flat), when the photos see the corners from
     directions far enough apart (parallax()). The pose then carries "refined" and "heights" and
     the report "flatness" (rms, peak to peak, a grid of the heights).
+    Several sheets: one camera and one ruler for all; each sheet's own pose, printed scale and
+    shear (and, with refine, corners). The fitted bed is the first sheet's plane; each later
+    sheet has its own plane over it (ruler fits), and the camera's height is measured from the
+    lowest sheet. The pose is the first sheet's with "sheets": every sheet's, and "refined" and
+    "heights" numbered through the sheets ("heights" always: at least the sheets' planes). The
+    report's "sheets" has each one's size, corners and flatness, and where each later one was
+    found from the first: offset_mm (along sheet A's x, down its page), turn_deg, and step_mm,
+    slope_per_100 (X, Y) and step_max_mm of its plane over the bed's.
     Returns (model, board pose, report)."""
     np = _np()
     board = board_spec(board)
+    sheets = sheets_of(board)
     paper_h = float(paper_h)
+    raw, obs = obs, _through(obs, board)
     train = [o for o in obs if not o.get("holdout")]
     held = [o for o in obs if o.get("holdout")]
     if len(train) < 6:
@@ -588,51 +708,84 @@ def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board
         raise CloseupError("the head moved only %.0f mm sideways across the photos: it needs %.0f mm both ways "
                            "to measure the board" % (min(rule["span_mm"]), RULER_MM))
     by_ruler = rule["ok"] if ruler_fit is None else bool(ruler_fit)
-    pose0 = dict(board0 or init_board(obs, model0, board, paper_h))
     tables = _stack(train, board)
-    heads, bxy, px, which, _ = tables
-    at = board_to_world(_bxy(board), pose0).mean(0)          # the tilt turns about the board's middle
+    heads, bxy, px, which, ids, sheet = tables
+    for k in range(len(sheets)) if len(sheets) > 1 else ():
+        shown = len(set(which[sheet == k]))
+        if shown < SHEET_MIN:
+            raise CloseupError("only %d calibration photos found sheet %s of the board: need at least %d"
+                               % (shown, sheet_name(k), SHEET_MIN))
+    pose0 = dict(board0 or init_board(raw, model0, board, paper_h))
+    poses0 = pose0.get("sheets") or [pose0]
+    at = _flat(board, pose0).mean(0)                         # the tilt turns about the board's middle
 
-    def height(x, flat):
-        h = paper_h + x[17] * (flat[:, 0] - at[0]) + x[18] * (flat[:, 1] - at[1])
+    def posed(x):
+        each = [_pose_a(x, k) for k in range(len(sheets))]
+        return each[0] if len(each) == 1 else dict(each[0], sheets=each)
+
+    more = range(1, len(sheets))
+    mids = [board_to_world(_bxy(spec), own).mean(0) for spec, own in zip(sheets, poses0)]
+
+    def stand(x, flat, sheet):                               # a later sheet's own plane, over the bed's
+        h = np.zeros(len(flat))
+        for k in more:
+            m, i = sheet == k, 16 + 9 * k
+            h[m] = x[i] + x[i + 1] * (flat[m, 0] - mids[k][0]) + x[i + 2] * (flat[m, 1] - mids[k][1])
+        return h
+
+    def height(x, flat, sheet):
+        h = paper_h + x[17] * (flat[:, 0] - at[0]) + x[18] * (flat[:, 1] - at[1]) + stand(x, flat, sheet)
         return h + _heights(surface, flat, t_hint) if surface is not None else h
 
     def resid(v):
         y = x0.copy()
         y[free] = v
-        flat = board_to_world(bxy, _pose_a(y))
-        return (_model_a(y, model0).project_many(heads, np.column_stack([flat, height(y, flat)])) - px).ravel()
+        flat = _world(bxy, y, sheet)
+        return (_model_a(y, model0).project_many(heads, np.column_stack([flat, height(y, flat, sheet)])) -
+                px).ravel()
 
-    names = STAGE_A + RULER_A
-    steps = np.array(STEPS_A + STEPS_RULER)
+    names = STAGE_A + RULER_A + tuple("%s_%s" % (name, sheet_name(k).lower()) for k in more
+                                      for name in SHEET_A + SHEET_PLANE)
+    steps = np.array(STEPS_A + STEPS_RULER + STEPS_SHEET * len(more))
     x0 = np.array([model0.f, model0.aspect, model0.cx, model0.cy, model0.k1, model0.k2] + list(model0.rvec) +
                   [model0.e, pose0["bx"], pose0["by"], pose0["psi"], pose0["s"], pose0.get("ry", 1.0),
-                   pose0.get("shear", 0.0), model0.skew, 0.0, 0.0], float)
+                   pose0.get("shear", 0.0), model0.skew, 0.0, 0.0] +
+                  [poses0[k].get(name, 1.0 if name == "ry" else 0.0) for k in more
+                   for name in SHEET_A + SHEET_PLANE], float)
     free = list(range(14))
     if by_ruler:
         free += [14, 15, 16] + ([17, 18] if surface is None else [])
+    for k in more:
+        free += range(10 + 9 * k, (19 if by_ruler else 14) + 9 * k)
     priors = [(6, 0.0, TILT_PRIOR), (7, 0.0, TILT_PRIOR)]
     out = lm(resid, x0[free], steps[free], priors=priors, huber=HUBER_PX, max_iter=300)
     x = x0.copy()
     x[free] = out["x"]
-    pose = _pose_a(x)
+    pose = posed(x)
     residual = out["residual"]
     corners = flatness = None
     spread = parallax(tables, x) if refine and by_ruler else None
     if refine and by_ruler:
         if heights and spread >= PARALLAX_MIN:
             x, refined, high, high_sd, out = _refine_heights(x, free, steps, train, tables, model0, height, priors,
-                                                             board)
+                                                             board, stand)
             flatness = dict(_flatness(high, high_sd, board), parallax=spread)
         else:
             x, refined, out = _refine(x, free, steps, train, tables, model0, height, priors)
-        pose, residual = _pose_a(x), out["residual"]
+        pose, residual = posed(x), out["residual"]
         if flatness:
             pose["heights"] = high
-        ideal = board_to_world(_bxy(board)[[int(i) for i in refined]], pose)
+        ideal = _flat(board, pose)[[int(i) for i in refined]]
         off = np.linalg.norm(np.array(list(refined.values())) - ideal, axis=1)
         pose["refined"] = refined
         corners = dict(refined=len(refined), rms_mm=float(np.sqrt((off ** 2).mean())), max_mm=float(off.max()))
+    of = _sheet_of(board)
+    up = stand(x, board_world(range(len(of)), pose, board), of)
+    if by_ruler and not flatness and len(sheets) > 1:
+        # the sheets' planes are their corners' heights, from the lowest sheet up: that one is down on the bed
+        low = min([0.0] + [float(x[16 + 9 * k]) for k in more])
+        x[9] -= low
+        pose["heights"] = dict((str(i), float(v - low)) for i, v in enumerate(up))
     model = _model_a(x, model0)
     zs = [o["head"][2] for o in obs]
     model.z_range = (float(min(zs)), float(max(zs)))
@@ -658,8 +811,29 @@ def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board
     sd = dict((name, float(np.sqrt(abs(cov[i, i])))) for i, name in enumerate(names) if i in free)
     corr = dict(f_s=_corr(cov, 0, 13), f_e=_corr(cov, 0, 9), cx_r1=_corr(cov, 2, 7), cy_r0=_corr(cov, 3, 6),
                 f_aspect=_corr(cov, 0, 1))
-    scale = (pose["s"], pose["s"] * float(np.hypot(pose["ry"], pose["shear"])))
-    size = (board["squares"][0] * board["square"] * scale[0], board["squares"][1] * board["square"] * scale[1])
+    parts = []
+    level = flatness.pop("sheets") if len(sheets) > 1 and flatness else None
+    for k, (spec, own) in enumerate(zip(sheets, pose.get("sheets") or [pose])):
+        scale = (own["s"], own["s"] * float(np.hypot(own["ry"], own["shear"])))
+        part = dict(name=sheet_name(k), squares=list(spec["squares"]), photos=len(set(which[sheet == k])),
+                    corners=len(set(ids[sheet == k])), scale_x=float(scale[0]), scale_y=float(scale[1]),
+                    size_x_mm=float(spec["squares"][0] * spec["square"] * scale[0]),
+                    size_y_mm=float(spec["squares"][1] * spec["square"] * scale[1]), shear=own["shear"],
+                    flatness=level[k] if level else None)
+        if k:
+            # where it was laid, as found: its top-left corner from sheet A's, along A's x and down A's page
+            first = parts[0]["pose"]
+            c, sn = np.cos(first["psi"]), np.sin(first["psi"])
+            dx, dy = own["bx"] - first["bx"], own["by"] - first["by"]
+            part.update(offset_mm=[float(c * dx + sn * dy), float(sn * dx - c * dy)],
+                        turn_deg=float(np.degrees(own["psi"] - first["psi"])))
+            if by_ruler:                                     # its own plane over the bed's (sheet A's)
+                i = 16 + 9 * k
+                part.update(step_mm=float(x[i]), slope_per_100=[float(x[i + 1]) * 100.0, float(x[i + 2]) * 100.0],
+                            step_max_mm=float(up[of == k][np.abs(up[of == k]).argmax()]))
+        parts.append(dict(part, pose=own))
+    scale = (parts[0]["scale_x"], parts[0]["scale_y"])
+    size = (parts[0]["size_x_mm"], parts[0]["size_y_mm"])
     by_z = _by_height(train, held, errs_train, errs_held, [r[which == n] for n in range(len(train))], cut)
     warnings = []
     if abs(corr["f_s"]) > TANGLED:
@@ -670,14 +844,30 @@ def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board
                         % ("asked for" if ruler_fit is False else "the head moved only %.0f mm sideways across the "
                            "photos (it needs %.0f mm both ways to measure them)" % (min(rule["span_mm"]), RULER_MM)))
     else:
-        for axis, value in zip("xy", scale):
-            if abs(value - 1.0) > SCALE_WARN:
-                warnings.append("the board is printed %.2f %% %s along its %s (taken into account)"
-                                % (abs(value - 1.0) * 100.0, "long" if value > 1 else "short", axis))
+        for part in parts:
+            for axis, value in zip("xy", (part["scale_x"], part["scale_y"])):
+                if abs(value - 1.0) > SCALE_WARN:
+                    warnings.append("%s is printed %.2f %% %s along its %s (taken into account)"
+                                    % ("sheet %s" % part["name"] if len(parts) > 1 else "the board",
+                                       abs(value - 1.0) * 100.0, "long" if value > 1 else "short", axis))
         if bed is not None and max(abs(tilt[0]), abs(tilt[1])) > TILT_WARN:
             warnings.append("the bed under the board slopes %.2f / %.2f mm per 100 mm in X / Y, more than %.1f: "
                             "is the board lying flat?" % (tilt[0] * 100, tilt[1] * 100, TILT_WARN * 100))
-    if flatness and flatness["rms_mm"] > FLAT_WARN:
+    for part in parts[1:]:
+        far = part.get("step_max_mm") or 0.0
+        if abs(far) > STEP_WARN:
+            warnings.append("sheet %s is not down on the same bed as sheet A: it stands up to %.2f mm %s it (%+.2f mm "
+                            "at its middle, sloping %+.2f / %+.2f mm per 100 mm in X / Y). That is taken into account, "
+                            "but is there something under a sheet, or an edge up?"
+                            % ((part["name"], abs(far), "above" if far > 0 else "below", part["step_mm"]) +
+                               tuple(part["slope_per_100"])))
+    for part in parts if level else ():
+        if part["flatness"]["rms_mm"] > FLAT_WARN:
+            warnings.append("sheet %s does not lie flat: its corners stand up to %.1f mm apart in height (%.2f mm "
+                            "rms about their mean). That is taken into account, but pressing or taping it down gives "
+                            "a better calibration"
+                            % (part["name"], part["flatness"]["peak_to_peak_mm"], part["flatness"]["rms_mm"]))
+    if not level and flatness and flatness["rms_mm"] > FLAT_WARN:
         warnings.append("the board does not lie flat: its corners stand up to %.1f mm apart in height (%.2f mm rms "
                         "about their mean). That is taken into account, but heavier paper or card, or taping it "
                         "down again, gives a better calibration" % (flatness["peak_to_peak_mm"], flatness["rms_mm"]))
@@ -701,6 +891,7 @@ def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board
         bed=dict(source="fitted" if bed is not None else ("surface" if surface is not None else "flat"),
                  tilt=list(tilt) if bed is not None else None, at=[float(at[0]), float(at[1])]),
         heights=by_z, corners=corners, flatness=flatness,
+        sheets=[dict((k, v) for k, v in part.items() if k != "pose") for part in parts] if len(parts) > 1 else None,
         sd=sd, corr=corr, warnings=warnings, board=pose)
     model.residuals = dict(stage_a=dict((k, report[k]) for k in (
         "photos", "holdout_photos", "fit_rms_px", "holdout_rms_mm", "holdout_max_mm", "mode", "paper_h",

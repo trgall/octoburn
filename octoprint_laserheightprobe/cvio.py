@@ -87,10 +87,15 @@ def distance_inside(mask):
 
 # -- the printed ChArUco board (calib_solve.BOARD) -----------------------------------------
 def charuco_board(spec):
-    cv2 = _cv()
+    """One sheet's board. Its marker ids start at first_id (0 unless the spec says: the sheets of a
+    board of several have ids that do not overlap)."""
+    np, cv2 = _np(), _cv()
     dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, spec["dictionary"]))
-    return cv2.aruco.CharucoBoard(tuple(spec["squares"]), spec["square"] / 1000.0, spec["marker"] / 1000.0,
-                                  dictionary)
+    size = tuple(spec["squares"])
+    if not spec.get("first_id"):
+        return cv2.aruco.CharucoBoard(size, spec["square"] / 1000.0, spec["marker"] / 1000.0, dictionary)
+    ids = spec["first_id"] + np.arange(size[0] * size[1] // 2)
+    return cv2.aruco.CharucoBoard(size, spec["square"] / 1000.0, spec["marker"] / 1000.0, dictionary, ids)
 
 
 def detect_charuco(img, spec):
@@ -101,6 +106,20 @@ def detect_charuco(img, spec):
     if ids is None or len(ids) == 0:
         return [], np.zeros((0, 2))
     return [int(i) for i in ids.ravel()], corners.reshape(-1, 2).astype(float)
+
+
+def detect_sheets(img, sheets):
+    """detect_charuco for each sheet of a board (calib_solve.sheets_of), whichever of them the
+    photo shows: (ids, px (N, 2), sheet), each corner's number on its own sheet and which sheet
+    that is."""
+    np = _np()
+    ids, px, sheet = [], [np.zeros((0, 2))], []
+    for k, spec in enumerate(sheets):
+        found, at = detect_charuco(img, spec)
+        ids += found
+        px.append(at)
+        sheet += [k] * len(found)
+    return ids, np.vstack(px), sheet
 
 
 def aruco_dictionary(name):
@@ -197,9 +216,10 @@ def _edge_corners(g, quad, cells=6, passes=2):
     return quad
 
 
-def board_page(spec, dpi=600, page_mm=None):
+def board_page(spec, dpi=600, page_mm=None, name=""):
     """A printable page (PNG; the board's own page size, A4 unless it says otherwise) with the
-    board centred at its true size when printed at dpi, 100 %, and a caption saying so."""
+    board centred at its true size when printed at dpi, 100 %, and a caption saying so. spec is
+    one sheet; name ("Sheet A. ") starts the caption."""
     np, cv2 = _np(), _cv()
     mm = dpi / 25.4
     page_mm = page_mm or spec.get("page") or (210.0, 297.0)
@@ -208,8 +228,8 @@ def board_page(spec, dpi=600, page_mm=None):
     page = np.full((int(round(page_mm[1] * mm)), int(round(page_mm[0] * mm))), 255, np.uint8)
     y0, x0 = (page.shape[0] - board.shape[0]) // 2, (page.shape[1] - board.shape[1]) // 2
     page[y0:y0 + board.shape[0], x0:x0 + board.shape[1]] = board
-    caption = ("ChArUco %dx%d, %g mm squares, %s. Print at %d dpi, 100%% (no fit to page). Tape flat."
-               % (spec["squares"][0], spec["squares"][1], spec["square"], spec["dictionary"], dpi))
+    caption = name + ("ChArUco %dx%d, %g mm squares, %s. Print at %d dpi, 100%% (no fit to page). Tape flat."
+                      % (spec["squares"][0], spec["squares"][1], spec["square"], spec["dictionary"], dpi))
     cv2.putText(page, caption, (x0, y0 + board.shape[0] + int(5 * mm)), cv2.FONT_HERSHEY_SIMPLEX,
                 dpi / 600.0, 0, max(1, int(dpi / 300)), cv2.LINE_AA)
     ok, buf = cv2.imencode(".png", page)

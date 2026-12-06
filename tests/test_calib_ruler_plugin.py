@@ -265,3 +265,102 @@ def test_card_entered_as_paper_is_not_accepted_until_corrected_or_overridden(mod
     tied(tmp_path)
     assert p._api_closeup_calib_accept(dict(thickness_ok=True))["ok"]
     assert p._closeup_model().e == pytest.approx(ruler.TRUE["e"] - 2.9, abs=0.05)
+
+
+# -- two sheets side by side --------------------------------------------------------------------
+def two_sheet_scene(gap=3.0, along=2.0, turn=0.7):
+    """Sheet A, and under it sheet B as a hand lays it: gap mm away, along mm sideways, turned
+    (degrees, clockwise seen from above), and printed STRETCH long along its y."""
+    import cv2
+    a, b = (cvio.charuco_board(s).generateImage((int(260 * DPM), int(s["squares"][1] * 20 * DPM)), marginSize=0, borderBits=1)
+            for s in cs.BOARD_SPLIT["sheets"])
+    b = cv2.resize(b, (b.shape[1], int(round(b.shape[0] * STRETCH))), interpolation=cv2.INTER_AREA)
+    page = np.full((int(345 * DPM), int(290 * DPM)), 255, np.uint8)
+    page[int(6 * DPM):int(6 * DPM) + a.shape[0], int(12 * DPM):int(12 * DPM) + a.shape[1]] = a
+    c, s = np.cos(np.radians(turn)), np.sin(np.radians(turn))
+    lay = np.array([[c, -s, (12.0 + along) * DPM], [s, c, (206.0 + gap) * DPM]])
+    page = np.minimum(page, cv2.warpAffine(b, lay, (page.shape[1], page.shape[0]), flags=cv2.INTER_LINEAR, borderValue=255))
+    return page, dict(x0=15.0, y1=347.5, dpm=DPM)                    # the pair about LightBurn (160, 175)
+
+
+def test_two_sheets_through_the_plugin_are_read_sheet_by_sheet_and_each_measured(module, tmp_path, monkeypatch):
+    monkeypatch.setattr(cplan, "BOARD_LARGE_LEVELS", ((110.0, 30.0), (330.0, 60.0)))
+    p, rig, screen = ready(module, tmp_path, model=False)
+    truth = true_model()
+    raster, rgeom = two_sheet_scene()
+    p._headcam_get = SlopedScreen(rig.machine, truth, raster, rgeom).get
+    rig.machine.sent.clear()
+    out = p._api_closeup_calib_capture(dict(stage="board", board="split", clear=True))
+    assert out["photos"] == 18 and out["lowest_z"] == 110.0 and out["highest_z"] == 330.0
+    wait(p, 300)
+    assert p._last_error is None, p._last_error
+    assert min(moves_z(rig.machine.sent)) >= 110.0
+    folder = os.path.join(str(tmp_path), "closeup", "calib", out["session"])
+    assert json.load(open(os.path.join(folder, "poses.json")))["board"] == "split"
+    obs = json.load(open(os.path.join(folder, "obs.json")))
+    assert len(obs) == 18 and all(len(o["sheet"]) == len(o["ids"]) == len(o["px"]) for o in obs)
+    assert any(set(o["sheet"]) == set([0]) for o in obs) and sum(1 for o in obs if 1 in o["sheet"]) >= 12
+    for o in obs:                                                  # each corner numbered on its own sheet
+        assert max(i for i, k in zip(o["ids"], o["sheet"]) if k == 0) <= 107
+        assert max([i for i, k in zip(o["ids"], o["sheet"]) if k == 1] or [0]) <= 59
+    whole = [o for o in obs if o["head"][2] == 330.0][0]
+    assert whole["sheet"].count(0) == 108 and whole["sheet"].count(1) == 60
+    solved = p._api_closeup_calib_solve({})
+    rep = solved["report"]
+    assert rep["mode"] == "ruler" and rep["board_name"] == "split"
+    # the corners are freed sideways, not in height: card lies flat, and each sheet has its own plane anyway
+    assert rep["corners"]["refined"] >= 150 and rep["flatness"] is None
+    a, b = rep["sheets"]
+    assert (a["size_x_mm"], a["size_y_mm"]) == pytest.approx((260.0, 200.0), abs=0.15)
+    assert (b["size_x_mm"], b["size_y_mm"]) == pytest.approx((260.0, 120.0 * STRETCH), abs=0.15)
+    assert b["scale_y"] - a["scale_y"] == pytest.approx(STRETCH - 1.0, abs=0.0008)       # sheet B's stretch is its own
+    assert b["offset_mm"] == pytest.approx([2.0, 203.0], abs=0.15) and b["turn_deg"] == pytest.approx(-0.7, abs=0.03)
+    assert abs(b["step_mm"]) <= 0.1 and "not down" not in (rep["warning"] or "")
+    assert rep["tilt_x_per_100"] == pytest.approx(0.3, abs=0.05) and rep["tilt_y_per_100"] == pytest.approx(-0.2, abs=0.05)
+    assert rep["holdout_rms_mm"] <= 0.06 and abs(solved["model"]["f"] - truth.f) / truth.f < 0.002
+    assert "sheet B is printed 0.4" in rep["warning"] and "long along its y" in rep["warning"] and "sheet A is" not in rep["warning"]
+    shown = p._status()["closeup"]["calib"]["candidate"]["board"]
+    assert shown["sheets"][1]["size_y_mm"] == b["size_y_mm"] and shown["sheets"][1]["offset_mm"] == b["offset_mm"]
+    assert shown["size_x_mm"] == a["size_x_mm"]
+    high = p._api_closeup_calib_solve(dict(heights=True))["report"]       # the corners' heights, on request
+    assert high["flatness"]["corners"] >= 150 and np.shape(high["sheets"][1]["flatness"]["grid"]) == (5, 12)
+    assert high["sheets"][0]["flatness"]["rms_mm"] <= 0.1 and "lie flat" not in (high["warning"] or "")
+    assert p._status()["closeup"]["calib"]["candidate"]["board"]["sheets"][0]["flatness"]["rms_mm"] <= 0.1
+    plain = p._api_closeup_calib_solve(dict(refine=False))["report"]
+    assert plain["corners"] is None and plain["sheets"][1]["size_y_mm"] == pytest.approx(120.0 * STRETCH, abs=0.15)
+
+
+def test_each_sheet_of_the_two_has_its_own_page_and_is_told_apart_by_its_markers():
+    sheets = cs.sheets_of(cs.BOARD_SPLIT)
+    pages = [cvio.decode(cvio.board_page(s, dpi=100, name="Sheet %s. " % cs.sheet_name(k))) for k, s in enumerate(sheets)]
+    assert [page.shape[:2] for page in pages] == [(850, 1100), (567, 1100)]      # Letter landscape; B's cut to 144.1 mm
+    for k, (page, corners) in enumerate(zip(pages, (108, 60))):
+        ids, px, sheet = cvio.detect_sheets(page, sheets)
+        assert sorted(ids) == list(range(corners)) and set(sheet) == set([k]) and px.shape == (corners, 2)
+        step = np.median(np.diff(px[np.argsort(ids)][:12, 0]))
+        assert step == pytest.approx(20.0 / 25.4 * 100, rel=0.005)
+    both = np.vstack([pages[0], pages[1]])                                # one photo of both
+    ids, px, sheet = cvio.detect_sheets(both, sheets)
+    assert sheet == [0] * 108 + [1] * 60 and sorted(ids[108:]) == list(range(60))
+    assert px[108:, 1].min() > 850 > px[:108, 1].max()
+    ids, px, sheet = cvio.detect_sheets(pages[0], [cs.BOARD_LARGE])        # one board is one sheet
+    assert set(sheet) <= set([0])
+    assert cvio.detect_sheets(np.full((400, 400, 3), 255, np.uint8), sheets) == ([], pytest.approx(np.zeros((0, 2))), [])
+
+
+def test_the_printable_board_is_asked_for_sheet_by_sheet(module, tmp_path, monkeypatch):
+    import types
+    p, rig, screen = ready(module, tmp_path, model=False)
+    ask = types.SimpleNamespace(args=dict(board="split"))
+    monkeypatch.setattr(module.flask, "request", ask, raising=False)
+    body, code = p.closeup_board()                                 # two pages: which one?
+    assert code == 400 and "2 sheets" in body and "sheet=a or sheet=b" in body
+    ask.args = dict(board="split", sheet="B")
+    out = p.closeup_board()
+    page = cvio.decode(out.body)
+    assert out.mimetype == "image/png" and page.shape[:2] == (3404, 6600)      # 279.4 x 144.1 mm at 600 dpi
+    ids, px, sheet = cvio.detect_sheets(page[::4, ::4], cs.sheets_of(cs.BOARD_SPLIT))
+    assert set(sheet) == set([1]) and len(ids) == 60
+    ask.args = dict(board="poster")
+    with pytest.raises(module.flask.Abort):
+        p.closeup_board()

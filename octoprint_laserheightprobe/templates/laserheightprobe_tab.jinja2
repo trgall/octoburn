@@ -689,15 +689,22 @@
           <select class="input-xlarge" data-bind="value: closeupCalibBoard">
             <option value="a4">A4: 13 x 18 squares of 15 mm (close-ups, Z40 to Z290)</option>
             <option value="large">Large: 13 x 17 squares of 20 mm, 260 x 340 mm (Z80 to Z330)</option>
+            <option value="split">Two Letter sheets: 13 x 10 and 13 x 6 squares of 20 mm, side by side (Z80 to Z330)</option>
           </select>
-          <a href="plugin/laserheightprobe/closeup_board.png" target="_blank" data-bind="visible: !closeupCalibLarge()">Print the board</a>
-          <a href="plugin/laserheightprobe/closeup_board.png?board=large" target="_blank" data-bind="visible: closeupCalibLarge">Print the board</a>
-          <span data-bind="visible: !closeupCalibLarge()">on A4</span><span data-bind="visible: closeupCalibLarge">on Tabloid (11 x 17 in), 600 dpi,</span>
+          <a href="plugin/laserheightprobe/closeup_board.png" target="_blank" data-bind="visible: closeupCalibBoard() === 'a4'">Print the board</a>
+          <a href="plugin/laserheightprobe/closeup_board.png?board=large" target="_blank" data-bind="visible: closeupCalibBoard() === 'large'">Print the board</a>
+          <span data-bind="visible: closeupCalibBoard() === 'split'">Print
+            <a href="plugin/laserheightprobe/closeup_board.png?board=split&amp;sheet=a" target="_blank">sheet A</a> and
+            <a href="plugin/laserheightprobe/closeup_board.png?board=split&amp;sheet=b" target="_blank">sheet B</a>
+            (or their two PDFs) on Letter card, landscape, 600 dpi; cut sheet B's page to 144 mm so the pair fits the bed,</span>
+          <span data-bind="visible: closeupCalibBoard() === 'a4'">on A4</span><span data-bind="visible: closeupCalibBoard() === 'large'">on Tabloid (11 x 17 in), 600 dpi,</span>
           at 100 % (no scaling) and tape it flat in the middle of the bare bed. It need not print true to size: the head's own moves measure it.
+          <span data-bind="visible: closeupCalibBoard() === 'split'">Lay the two sheets next to each other, long edges together, not overlapping,
+            the pair in the middle of the bed. How exactly they lie to each other does not matter: each sheet is measured on its own.</span>
           Its thickness: <input type="number" class="input-mini" step="0.05" min="0" max="10" data-bind="value: closeupCalibPaper"> mm (paper 0.1).</li>
         <li><label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibClear">
           The bed holds nothing but the board (or the crosses' paper): the head goes down to
-          <span data-bind="text: closeupCalibLarge() ? 'Z80 for the large board' : 'Z40'"></span>.</label>
+          <span data-bind="text: closeupCalibLarge() ? 'Z80 for the large board or the two sheets' : 'Z40'"></span>.</label>
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('board'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the board (<span data-bind="text: closeupCalibLarge() ? '63 photos, about 10 min' : 'about 25 min'"></span>)</button>
           <button class="btn btn-small" data-bind="click: closeupCalibSolve, enable: canProbe() && !running() && closeupCalibInfo().board">Solve the lens</button>
           <label class="checkbox inline"><input type="checkbox" data-bind="checked: closeupCalibRefine"> uneven or rippled print (place every corner, and its height, from the photos)</label></li>
