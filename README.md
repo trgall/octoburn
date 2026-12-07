@@ -745,8 +745,14 @@ matches translate() move for move on the four real exports. A G53 preamble goes 
 The head goes up before across, never down outside the body. Moves are split to `bridge_seg_mm` so
 Stop waits behind little. Z follows the measured top and runout, and X follows
 the eccentric centre (ROT_SIGN), so the beam stays on the true top. Safety: a refused stream line
-latches Alarm, which stops, sends M5 and refuses until LightBurn's Stop. The arm is checked at a
-job's first burn and held for that job. Stop (0x18) or a disconnect drops the queue, OctoPrint's
+latches Alarm, which stops, sends M5 and refuses until LightBurn's Stop, a reconnect or a new mode
+(arming does not clear it). The arm is checked at a job's first burn and held for that job against
+the arm time running out, never against a disarm: Disarm in OctoPrint, or the door opening, in the
+middle of a job ends it in the same latched Alarm (queue dropped, M410, M5), so LightBurn's
+remaining lines are refused instead of run with the beam off, and a job started after a disarm is
+refused at its first burn. The status carries the alarm and its reason (`bridge.state`,
+`bridge.alarm`); the tab, the sidebar entry and the Control tab's panel show it with the ways to
+clear it. Stop (0x18) or a disconnect drops the queue, OctoPrint's
 sending hook drops older lines still queued, then M410 and M5. Pause stops feeding and sends M5,
 because the firmware leaves the PWM on when its queue runs dry. If LightBurn goes quiet after a
 burn the bridge sends M5 itself.

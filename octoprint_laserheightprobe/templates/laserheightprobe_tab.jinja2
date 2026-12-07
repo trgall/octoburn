@@ -34,6 +34,13 @@
     <span class="lhp-bar-note">LightBurn's burns fire.</span>
     <button class="btn btn-danger" data-bind="click: uiDisarm"><i class="fas fa-power-off"></i> Disarm</button>
   </div>
+  <div class="lhp-bar lhp-bar-alarm" role="alert" data-bind="visible: uiAlarm">
+    <i class="fas fa-bell"></i>
+    <strong>Alarm: LightBurn's job was stopped, and LightBurn is refused until the alarm is cleared.</strong>
+    <span class="lhp-bar-note" data-bind="text: uiAlarm"></span>
+    <span class="lhp-bar-note">To clear it: press Stop in LightBurn, or disconnect and reconnect LightBurn, or set the mode
+      again on the Burn tab. Arming the laser does not clear it.</span>
+  </div>
   <div class="lhp-bar lhp-bar-run" data-bind="visible: running() && !waitingForTap()">
     <i class="fas fa-cog fa-spin"></i>
     <strong data-bind="text: uiRunTitle"></strong>

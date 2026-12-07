@@ -888,6 +888,10 @@ class LaserHeightProbePlugin(
             return checks
         add("lightburn", "ok" if self._grbl_client else "warn",
             "LightBurn is connected." if self._grbl_client else "LightBurn is not connected.")
+        if getattr(b, "error", None):
+            add("alarm", "bad", "LightBurn's job was stopped and the bridge holds an alarm: %s. Press Stop in "
+                                "LightBurn, reconnect it, or set the mode again to clear it (arming does not)."
+                % str(b.error).rstrip("."))
         if not mode:
             home_note = self._auto_home_note()               # auto_home on and a home is due
             if not self._settings.get_boolean(["auto_mode"]):
@@ -3541,7 +3545,9 @@ class LaserHeightProbePlugin(
             left = max(0, int(c.laser_until - time.monotonic()))
         pointer = b.pointer_state()
         frame = b.frame() if hasattr(b, "frame") else None
-        return dict(enabled=True, client=self._grbl_client, state=b.state(),
+        # alarm: why the bridge latched its alarm (state "Alarm"), or None. LightBurn's Stop, a
+        # reconnect or setting the mode clears it; arming does not.
+        return dict(enabled=True, client=self._grbl_client, state=b.state(), alarm=getattr(b, "error", None) or None,
                     mode=getattr(c, "mode", None), describe=getattr(c, "describe", None),
                     focus_z=getattr(c, "focus_z", None), dry_run=bool(getattr(c, "dry_run", False)),
                     frame=dict(frame, age_s=int(time.time() - frame["time"])) if frame else None,

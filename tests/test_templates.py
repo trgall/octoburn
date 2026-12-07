@@ -69,3 +69,26 @@ def test_every_name_a_binding_uses_exists():
                     continue
                 bad.append("%s: %s in %r" % (name, word, binding[:80]))
     assert bad == []
+
+
+def _template(name):
+    with open(os.path.join(TEMPLATES, name)) as handle:
+        return handle.read()
+
+
+def _tags(source, tag="button"):
+    """(the tag's data-bind, its text) for every <tag ...>...</tag> that has a data-bind."""
+    found = re.findall(r'<%s\b[^>]*?data-bind="([^"]*)"[^>]*>(.*?)</%s>' % (tag, tag), source, re.S)
+    return [(bind, re.sub(r"<[^>]+>|\s+", " ", text).strip()) for bind, text in found]
+
+
+def test_the_tab_shows_the_alarm_with_its_reason_and_the_ways_to_clear_it():
+    source = _template("laserheightprobe_tab.jinja2")
+    bar = re.search(r'<div class="lhp-bar lhp-bar-alarm"[^>]*data-bind="visible: uiAlarm">(.*?)</div>', source, re.S).group(1)
+    text = re.sub(r"\s+", " ", bar)
+    assert 'data-bind="text: uiAlarm"' in text
+    for way in ("Stop in LightBurn", "reconnect LightBurn", "set the mode again", "Arming the laser does not clear it"):
+        assert way in text, way
+    unknown = re.search(r'<div class="lhp-bar lhp-bar-unknown"[^>]*data-bind="visible: uiStatusUnknown">(.*?)</div>',
+                        source, re.S).group(1)
+    assert "Status unknown" in unknown and "may be armed" in unknown

@@ -2175,3 +2175,39 @@ def test_asking_for_the_light_status_again_and_again_reads_no_file_sends_nothing
     assert p._grbl.context.laser_until == armed_until         # asking does not arm, disarm or extend
     assert sender.lines == lines and sender.urgent_lines == [] and p._printer.machine.sent == serial
     assert p._settings.saves == saves and list(p._log) == log and p._plugin_manager.sent == messages
+
+
+def test_the_status_carries_the_bridges_alarm_and_why_until_it_is_cleared(module, tmp_path):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    b = p._status_light()["bridge"]
+    assert b["state"] == "Idle" and b["alarm"] is None
+    assert not [c for c in p._status_light()["ready"] if c["key"] == "alarm"]
+    head = ["(lhp head=10W mode=flat)", "G90", "M4 S0", "G0 X50Y60", "G1 X60S100F1200", "G1 Y70"]
+    assert stream(head) == ["ok"] * len(head)
+    p._api_bridge_laser(dict(laser=False))                    # Disarm in the middle of the job
+    status = p._status_light()
+    b = status["bridge"]
+    assert b["state"] == "Alarm" and "disarmed in OctoPrint in the middle of the job" in b["alarm"]
+    assert b["laser_seconds_left"] is None
+    check = [c for c in status["ready"] if c["key"] == "alarm"]
+    assert len(check) == 1 and check[0]["level"] == "bad"
+    assert "Stop in LightBurn" in check[0]["text"] and "arming does not" in check[0]["text"]
+    p._api_bridge_laser(dict(laser=True))                     # arming does not clear it
+    assert p._status_light()["bridge"]["state"] == "Alarm" and p._status_light()["bridge"]["alarm"]
+    session.receive(b"\x18")                                  # LightBurn's Stop does
+    status = p._status_light()
+    assert status["bridge"]["state"] == "Idle" and status["bridge"]["alarm"] is None
+    assert not [c for c in status["ready"] if c["key"] == "alarm"]
+
+
+def test_the_door_opening_mid_job_shows_in_the_status_as_an_alarm_with_the_door_as_the_reason(module, tmp_path):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    head = ["(lhp head=10W mode=flat)", "G90", "M4 S0", "G0 X50Y60", "G1 X60S100F1200", "G1 Y70"]
+    stream(head)
+    p._door = (0.0, "closed")
+    p.gcode_received(None, "laser limit: 10")
+    status = p._status_light()
+    assert status["door"]["state"] == "open" and status["bridge"]["state"] == "Alarm"
+    assert "the enclosure door opened in the middle of the job" in status["bridge"]["alarm"]
+    p._api_bridge_mode(dict(mode="flat"))                     # setting the mode again clears it
+    assert p._status_light()["bridge"]["alarm"] is None

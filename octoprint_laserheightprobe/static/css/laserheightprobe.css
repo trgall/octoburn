@@ -160,6 +160,8 @@
 /* status unknown, and the bridge's alarm: not sticky, so they never lie over the armed bar */
 .lhp-bar-unknown, .lhp-bar-alarm { position: static; }
 .lhp-bar-unknown { background: #fff6dd; color: #6b4e00; border: 1px solid #f0d27a; }
+.lhp-bar-alarm { background: #fdecea; color: #8e1b1b; border: 1px solid #c62828; border-left-width: 6px; }
+.lhp-bar-alarm .lhp-bar-note { flex-basis: 100%; }
 .lhp-progress { flex: 1 1 160px; margin: 0; height: 10px; min-width: 120px; }
 .lhp-alert { margin-bottom: 10px; }
 .lhp-alert h4 { margin-top: 0; }

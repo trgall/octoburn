@@ -1568,6 +1568,13 @@ $(function () {
         });
         self.uiArmed = ko.pureComputed(function () { return !!(self.bridge() || {}).laser_seconds_left; });
         self.uiArmClock = ko.pureComputed(function () { return uiClock(self.uiArmLeft()); });
+        // The bridge's latched alarm: why LightBurn is refused. "" when there is none.
+        self.uiAlarm = ko.pureComputed(function () {
+            var b = self.bridge() || {};
+            if (b.state !== "Alarm") return "";
+            var why = String(b.alarm || "no reason was given").replace(/\.\s*$/, "");
+            return why.charAt(0).toUpperCase() + why.slice(1) + ".";
+        });
         self.uiDryRun = ko.pureComputed(function () { return /DRY RUN/.test((self.bridge() || {}).describe || ""); });
         self.uiModeName = ko.pureComputed(function () {
             var m = (self.bridge() || {}).mode;
@@ -1598,9 +1605,11 @@ $(function () {
             chips.push($.extend({label: "Head", icon: "fas fa-microchip"}, head));
             var b = self.bridge() || {};
             var laser = !b.enabled ? {value: "Bridge off", level: "off", title: "Turn the LightBurn bridge on in the settings"} :
-                (b.laser_seconds_left ? {value: "ARMED " + uiClock(b.laser_seconds_left), level: "bad"} :
+                (b.laser_seconds_left ? {value: self.uiArmedChip, level: "bad"} :      // counts down by itself
+                 (self.uiAlarm() ? {value: "Alarm", level: "bad", title: self.uiAlarm() + " Press Stop in LightBurn, " +
+                                    "reconnect it, or set the mode again to clear it."} :
                  (b.mode ? {value: self.uiModeName() + (self.uiDryRun() ? ", dry run" : ", safe"), level: "info"} :
-                  {value: "Safe", level: "ok", title: "No mode picked: nothing LightBurn sends moves the head"}));
+                  {value: "Safe", level: "ok", title: "No mode picked: nothing LightBurn sends moves the head"})));
             chips.push($.extend({label: "Laser", icon: "fas fa-bolt"}, laser));
             chips.push({label: "LightBurn", icon: "fas fa-link", value: b.client ? "Connected" : "Not connected",
                         level: b.client ? "ok" : "off", title: b.client ? "From " + b.client : "No LightBurn connection"});

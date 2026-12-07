@@ -107,8 +107,17 @@ stops a burn and what to do about it. When every line is green, you can burn.
 
    Arming lasts 30 minutes at most. Opening the door disarms it at once.
 6. **Press Start in LightBurn.** Watch it in LightBurn or OctoPrint. Disarm when you are done,
-   or let it time out. Disarming mid-job stops the beam at once: OctoBurn drops the queued burn
-   lines, sends a quick stop (M410) and turns the laser off (M5).
+   or let it time out.
+
+   **Disarming in the middle of a job, or opening the door, ends the job.** The beam stops at
+   once: OctoBurn drops the queued lines, sends a quick stop (M410) and turns the laser off (M5).
+   It then holds an **alarm**, so the rest of the job is refused in LightBurn instead of being
+   traced with the beam off. A red **Alarm** bar on the tab gives the reason. To carry on:
+
+   1. Put right what stopped it (shut the door).
+   2. Clear the alarm: press **Stop** in LightBurn. Reconnecting LightBurn, or setting the mode
+      again on the Burn pane, also clears it. Arming does not.
+   3. Arm again and start the job from the beginning. A stopped job cannot be resumed.
 7. **Look at Recent burns.** After a flat burn with the door shut, OctoBurn takes a close-up
    photo of the burnt area and lists it with the time, duration, energy and power. Click a
    thumbnail for the full photo.
@@ -288,7 +297,9 @@ Stay with every burn. Wear goggles rated for your module's wavelength (450 nm fo
 mistakes. They do not replace you.
 
 - The laser fires only when you have **armed** it. Arming takes two clicks and lasts 30 minutes at most.
-- **Door open: no firing.** Opening the door disarms an armed laser and stops the purifier.
+- **Door open: no firing.** Opening the door disarms an armed laser and stops the purifier. A
+  LightBurn job in progress is stopped and ends in an alarm, as it does when you press Disarm
+  ([section 3](#3-a-flat-burn-start-to-finish), step 6).
 - **Laser not seated: no firing.** The module reports whether it is clipped on.
 - **Obstacles.** Flat burns refuse any move at focus height whose module outline would pass over
   a known obstacle taller than the module clears.
@@ -341,6 +352,7 @@ you add `--apply`. `--apply` needs LightBurn closed and backs up `prefs.ini` fir
 | "The probe stays in alarm after two resets and a stow" | On the Probe pane press Stow, then Reset alarm, then Test the wiring. Look at the probe's LED and pin. |
 | "The touchscreen did not answer" (photos) | Try again: the touchscreen is sometimes slow. |
 | The burn did not mark | Check the material (blue tape barely marks), the focus line on the Burn pane, and that you armed it. |
+| A red **Alarm** bar, and LightBurn refuses everything ("alarm: ...") | The job was stopped: by Disarm, by the door opening, or by a line OctoBurn refused. The bar gives the reason. Put that right, press **Stop** in LightBurn to clear the alarm (or reconnect LightBurn, or set the mode again), arm again and start the job from the beginning. Arming alone does not clear it. |
 | "Status unknown" | OctoPrint has not answered the page for more than 10 seconds. Check that OctoPrint is running and reachable; the page keeps asking. Until it answers, treat the laser as armed. |
 | Burn landed off on the rotary | Has the rotary moved? Then Measure again. |
 | LightBurn cannot connect | Is the LightBurn computer's IP still the one in the firewall rule and `bridge_allow`? Only one LightBurn can be connected at a time. |

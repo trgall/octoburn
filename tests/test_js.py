@@ -131,3 +131,10 @@ def test_the_status_is_read_again_when_the_server_reports_a_door_or_a_detection(
     for kind in ("detected", "refused"):
         block = body[body.index('data.type === "%s"' % kind):]
         assert "self.refreshStatus()" in block[:block.index("return;")], kind
+
+
+def test_the_bridges_alarm_is_read_from_the_status():
+    source = _source()
+    alarm = _function(source, "uiAlarm")
+    assert 'b.state !== "Alarm"' in alarm and "b.alarm" in alarm
+    assert "self.uiAlarm()" in _function(source, "uiChips")
