@@ -291,3 +291,30 @@ def test_a_number_given_as_text_or_typed_wrong_is_refused_by_the_plain_reader(mo
         with pytest.raises(ValueError, match="not a number"):
             module._float(dict(v=value), "v")
     assert module._float(dict(v="-1.5"), "v") == -1.5 and module._float({}, "v", required=False) is None
+
+
+# -- a height map that dips into the laser module's gap -------------------------------------
+
+def test_a_map_is_checked_against_the_module_gap_when_it_is_made_and_when_it_is_loaded(module, tmp_path):
+    rig = Rig(surface=lambda x, y: 10.0 + 0.05 * (x - 120))    # a wedge: 3 mm over the probed 60 mm
+    rig.machine.rotary = False
+    p = make_plugin(module, rig, tmp_path)
+    p._api_save_points(dict(text="\n".join("%d %d" % (x, y) for x in (120, 150, 180) for y in (100, 130, 160))))
+    p._api_start({})
+    p._job.join(20)
+    p._settings.values["module_gap"] = 2.0
+    with pytest.raises(ValueError, match="dips .* below the lowest probed point.*only 2.0 mm above the work.*Probe a wider area"):
+        p._api_map_build({})
+    assert p._map is None and not (tmp_path / "height_map.json").exists()
+    p._settings.values["module_gap"] = 10.0                  # the bare 10W hood: the same dip leaves it clear
+    built = p._api_map_build({})["height_map"]
+    assert any("dips up to" in w for w in built["warnings"])
+    assert not any("Set the laser's focus gap" in w for w in built["warnings"])      # module_gap is the gap
+    assert built["focus_gap"] == 10.0
+    p._settings.values["map_focus_gap"] = 1.5                # the smaller of the two, when both are set
+    del rig.machine.sent[:]
+    with pytest.raises(ValueError, match="the height map was not loaded: .*it could touch"):
+        p._api_map_load({})
+    assert not any(c.startswith(("M421", "G1029", "M420 S1")) for c in rig.machine.sent)
+    p._settings.values["map_focus_gap"] = None
+    assert p._api_map_load({})["ok"]

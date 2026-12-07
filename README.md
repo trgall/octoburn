@@ -334,7 +334,10 @@ follows the surface without LightBurn knowing.
    plane fits exactly and tight curves less well. It warns when the worst miss is over the
    tolerance, when the mesh dips below the lowest point just outside the probed area, and when
    the height range is bigger than the laser's focus gap. A lost mesh would then leave the head
-   at the low focus height over the tall parts.
+   at the low focus height over the tall parts. The gap is `map_focus_gap` when it is set, else
+   `module_gap`. A map is **refused**, when it is made and again when it is loaded, if the dip
+   outside the probed area would leave less than 0.5 mm of that gap: the head runs that much
+   lower there and the module could touch. Probe a wider area and make the map again.
 3. Press **Load into printer** with the laser fitted. The plugin checks the toolhead (M1006)
    is a laser, keeps a copy of the current mesh (the print mesh), writes the map (G1029, M421),
    reads it back, then turns fade off and levelling on (M420 Z0 S1). Nothing moves.

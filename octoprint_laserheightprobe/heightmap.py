@@ -62,6 +62,26 @@ def firmware_geometry(grid=GRID):
     return GRID_START, (float(int(GRID_SPAN[0] / (grid - 1))), float(int(GRID_SPAN[1] / (grid - 1))))
 
 
+# Where the mesh dips below the lowest probed point the head runs that much lower than the focus
+# height. The laser module's lowest point is its gap above the work at focus, and at least this
+# much of the gap must be left there, or the map is refused.
+DIP_MARGIN = 0.5
+
+
+def check_dip(dip, gap):
+    """Raise MapError when the mesh dips (mm, below the lowest probed point) into the laser
+    module's gap: the module's lowest point would come within DIP_MARGIN of a surface level with
+    the lowest probed point. gap None (not known): nothing to compare with, the warning stays."""
+    if gap is None or dip is None:
+        return
+    if dip > gap - DIP_MARGIN:
+        raise MapError("just outside the probed area the mesh dips %.2f mm below the lowest probed point, so the "
+                       "head would run that much lower there, and the laser module's lowest point is only %.1f mm "
+                       "above the work at focus: it could touch (at most %.2f mm of dip is accepted). Probe a wider "
+                       "area, with points out to the edges of where the laser will work, and make the map again"
+                       % (dip, gap, max(gap - DIP_MARGIN, 0.0)))
+
+
 def samples_from(points, shift):
     """[(machine_x, machine_y, z, point)] from a job's points and its machine shift.
 
@@ -316,6 +336,7 @@ def build(points, shift, start=None, spacing=None, grid=GRID, tolerance=0.5, foc
                     nodes[i][j] = nodes[t[0]][t[1]]
     _fill_outwards(nodes)
     dip = -min(v for col in nodes for v in col)
+    check_dip(dip, focus_gap)
 
     misses = []
     for (mx, my, h), (_, _, _, p) in zip(heights, found):

@@ -1446,7 +1446,7 @@ class LaserHeightProbePlugin(
         try:
             # on the printer's own grid (the old map was refitted to it), so loading needs no refit
             built = heightmap.build(points, shift, start=old.get("start"), spacing=old.get("spacing"),
-                                    tolerance=config["map_tolerance"], focus_gap=config["map_focus_gap"],
+                                    tolerance=config["map_tolerance"], focus_gap=self._map_gap(config),
                                     plateau=True)
         except heightmap.MapError as exception:
             raise ValueError(str(exception))
@@ -5271,6 +5271,13 @@ class LaserHeightProbePlugin(
 
     # -- the height map -------------------------------------------------------
 
+    @staticmethod
+    def _map_gap(config):
+        """The laser module's gap (its lowest point to its focus) a height map is checked against:
+        map_focus_gap when it is set, else module_gap; the smaller when both are."""
+        gaps = [g for g in (config.get("map_focus_gap"), config.get("module_gap")) if g is not None]
+        return min(gaps) if gaps else None
+
     def _api_map_build(self, data):
         """Fit the last job's points to the firmware mesh. Moves nothing."""
         config = self._checked_loose()
@@ -5279,7 +5286,7 @@ class LaserHeightProbePlugin(
             raise ValueError("run the automatic job over the object first: its points make the map")
         try:
             built = heightmap.build(last["points"], last.get("machine_shift"),
-                                    tolerance=config["map_tolerance"], focus_gap=config["map_focus_gap"])
+                                    tolerance=config["map_tolerance"], focus_gap=self._map_gap(config))
         except heightmap.MapError as exception:
             raise ValueError(str(exception))
         built.update(created=time.time(), module=last.get("module"), points=len(last["points"]),
@@ -5397,6 +5404,14 @@ class LaserHeightProbePlugin(
         self._mesh_busy()
         if not self._map:
             raise ValueError("make the height map first")
+        gap = self._map_gap(self._checked_loose())
+        try:
+            # a map stored before this was checked, or made for another module's gap
+            heightmap.check_dip(self._map.get("dip"), gap)
+        except heightmap.MapError as exception:
+            raise ValueError("the height map was not loaded: %s" % exception)
+        if self._map.get("focus_gap") != gap:
+            self._map = dict(self._map, focus_gap=gap)       # a refit on the way in is checked against it too
         if self._map.get("model") != heightmap.MODEL and self._map.get("samples"):
             # fitted before the plugin modelled the A350's own interpolation (Catmull-Rom, Y laid
             # over 27 mm a point): refit from the same samples so the printer applies them
