@@ -41,6 +41,8 @@ class SettingsError(ValueError):
 DEFAULT_MODULES = "10W = , 0, 0\n2W IR ="
 
 DEFAULTS = dict(
+    # The probe board's address. Empty: there is no probe board (it is a home-made part), so the
+    # probe's buttons say so instead of failing, and the bed height is typed in (flat_bed_z).
     esp_url="http://laserprobe.local",
     http_timeout=2.0,
     safe_z=None,
@@ -75,13 +77,19 @@ DEFAULTS = dict(
     calib_z_ref=None,
     calib_machine_z=None,
     calib_time=None,
-    # Flat bed: a Probe here trigger Z on the bare bed ("Use as bed"), so a Probe here can start
-    # from an object's height above it, like the rotary's known diameter.
+    # The bare laser platform's height: a Probe here trigger Z on it ("Use last result as bed"), or,
+    # without the probe board, typed on the settings page (the Z at which the laser is in focus on
+    # the bare platform, less the module's focus offset). Flat mode's focus, close-ups, the marker
+    # search and the red dot all need it; a Probe here can start from an object's height above it.
     flat_bed_z=None,
-    # Height map: how far the firmware mesh may miss a probed height before the plugin warns,
-    # and the selected laser's gap between its lowest part and its focus (unset: unknown).
+    # What is fitted on the bare laser platform, in mm above it: 0 for the bare platform, else the
+    # height of the 3D-printing bed, spoil board or jig that stays on it. flat_bed_z is the BARE
+    # platform's height, so with something fitted the working surface is this much higher: flat
+    # mode's focus, the close-up, marker and red-dot heights, and the hood's clearance all rise
+    # by it. It only ever raises a height (never below 0).
+    platform_height=0.0,
+    # Height map: how far the firmware mesh may miss a probed height before the plugin warns.
     map_tolerance=0.5,
-    map_focus_gap=None,
     # LightBurn bridge: OctoPrint answers as a GRBL laser on this TCP port, to these addresses
     # only. Flat jobs: machine X, Y = LightBurn X, Y + the beam offset (the old start code's
     # "G0 X2 Y0 / G92 X0 Y0"). The laser arm lasts this long. Moves are split this short.
@@ -91,10 +99,17 @@ DEFAULTS = dict(
     bridge_offset_x=2.0,
     bridge_offset_y=0.0,
     bridge_backlash_x=0.0,          # per machine: measure it (0.52 on the machine this was written on, 0 on another A350)
-    module_gap=10.0,                # mm from the module's lowest point to its focus (10: the bare 10W hood)
+    # mm from the laser module's lowest point down to its focus (10: the bare 10W hood; an air-assist
+    # nozzle makes it less). One setting for everything that needs it: the close-ups' and marker
+    # search's clearance, the obstacle guard, and the height map's "a lost mesh would put the head
+    # into the object" warning. Until settings version 3 the last had its own, map_focus_gap.
+    module_gap=10.0,
     focus_after_frame=False,
     auto_mode=True,             # set flat or rotary mode by itself, from whether the rotary is plugged in
     auto_home=False,            # home by itself after a connect and to clear a work origin (the head moves unasked)
+    # Off was pressed on the Burn pane: no automatic mode and no automatic home until the user picks a
+    # mode. Kept here, not in memory, so an OctoPrint restart does not set Flat mode again by itself.
+    auto_mode_paused=False,
     flat_focus_height=0.0,      # the automatic flat mode's material thickness (the last one used)    # after each LightBurn Frame in flat mode, focus there with the red dot     # mm short the head stops moving +X (split-line burns 2026-11-22)
     bridge_arm_minutes=30,
     bridge_seg_mm=5.0,
@@ -190,7 +205,23 @@ DEFAULTS = dict(
     block_harmful_gcode=True,
 )
 
-# (low, high) for each number.
+# Settings with no field on the settings page, on purpose, and where each is set instead. Every
+# other key in DEFAULTS has a field there (tests/test_settings_page.py checks both ways, so a new
+# setting cannot go without one unnoticed).
+INTERNAL = dict(
+    points="the Points box on the Probe tab",
+    selected_module="the laser module picked on the Calibrate tab, or read from the printer (M1006)",
+    calib_x="the focus calibration's reference touch, stored by the Calibrate tab",
+    calib_y="the focus calibration's reference touch",
+    calib_z_ref="the focus calibration's reference touch",
+    calib_machine_z="the focus calibration's reference touch",
+    calib_time="the focus calibration's reference touch",
+    flat_focus_height="the material thickness box on the Burn tab (the last one used)",
+    auto_mode_paused="Off was pressed on the Burn tab (kept across a restart)",
+)
+
+# (low, high) for each number. The settings page's min and max are these (the same test), and the
+# number in each field's help.
 RANGES = dict(
     link_ok_s=(0.5, 10.0),
     rotary_max_b_feed=(300.0, 2400.0),
@@ -214,7 +245,6 @@ RANGES = dict(
     # The ESP holds the deploy pulse for 680 ms; reading sooner reads a pin still moving.
     arm_wait_s=(0.7, 5.0),
     map_tolerance=(0.02, 5.0),
-    map_focus_gap=(1.0, 200.0),
     bridge_port=(1024, 65535),
     bridge_offset_x=(-60.0, 60.0),
     bridge_offset_y=(-60.0, 60.0),
@@ -230,6 +260,7 @@ RANGES = dict(
     rotary_ref_housing_z=(0.0, 400.0),
     rotary_head_y_limit=(100.0, 330.0),
     flat_bed_z=(0.0, 400.0),
+    platform_height=(0.0, 150.0),
     headcam_x=(0.0, 330.0),
     headcam_y=(0.0, 350.0),
     # Above the rotary's chuck and any object in it (its top is about Z145), below the Z home.
@@ -268,15 +299,33 @@ RANGES = dict(
 DEFAULTS.update(_filament.DEFAULTS)
 
 HEIGHTS = ("safe_z", "z_floor")              # in RANGES, but with no default
-OPTIONAL = ("map_focus_gap", "flat_bed_z", "rotary_ref_offset", "rotary_ref_slope", "rotary_ref_housing_z",
+OPTIONAL = ("flat_bed_z", "rotary_ref_offset", "rotary_ref_slope", "rotary_ref_housing_z",
             "closeup_height", "purifier_tau_s")  # in RANGES, may stay unset
 XY_OFFSET_LIMIT = 60.0
 INTEGERS = ("samples", "max_samples", "probe_feed", "z_feed", "xy_feed", "here_square_n",
             "bridge_port", "bridge_arm_minutes", "pointer_s_max", "pointer_minutes", "headcam_quality",
             "closeup_max_tiles", "closeup_jpeg_quality", "closeup_repeat_minutes")
-BOOLEANS = ("home_first", "focus_after_frame", "auto_mode", "auto_home", "lightburn_invert", "tap_test", "bridge_enabled", "verify_pin", "closeup_fresh_overview",
+BOOLEANS = ("home_first", "focus_after_frame", "auto_mode", "auto_home", "auto_mode_paused", "lightburn_invert", "tap_test", "bridge_enabled", "verify_pin", "closeup_fresh_overview",
             "purifier_enabled", "purifier_enclosure_fan", "burn_closeup_after",
             "mesh_restore_save", "block_harmful_gcode")
+
+def merged_gap(module_gap, map_focus_gap):
+    """The one module gap that replaces the two settings that asked for the same distance: the
+    smaller of the two that were set, because a smaller gap is the careful one everywhere it is
+    used (more clearance asked of a close-up, more obstacles guarded, the height-map warning
+    sooner). map_focus_gap unset (None, ""): module_gap stays as it is. A value that is not a
+    number is left out. Kept inside module_gap's own range."""
+    low, high = RANGES["module_gap"]
+    values = []
+    for value in (module_gap, map_focus_gap):
+        try:
+            values.append(float(value))
+        except (TypeError, ValueError):
+            continue
+    if not values:
+        return DEFAULTS["module_gap"]
+    return min(high, max(low, min(values)))
+
 
 CLOSEUP_BASES = ("headcam", "usb")          # where the close-up image's base comes from
 MESH_GUARDS = ("off", "warn", "hold")       # a print starting on a bed mesh that cannot be right
@@ -576,6 +625,12 @@ def set_module_offset(text, name, offset):
 
 # -- the whole lot --------------------------------------------------------------
 
+NO_PROBE = ("this needs the probe board, and none is set up. If you have one, put its address in Settings > OctoBurn > "
+            "Probe board")
+NO_BED_HEIGHT = ("The bed height is not set. Type it in Settings > OctoBurn > Heights > Bed height, or, with the probe "
+                 "board, touch the bare bed with Probe here and press \"Use last result as bed\" (Control tab)")
+
+
 def heights_missing(raw):
     """The names of the heights that are not set yet, for the tab's message."""
     raw = dict(DEFAULTS, **(raw or {}))
@@ -606,9 +661,10 @@ def routine_config(raw, require_heights=True):
         config[key] = _boolean(raw[key])
 
     url = str(raw["esp_url"] or "").strip()
-    if not re.match(r"^https?://[^\s/]+", url):
-        raise SettingsError("esp_url %r must start with http:// or https:// and name a host" % url)
-    config["esp_url"] = url.rstrip("/")
+    if url and not re.match(r"^https?://[^\s/]+", url):
+        raise SettingsError("esp_url %r must start with http:// or https:// and name a host (or be empty: no "
+                            "probe board)" % url)
+    config["esp_url"] = url.rstrip("/") or None
     url = str(raw.get("headcam_url") or "").strip()
     if url and not re.match(r"^https?://[^\s/]+", url):
         raise SettingsError("headcam_url %r must start with http:// or https:// and name a host" % url)

@@ -62,6 +62,28 @@ def test_the_print_is_given_as_measured_against_its_nominal_size():
     assert "Bed slope" not in [r["label"] for r in plain["rows"]]
 
 
+def test_every_row_of_the_result_has_its_verdict_word():
+    # 2026-12-07: "Your print", "Bed slope" and "Board flatness" said "allowed for" with an empty verdict cell beside
+    # the others' Good / Check / Redo
+    words = {"good": "Good", "check": "Check", "redo": "Redo", "todo": "To do"}
+    cases = [cs.summary(board(), None, [80.0, 330.0]), cs.summary(board(), CROSS),
+             cs.summary(board(flatness=dict(rms_mm=0.05, peak_to_peak_mm=0.2)), CROSS),
+             cs.summary(board(flatness=dict(rms_mm=cs.FLAT_WARN + 0.1, peak_to_peak_mm=1.4)), CROSS),
+             cs.summary(board(tilt_x_per_100=cs.TILT_WARN * 100 + 0.01), CROSS),
+             cs.summary(board(mode="classic", tilt_x_per_100=None, tilt_y_per_100=None), CROSS),
+             cs.summary(board(holdout_rms_mm=None, heights=[]), dict(CROSS, rms_mm=1.2)),
+             cs.summary(board(apparent_thickness=0.9, thickness_stated=0.1, thickness_difference=0.8), CROSS)]
+    for s in cases:
+        for r in s["rows"]:
+            assert r["tone"] in words and r["status"] == words[r["tone"]], r
+    s = cs.summary(board(flatness=dict(rms_mm=0.05, peak_to_peak_mm=0.2)), CROSS)
+    assert [(r["label"], r["status"]) for r in s["rows"]] == [
+        ("Camera fit", "Good"), ("Your print", "Good"), ("Bed slope", "Good"), ("Board flatness", "Good"),
+        ("Camera to laser", "Good")]
+    wavy = cs.summary(board(flatness=dict(rms_mm=cs.FLAT_WARN + 0.1, peak_to_peak_mm=1.4)), CROSS)
+    assert row(wavy, "Board flatness")["value"].endswith("allowed for, but that is a lot: is the board taped down flat?")
+
+
 def test_the_verdicts_are_the_solvers_own_limits():
     assert cs.GOOD_MM == 0.3
     poor = cs.summary(board(holdout_rms_mm=0.31), CROSS, [80.0, 330.0])

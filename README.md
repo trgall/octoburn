@@ -57,9 +57,9 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
 
 ## The tab at a glance
 
-- **Status strip** (top, every pane): what is fitted, whether the laser is safe or armed (with
-  the time left), LightBurn's connection, the enclosure door, which surface map the printer follows, the rotary
-  measurement and the air purifier. It refreshes by itself every few seconds while it can be seen,
+- **Status strip** (top, every pane): what is fitted, the mode and whether the laser is armed (with
+  the time left), LightBurn's connection, the enclosure door, whether the printer follows a height map
+  ("Flat" when none is loaded), the rotary measurement and the air purifier. It refreshes by itself every few seconds while it can be seen,
   the armed time counts down, and it says "Status unknown" once OctoPrint has not answered for 10 s.
 - **Safety bar**: appears only while the laser is armed (with Disarm), a job or a routine that
   moves the head runs (with Stop: it also ends a red-dot measurement, map, calibration or check
@@ -68,10 +68,12 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
 - **Sidebar and Control tab**: the OctoBurn entry in OctoPrint's sidebar and the panel in the
   Control tab show the same state on every OctoPrint tab: "LASER ARMED" with the time left and a
   Disarm button, or "Laser safe", the door, and any alarm.
-- **Burn**: pick the focus, on the bed or on material of a given thickness, from Probe here, the
+- **Burn**: say what is on the bed (the bare laser platform, or something of a given height fitted
+  on it: the print bed, a spoil board, a jig; the focus and every clearance are then counted from
+  its top), then pick the focus, on the bed or on material of a given thickness, from Probe here, the
   last LightBurn Frame or the red dot. The mode sets itself (setting `auto_mode`): flat with no
-  rotary, rotary when the rotary is plugged in and its measurement is current. Setting
-  `auto_mode` to Off pauses this until a mode is picked. With `auto_home` on (off by default) the head also homes by
+  rotary, rotary when the rotary is plugged in and its measurement is current. Pressing
+  **Off** pauses this until a mode is picked, and stays so across an OctoPrint restart. With `auto_home` on (off by default) the head also homes by
   itself (G28: Z up, then X and Y) after OctoPrint connects, and once more to clear a work origin that stops the mode
   being set: only with the door read since the printer connected and not open (a printer with no enclosure reports none and is not held back), the rotary unplugged and nothing running. A dry run is one click. Then arm the laser. Arm is a two-step click, and when it
   cannot arm the button says why: no mode, door open, laser not seated or printer busy.
@@ -116,7 +118,8 @@ sent.
 
 - A Snapmaker 2.0, written for the A350, with the Quick Swap kit, and OctoPrint connected to
   it over USB.
-- The probe head: a BLTouch or clone on a printed Quick Swap plate, with an ESP32-C3
+- Optional, for measuring heights by touch: the probe head (see [Without the probe](#without-the-probe)
+  for what works without it). It is a BLTouch or clone on a printed Quick Swap plate, with an ESP32-C3
   SuperMini running [`hardware/firmware/laserprobe.yaml`](hardware/firmware/). The latch is in
   `laserprobe_latch.h`. The printed part, wiring and build notes are in
   [`hardware/probe/`](hardware/probe/). The
@@ -124,7 +127,31 @@ sent.
   carry 5 V. If a meter shows 5 V on it, press **Set the probe to open-drain** (Probe pane, Probe hardware) once. That
   sets the probe's output to open drain and stores it in the probe.
 - The ESP on the same network as OctoPrint. The default address is ESPHome's mDNS name,
-  `http://laserprobe.local`. Change it in the settings.
+  `http://laserprobe.local`. Change it in the settings (**Probe board address**).
+
+### Without the probe
+
+The probe head is a home-made part. Without it the LightBurn bridge, flat mode, the close-up
+camera, sheet markers, the 10W's red dot and the air purifier all work. Probe here, the
+multi-point job, probed height maps and measuring a rotary object need it.
+
+1. Clear **Probe board address** (Settings > OctoBurn > Probe board). The probe's buttons then
+   say that they need the probe board, instead of "not answering".
+2. Tell the plugin where the laser is in focus on the bare laser platform. It keeps this as two
+   numbers, the **Bed height** and the laser module's **focus offset**, and focuses at their sum.
+   Without the probe only the sum matters: set the focus offset to 0 (Calibrate pane, Focus
+   offset, "Or type it") and type the focus Z as the Bed height (Settings > OctoBurn > Heights).
+3. To find that Z: home from OctoPrint (G28), and with the laser off jog Z down over the bare
+   platform, slowly, until a card of known thickness just drags under the module's lowest point.
+   The focus Z is the Z OctoPrint's Control tab shows then, minus the card's thickness, plus the
+   **Module gap** (how far the module's lowest point is above the work at focus: 10 mm for the
+   bare 10W hood, a few mm with an air-assist nozzle, so measure yours and set it in the settings).
+4. Check it with a burn: on scrap of known thickness, burn a short line with the Burn pane's
+   material thickness set to the true value, then to 0.5 mm more and 0.5 mm less. The thinnest,
+   sharpest line is in focus; correct the Bed height by the difference. This is the
+   [focus ladder](#focus-ladder-confirm-the-offset-on-material) done by hand.
+5. If the print bed, a spoil board or a jig stays on the platform, say so under **What is on the
+   bed** on the Burn pane: the Bed height is the bare platform's.
 
 ## Install
 
@@ -392,12 +419,11 @@ follows the surface without LightBurn knowing.
    11 x 11 points, 28 mm apart, over a fixed area (machine X 52 to 332, Y 43 to 328), so a
    plane fits exactly and tight curves less well. It warns when the worst miss is over the
    tolerance, when the mesh dips below the lowest point just outside the probed area, and when
-   the height range is bigger than the laser's focus gap. A lost mesh would then leave the head
-   at the low focus height over the tall parts. The gap is `map_focus_gap` when it is set, else
-   `module_gap`. A map is **refused**, when it is made and again when it is loaded, if the dip
-   outside the probed area would leave less than 0.5 mm of that gap: the head runs that much
+   the height range is bigger than the Module gap (the setting: how far the laser module's lowest point is above its focus). A lost mesh would then leave the head
+   at the low focus height over the tall parts. A map is **refused**, when it is made and again when it is
+   loaded, if the dip outside the probed area would leave less than 0.5 mm of that gap: the head runs that much
    lower there and the module could touch. Probe a wider area and make the map again.
-3. Press **Load into printer** with the laser fitted. The plugin checks the toolhead (M1006)
+3. Press **Load into the printer** with the laser fitted. The plugin checks the toolhead (M1006)
    is a laser, keeps a copy of the current mesh, writes the map (G1029, M421),
    reads it back, then turns fade off and levelling on (M420 Z0 S1). Nothing moves.
 4. Run the job from LightBurn.
@@ -1036,9 +1062,9 @@ LightBurn coordinates, distortion-free, over a fresh overview, and serves one wh
 (15 px/mm) at `/plugin/laserheightprobe/closeup.mjpg`. LightBurn shows it as a camera
 ("10W close-up"), so what you draw on the crisp object is where the beam lands.
 
-**Use.** Take overview, or let the close-up take its own. Drag the box and set the height of the
+**Use.** Press **Overview**, or let the close-up take its own. Drag the box and set the height of the
 tallest thing under the dashed area, 0 for flat. Plan shows tiles, time and clearance without
-moving. Take close-up, then Update Overlay in LightBurn. LightBurn's macros: **Head photo** (M240)
+moving. Press **Take close-up**, then Update Overlay in LightBurn. LightBurn's macros: **Head photo** (M240)
 takes a new overview and rebuilds the close-up image on it. **Close-up again** (M240 P1) repeats
 the last box, only within 30 minutes and only before a new overview.
 
@@ -1054,7 +1080,7 @@ a fresh overview, the photo, the moves and the compose on the OctoPrint host.
   printed ChArUco board photographed from known head positions (stage A) and crosses burned by
   the beam (stage B). Stage B uses the left-hand crosses, because the camera cannot reach
   LightBurn X beyond about 260.
-- The X axis has about 0.4 mm of backlash, so every photo is reached from -X, -Y.
+- Every photo is reached from the same side (-X, -Y), so that any backlash is taken up the same way each time.
 - The bed is about 1.8 mm uneven: with the height map, the image follows its surface and adds the
   firmware's lift under the head.
 - In room light the head shades the right of every close-up photo, more of it the further left
@@ -1169,7 +1195,7 @@ the history is kept either way.
 Setting **Close-up base** (`closeup_base`): `headcam` (the default, everything above) or `usb`.
 With `usb` the whole-bed picture under the tiles comes from the fixed USB bed camera
 (`bedcam_url`, a JPEG snapshot such as go2rtc's `frame.jpeg`) instead of the 10W's overview;
-the tiles, the compose and the LightBurn stream are unchanged. The overview (Take overview, the
+the tiles, the compose and the LightBurn stream are unchanged. The overview (the **Overview** button, the
 Head photo macro, and the fresh overview at the start of a close-up) then parks the head instead
 of flying to X232 Y178 Z290. With the beam off and LightBurn locked out, the head goes up to Z200
 or higher before any XY move, then to `bedcam_park_x/y/z` (default X0 Y300 Z200, Y reached
@@ -1443,6 +1469,16 @@ The buttons are refused while a job runs.
 
 ## Settings
 
+Every setting has a field on the settings page (Settings > OctoBurn), under a heading, with its
+unit and its allowed range in the line below it; rarely changed ones are folded under
+"Advanced". A value outside its range is refused when you save. A few values are kept with the
+settings but set elsewhere: the points list (Probe pane), the picked laser module and the focus
+calibration's reference touch (Calibrate pane), and the last material thickness and Off (Burn
+pane). The table lists the ones most often asked about, by their label on the page (the bed
+mesh ones by their key: their labels are "When a print starts", "Mesh for the bed temperature"
+with its "within" box, "Save to the printer's flash" and "Stop G-code that is harmful on this
+firmware").
+
 A save with a value that is not safe to use is refused as a whole: nothing in OctoBurn's
 settings changes, and a pop-up and the activity log say which value and why ("The OctoBurn
 settings were NOT saved: ..."). OctoPrint's own dialog closes as if the save had worked, so
@@ -1460,29 +1496,34 @@ since the default changed (`auto_home`), is left as it is.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| ESP base URL | `http://laserprobe.local` | The probe board's ESPHome web server |
-| HTTP timeout | 2 s | For each request |
-| Arm wait | 1.0 s | After deploying, before the latch is cleared and checked |
+| Probe board address (`esp_url`) | `http://laserprobe.local` | The probe board's ESPHome web server. Empty: no probe board, and the probe's buttons say so |
+| Bed height (`flat_bed_z`) | none | The bare laser platform's Z. Set by "Use last result as bed" after a Probe here on it, or typed (see [Without the probe](#without-the-probe)). Flat mode, close-ups, sheet markers and the red dot need it |
+| Probe board timeout (`http_timeout`, Advanced) | 2 s | For each request to the probe board |
+| Wait after deploying the pin (`arm_wait_s`, Advanced) | 1.0 s | After deploying, before the latch is cleared and checked |
 | Safe Z | none: capture it (automatic job only) | Travel at this height or higher. Must clear the object with the pin out |
 | Z floor | none: capture it (required by the automatic job, used by Probe here if set) | No step goes lower |
 | Max descent | 80 mm | Automatic job: an extra bound below safe Z |
 | Probe here window | 10 mm | Probe here goes at most this far below where you left the head |
 | Stages | `0.5; 0.1, 1.5; 0.02, 1.0` | `step, start_above` for each stage, coarse first. A stage approaches at the coarser step and only takes its own steps over the last bracket |
-| Verify pin | on | The first arm of every point resets the probe and checks the pin position in touch mode |
+| Check the pin before the first touch of every point (`verify_pin`, Advanced) | on | The first arm of every point resets the probe and checks the pin position in touch mode |
+| Set the mode by itself (`auto_mode`) | on | Flat mode with no rotary, rotary mode with the rotary plugged in, once the printer is homed. Never arms. Off on the Burn pane pauses it |
+| Home by itself (`auto_home`) | off | G28 after a connect and to clear a work origin: the head moves unasked |
 | Samples | 2 | Fine measurements that must agree, the first included |
 | Tolerance | 0.05 mm | How closely they must agree |
 | Max samples | 4 | Then the point fails |
 | Probe feed | 300 mm/min | Each probing step |
 | Z travel feed | 600 mm/min | Rises and moves between stages |
 | XY travel feed | 3000 mm/min | Travel at safe Z |
-| Home first | on | `G28` before each job |
+| Home (G28) before each automatic job (`home_first`) | on | `G28` before each job |
 | Tap test | on | A finger tap before every automatic job and calibration. Off only behind a warning. Probe here always needs one per session |
 | Laser modules | `10W = , 0, 0` and `2W IR =` | `name = focus offset, dx, dy`, blank until measured |
-| Flip LightBurn sign | off | See above |
-| `rotary_max_b_feed` | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
-| `link_ok_s` | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |
-| `link_power_s` | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |
-| `emergency_power_switch` | empty | Link guard: a Home Assistant switch on the printer's mains, like `switch.laser_printer`. Uses the purifier's Home Assistant URL and token. Empty: no power cut |
+| Flip the sign of the LightBurn Z offset column (`lightburn_invert`) | off | See above |
+| Module gap (`module_gap`) | 10 mm | How far the laser module's lowest point is above the work at focus (10: the bare 10W hood; a few mm with an air-assist nozzle; 0-30). Close-ups, the marker search, the obstacle guard and the height map's warning all use it. It replaces the separate "Laser focus gap" |
+| What is on the bed (`platform_height`) | 0 mm | How tall the thing fitted on the bare laser platform is (print bed, spoil board, jig; 0-150). Added to flat mode's focus and to the heights the close-ups, the marker search and the red dot work at. Also on the Burn pane. Not used with the rotary plugged in |
+| Fastest rotary turn (`rotary_max_b_feed`) | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
+| Wait for an answer (`link_ok_s`) | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |
+| Then cut the power after (`link_power_s`) | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |
+| Printer power switch (`emergency_power_switch`) | empty | Link guard: a Home Assistant switch on the printer's mains, like `switch.laser_printer`. Uses the purifier's Home Assistant URL and token. Empty: no power cut |
 | `mesh_guard` | hold | A print starting with the print head on a bed mesh that cannot be right: `hold` cancels it before its first move, `warn` only says so, `off` does not look. See [3D printing: the bed mesh](#3d-printing-the-bed-mesh) |
 | `mesh_auto` | off | The stored mesh for the print's bed temperature: `ask` cancels the print and names it, `load` puts it back by itself |
 | `mesh_temp_window` | 10 C | How far a stored mesh's bed temperature may be from the print's (0-50) |

@@ -84,7 +84,7 @@
 
 .laserheightprobe-last th {
     font-weight: normal;
-    color: #777;
+    color: #595959;
     width: 45%;
 }
 
@@ -100,7 +100,7 @@
 }
 .laserheightprobe-map-summary th {
   font-weight: normal;
-  color: #777;
+  color: #595959;
   padding-right: 12px;
 }
 .laserheightprobe-mesh {
@@ -123,6 +123,11 @@
 .lhp .lhp-small { font-size: 12px; line-height: 17px; }
 .lhp .lhp-lead { font-size: 14px; }
 .lhp .lhp-msg { font-size: 13px; margin-top: 6px; }
+/* a message at the foot of a long card (the camera calibration's five steps): it stays at the bottom of
+   the window while the card is on screen, so it is seen from whichever step's button was pressed */
+.lhp .lhp-msg-stay { position: sticky; bottom: 0; margin: 8px -10px 0; padding: 6px 10px;
+    background: rgba(128, 128, 128, 0.18); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+    border-top: 1px solid rgba(128, 128, 128, 0.35); }
 
 /* status strip */
 .lhp-head { display: flex; align-items: flex-start; gap: 8px; margin: 2px 0 10px; }
@@ -135,13 +140,13 @@
     background: rgba(128, 128, 128, 0.06); cursor: default; white-space: nowrap;
 }
 .lhp-chip i { opacity: 0.75; font-size: 11px; }
-.lhp-chip-label { opacity: 0.7; }
+.lhp-chip-label { opacity: 0.8; }
 .lhp-chip-value { font-weight: 600; }
 .lhp-chip-ok { border-left-color: #3c9a4a; }
 .lhp-chip-info { border-left-color: #3a87ad; }
 .lhp-chip-warn { border-left-color: #e0a018; background: rgba(224, 160, 24, 0.10); }
 .lhp-chip-bad { border-left-color: #c62828; background: rgba(198, 40, 40, 0.14); color: #b71c1c; animation: lhp-pulse 1.6s ease-in-out infinite; }
-.lhp-chip-off { border-left-color: rgba(128, 128, 128, 0.45); opacity: 0.75; }
+.lhp-chip-off { border-left-color: rgba(128, 128, 128, 0.45); opacity: 0.9; }
 @keyframes lhp-pulse { 50% { background: rgba(198, 40, 40, 0.28); } }
 
 /* safety bar: stays in view while scrolling */
@@ -188,7 +193,7 @@
     background: #3a87ad; color: #fff; vertical-align: 1px;
 }
 .lhp-details { padding-bottom: 10px; }
-.lhp-details > summary { cursor: pointer; font-weight: 600; font-size: 14px; outline: none; }
+.lhp-details > summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 .lhp-details > summary .muted { font-weight: normal; font-size: 12px; margin-left: 4px; }
 .lhp-details[open] > summary { margin-bottom: 10px; }
 /* a camera calibration that is solved but not in use yet */
@@ -207,6 +212,9 @@
 .lhp-fields label, .lhp-inline { margin: 0; display: inline-flex; align-items: center; gap: 5px; }
 .lhp-fields input, .lhp-inline input, .lhp-choice input[type=number] { margin: 0; }
 .lhp-choice { margin-bottom: 6px; }
+/* "What is on the bed": a small group, not Bootstrap's page-wide fieldset */
+.lhp-platform { border: 0; margin: 0 0 10px; padding: 0 0 6px; border-bottom: 1px solid rgba(128, 128, 128, 0.25); }
+.lhp-platform legend { width: auto; margin: 0 0 4px; border: 0; font-size: 13px; font-weight: 600; line-height: 20px; color: inherit; }
 .lhp-choice input[type=number] { width: 52px; padding: 2px 4px; height: auto; margin: -3px 2px 0; }
 .lhp-preview {
     font-size: 12px; padding: 6px 9px; margin: 4px 0 8px; border-radius: 4px;
@@ -233,7 +241,7 @@
 .lhp-closeup-none i { display: block; font-size: 26px; opacity: 0.5; margin-bottom: 6px; }
 .lhp-closeup svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: crosshair; }
 
-.lhp-table-wrap, .lhp-mesh-wrap { overflow-x: auto; }
+.lhp-table-wrap, .lhp-mesh-wrap { overflow-x: auto; max-width: 100%; }
 
 /* log drawer */
 .lhp-log-drawer { margin-top: 6px; border-top: 1px solid rgba(128, 128, 128, 0.2); padding-top: 6px; }
@@ -266,7 +274,7 @@
 .lhp-history { max-height: 260px; overflow: auto; margin-bottom: 8px; border: 1px solid rgba(128, 128, 128, 0.15); border-radius: 4px; }
 .lhp-history table { margin-bottom: 0; }
 .lhp-panel-details { margin: 8px 0; }
-.lhp-panel-details > summary { cursor: pointer; font-weight: 600; outline: none; margin-bottom: 6px; }
+.lhp-panel-details > summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
 .lhp-history .btn-mini { white-space: nowrap; }
 .lhp-panel .laserheightprobe-here td:last-child { padding-right: 6px; }
 
@@ -299,7 +307,7 @@
     border: 1px solid rgba(128, 128, 128, 0.3); background: rgba(128, 128, 128, 0.08);
 }
 .lhp-burn-none { display: flex; align-items: center; justify-content: center; font-size: 20px; opacity: 0.5; }
-.lhp-auto-note { font-weight: normal; font-size: 12px; opacity: 0.65; margin-left: 4px; }
+.lhp-auto-note { font-weight: normal; font-size: 12px; opacity: 0.75; margin-left: 4px; }
 
 /* rotary demo clip */
 .lhp-demo { margin-top: 8px; }
@@ -311,7 +319,7 @@
    lightness steps on both arms; every cell also carries its number, so colour is never alone. */
 .lhp-bed-map { display: block; width: 100%; height: auto; margin: 4px 0 2px; }
 .lhp-bed-map text { font-size: 11px; font-family: Menlo, Consolas, "DejaVu Sans Mono", monospace; }
-.lhp-bed-map .lhp-bed-side { font-family: inherit; fill: currentColor; opacity: 0.65; }
+.lhp-bed-map .lhp-bed-side { font-family: inherit; fill: currentColor; opacity: 0.75; }
 .lhp-bed-map rect { stroke: rgba(128, 128, 128, 0.35); stroke-width: 0.5; }
 .lhp-bed-ink-dark text { fill: #1c1c1c; }
 .lhp-bed-ink-light text { fill: #ffffff; }
@@ -330,8 +338,46 @@
 .lhp-bed-save label { margin: 0; font-size: 12px; }
 .lhp-bed-save input { margin: 0 0 0 4px; }
 .lhp-bed-save p { flex-basis: 100%; margin: 0; }
-.lhp-bed-stored td { vertical-align: middle; font-size: 12px; }
-.lhp-bed-buttons { white-space: nowrap; }
+/* Stored meshes: the table fits the card at the tab's normal width. Its four buttons were kept on one line, which
+   pushed Compare, Put back and Delete past the card's right edge; they wrap now (two by two at most), long names
+   and plates break, and whatever is still too wide scrolls inside the card (.lhp-table-wrap). */
+.lhp-bed-stored { width: 100%; margin-bottom: 8px; }
+.lhp-bed-stored td, .lhp-bed-stored th { vertical-align: middle; font-size: 12px; padding: 4px 5px; overflow-wrap: anywhere; }
+.lhp-bed-stored td:nth-child(4) { overflow-wrap: normal; }
+.lhp-bed-buttons { white-space: normal; width: 1%; min-width: 118px; }
+.lhp-bed-buttons .btn { margin: 1px 0; }
+
+/* the settings page: rarely changed fields fold away, and a line under a heading */
+.lhp-settings-advanced { margin: 0 0 14px; padding: 6px 10px; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 4px; }
+.lhp-settings-advanced > summary { cursor: pointer; font-weight: 600; }
+.lhp-settings-advanced[open] > summary { margin-bottom: 10px; }
+.lhp-settings-note { margin: -4px 0 10px; }
+
+/* ------------------------------------------------------------------ accessibility, 2026-12-07 */
+/* The grey instruction text. Bootstrap's .muted is #999, 2.85 to 1 on white: under WCAG AA's 4.5 to 1, and
+   it is the text that says what to do. The first colour is for browsers without color-mix (7 to 1 on white);
+   the second takes three quarters of whatever the text colour is, so it holds on a dark theme too (5.7 to 1
+   with OctoPrint's #333 on white). */
+.lhp .muted, .lhp-panel .muted, .lhp-state .muted {
+    color: #595959;
+    color: color-mix(in srgb, currentColor 75%, transparent);
+}
+/* Keyboard focus: a ring on whatever Tab lands on, in the tab, the Control tab's panel, the sidebar and the
+   settings page (the cards' summaries used to hide theirs, and the sub-tab pills never showed one). */
+.lhp a:focus-visible, .lhp button:focus-visible, .lhp summary:focus-visible, .lhp input:focus-visible,
+.lhp select:focus-visible, .lhp textarea:focus-visible, .lhp-panel a:focus-visible, .lhp-panel button:focus-visible,
+.lhp-panel summary:focus-visible, .lhp-panel input:focus-visible, .lhp-panel select:focus-visible,
+.lhp-state a:focus-visible, .lhp-state button:focus-visible, .lhp-settings summary:focus-visible {
+    outline: 2px solid #1565c0; outline-offset: 2px; box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.85);
+}
+/* Read by a screen reader, not shown (never display: none, which silences it) */
+.lhp-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+    clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+/* The pulsing "to fix" chip and the "click again to arm" button stand still for someone who asked for less motion */
+@media (prefers-reduced-motion: reduce) {
+    .lhp-chip-bad, .lhp-arm-pending { animation: none; }
+    .lhp-arm-pending { box-shadow: 0 0 0 4px rgba(198, 40, 40, 0.35); }
+}
 
 /* the Filament card (Printing pane) */
 .lhp-fil-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 8px; }

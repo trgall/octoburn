@@ -1,155 +1,86 @@
-<form class="form-horizontal">
+<form class="form-horizontal lhp-settings">
   <div class="alert">
-    Every value here ends up in a move or decides when the head stops going down. The plugin
-    checks each value when you save and again before each job. It never sends laser, fan or
-    heater commands, with one exception for 3D printing: while a print is paused for a filament
-    change (the Filament card on the tab's Printing pane, which also holds its settings), the nozzle
-    is cooled to a standby temperature and reheated, never above what the job itself had set.
+    Every value here ends up in a move or decides when the head stops going down. The plugin checks each value when you
+    save and again before each job, and a value outside its range is refused: the range is under each field. The probe
+    routines never switch the laser on. Burns come only from LightBurn, through the bridge, while the laser is armed.
+    Heaters are left alone, with one exception for 3D printing: while a print is paused for a filament change (the
+    Filament card on the tab's Printing pane, which also holds its settings), the nozzle is cooled to a standby
+    temperature and reheated, never above what the job itself had set.
   </div>
 
-  <h4>Probe device</h4>
+  <h4>The bed and the laser module</h4>
   <div class="control-group">
-    <label class="control-label">ESP base URL</label>
+    <label class="control-label" for="lhp-set-flat_bed_z">Bed height</label>
     <div class="controls">
-      <input type="text" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.esp_url">
-      <span class="help-block">The ESPHome probe controller. Its REST API must be reachable from the OctoPrint host.</span>
+      <div class="input-append">
+        <input type="number" id="lhp-set-flat_bed_z" min="0" max="400" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.flat_bed_z">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">The Z of the bare laser platform. Flat mode focuses at this height plus the laser module's focus offset (Modules, below), and close-ups, the marker search and the red dot need it too.</span>
+      <span class="help-block"><strong>With the probe board</strong> do not type it: touch the bare platform with Probe here and press "Use last result as bed" (Control tab).</span>
+      <span class="help-block"><strong>Without the probe board:</strong> find the Z at which the laser is in focus on the bare platform, and enter that Z minus the module's focus offset. If no focus offset is set yet, set it to 0 (Calibrate tab, Focus offset, "Or type it") and enter the focus Z itself. The README says how to find that Z ("Without the probe": a card under the module, then its focus ladder of test lines). Allowed: 0 to 400 mm. Empty: not set.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">HTTP timeout, s</label>
+    <label class="control-label" for="lhp-set-platform_height">What is on the bed</label>
     <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.http_timeout">
-      <span class="help-block">For each request. A failed read of the probe latch is tried once more, then stops the job. Display updates never stop a job.</span>
+      <div class="input-append">
+        <input type="number" id="lhp-set-platform_height" min="0" max="150" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.platform_height">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">How tall the thing fitted on the bare laser platform is: the 3D-printing bed, a spoil board, a jig. 0 for the bare platform. The bed height above is the bare platform's, so flat mode's focus and the heights the camera and the red dot work at are all raised by this much. The same value is on the Burn tab under "What is on the bed". Not used with the rotary plugged in. Allowed: 0 to 150 mm.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Arm wait, s</label>
+    <label class="control-label" for="lhp-set-laser_modules">Modules</label>
     <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.arm_wait_s">
-      <span class="help-block">Wait after deploying the pin before the latch is cleared and checked. The deploy pulse lasts 0.68 s, so 0.7 s is the least.</span>
-    </div>
-  </div>
-
-  <h4>Heights</h4>
-  <div class="control-group">
-    <label class="control-label">Safe Z, mm</label>
-    <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.safe_z">
-      <span class="help-block">No default: capture it on the tab (jog, then Use current Z). Travel happens at this height or higher: a head above it travels where it is. It must clear the tallest part of the object with the pin deployed.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Z floor, mm</label>
-    <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.z_floor">
-      <span class="help-block">No default: deploy the pin, jog its tip to just above the bed or fixture, and capture it on the tab. No probing step goes below this. At least 0: soft endstops clamp Z at 0 without telling anyone.</span>
+      <textarea rows="4" id="lhp-set-laser_modules" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.laser_modules"></textarea>
+      <span class="help-block">
+        One laser module per line: <code>name = focus offset, dx, dy</code> in mm. Leave a number out until it is measured
+        (<code>10W = , 0, 0</code>, <code>2W IR =</code>). The Calibrate tab fills these in, so you rarely type here.
+      </span>
+      <span class="help-block">
+        Focus offset: the laser is in focus this far above the Z at which the probe touched (focus Z = touch Z + focus offset).
+        dx, dy: how far the probe's pin is from that module's beam, pin minus beam. The pin was built to sit on the 10W's
+        beam, so the 10W starts at 0, 0; another module's beam is somewhere else and stays blank (with a warning) until measured.
+      </span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Max descent, mm</label>
+    <label class="control-label" for="lhp-set-module_gap">Module gap</label>
     <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.max_descent">
-      <span class="help-block">An extra bound: no probing step goes further than this below safe Z.</span>
+      <div class="input-append">
+        <input type="number" id="lhp-set-module_gap" min="0" max="30" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.module_gap">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">How far the laser module's lowest point is above the work when the laser is in focus. 10 for the bare 10W hood; measure it if an air-assist nozzle or anything else hangs lower (a few mm is usual with a nozzle). Everything that keeps the module off the work uses this one number: close-ups and the marker search keep clear by it, the obstacle guard counts an object taller than it as in the way, the height map warns when an object's height range reaches it, and a height map that dips so far below its lowest probed point, outside the probed area, that the module could touch there is refused. Allowed: 0 to 30 mm.</span>
     </div>
   </div>
-  <div class="control-group">
-    <label class="control-label">Probe here window, mm</label>
-    <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.here_max_descent">
-      <span class="help-block">Probe here lowers the head at most this far below where you left it (and never below the Z floor, if one is set). Jog to a few mm above the spot first.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Probe square default</label>
-    <div class="controls">
-      <input type="number" step="0.5" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.here_square_size"> mm,
-      <input type="number" step="1" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.here_square_n"> points per side
-      <span class="help-block">The square Probe here starts with (0.5 to 50 mm, 2 to 9 points per side). It reports the highest point.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Height map tolerance</label>
-    <div class="controls">
-      <input type="number" step="0.05" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.map_tolerance"> mm
-      <span class="help-block">The plugin warns when the printer's 28 mm mesh misses a probed height by more than this (0.02 to 5 mm). Use roughly how far your laser can be out of focus before the burn changes.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Laser focus gap</label>
-    <div class="controls">
-      <input type="number" step="0.5" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.map_focus_gap"> mm
-      <span class="help-block">The distance from the lowest part of the laser module to its focus. With it, the plugin warns when an object's height range is so big that a lost height map would put the head into the tallest part, and refuses a height map that dips so far below its lowest probed point, outside the probed area, that the module could touch there. Leave empty to use the module gap from the LightBurn bridge settings.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Stages</label>
-    <div class="controls">
-      <input type="text" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.stages">
-      <span class="help-block">&quot;step, start_above&quot; for each stage, coarse first, separated by ;. The first stage starts at safe Z. Each later stage starts start_above over the last trigger, and start_above must be more than its own step.</span>
-    </div>
-  </div>
-
-  <h4>Samples</h4>
-  <div class="control-group">
-    <label class="control-label">Samples</label>
-    <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.samples">
-      <span class="help-block">Fine measurements that must agree for each point, the first included.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Tolerance, mm</label>
-    <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.tolerance">
-      <span class="help-block">How closely they must agree.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Max samples</label>
-    <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.max_samples">
-      <span class="help-block">If they do not agree, take more, up to this many. Then the point fails.</span>
-    </div>
-  </div>
-
-  <h4>Speeds</h4>
-  <div class="control-group">
-    <label class="control-label">Probe feed, mm/min</label>
-    <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.probe_feed">
-      <span class="help-block">Each probing step (G1).</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Z travel feed, mm/min</label>
-    <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.z_feed">
-      <span class="help-block">Rises and the moves between stages (G0).</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">XY travel feed, mm/min</label>
-    <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.xy_feed">
-      <span class="help-block">Travel at safe Z (G0).</span>
-    </div>
-  </div>
-
-  <h4>Job</h4>
   <div class="control-group">
     <div class="controls">
       <label class="checkbox">
-        <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.home_first">
-        Home (G28) before each job
+        <input type="checkbox" id="lhp-set-lightburn_invert" data-bind="checked: settings.plugins.laserheightprobe.lightburn_invert">
+        Flip the sign of the LightBurn Z offset column
       </label>
-      <span class="help-block">G28 homes Z upwards on this machine. After homing, the first point probes its way down from the top, which takes a while.</span>
-      <span class="help-block">Off only if the machine is already homed and nothing moved it by hand.</span>
+      <span class="help-block">Off: a positive number means that point is higher than your focus point, so the head must go up. LightBurn's own setting "Reverse Z" swaps the direction, so check it once: give a test layer a Z offset of +1 mm and run it with the laser disarmed. The head should go up 1 mm. If it goes down, tick this.</span>
+    </div>
+  </div>
+
+  <h4>What OctoBurn does by itself</h4>
+  <div class="control-group">
+    <div class="controls">
+      <label class="checkbox">
+        <input type="checkbox" id="lhp-set-auto_mode" data-bind="checked: settings.plugins.laserheightprobe.auto_mode">
+        Set the mode by itself: Flat with no rotary, Rotary when the rotary is plugged in
+      </label>
+      <span class="help-block">After the printer has connected and been homed, OctoBurn puts LightBurn in control of the head at the focus height: flat mode on the bed (plus what is on the bed and the last material thickness), or rotary mode on the last measurement. It never arms the laser. Pressing Off on the Burn tab stops this until you pick a mode again, also after a restart.</span>
+      <span class="help-block">Off: no mode is set until you press Flat mode or Rotary mode on the Burn tab.</span>
     </div>
   </div>
   <div class="control-group">
     <div class="controls">
       <label class="checkbox">
-        <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.auto_home">
+        <input type="checkbox" id="lhp-set-auto_home" data-bind="checked: settings.plugins.laserheightprobe.auto_home">
         Home by itself after connecting, and to clear a work origin
       </label>
       <span class="help-block"><strong>The head moves by itself:</strong> Z up, then X and Y to the home corner (G28), whenever OctoPrint connects to the printer, and once more when a work origin stops the mode being set. Only with a laser fitted, the enclosure door not open, the rotary unplugged, no mode set and nothing running.</span>
@@ -159,119 +90,583 @@
   <div class="control-group">
     <div class="controls">
       <label class="checkbox">
-        <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.tap_test">
-        Tap test before every automatic job and calibration
+        <input type="checkbox" id="lhp-set-focus_after_frame" data-bind="checked: settings.plugins.laserheightprobe.focus_after_frame">
+        Focus by itself after each Frame from LightBurn (10W only)
       </label>
-      <span class="help-block">Probe here always needs one tap test per session (and again after the probe board restarts), whatever this says.</span>
-      <div class="alert alert-error">
-        <strong>Leave this on.</strong> The tap test is the only check that a touch really
-        reaches the ESP today. If the signal path is dead, the probe trips on the object and
-        nobody hears it: the head keeps stepping down until the Z floor. The probe's own wiring
-        test cannot stand in for it, because some clones have no touch mode.
-      </div>
-    </div>
-  </div>
-
-  <h4>Laser modules</h4>
-  <div class="control-group">
-    <label class="control-label">Modules</label>
-    <div class="controls">
-      <textarea rows="4" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.laser_modules"></textarea>
-      <span class="help-block">
-        One per line: <code>name = focus offset, dx, dy</code> in mm, any field blank until
-        measured (<code>10W = , 0, 0</code>, <code>2W IR =</code>). Focus Z = trigger Z + focus
-        offset. dx, dy is the probe pin's position minus that module's beam: the head goes to
-        (X - dx, Y - dy). The pin is built on the 10W's axis, so 10W is 0, 0; the IR beam sits
-        elsewhere and stays blank (a warning) until measured. The tab fills these in.
-      </span>
+      <span class="help-block">In flat mode with the laser not armed, each Frame you press in LightBurn is measured at its centre with the red dot and the focus is set there. The same switch is on the Burn tab.</span>
     </div>
   </div>
   <div class="control-group">
     <div class="controls">
       <label class="checkbox">
-        <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.lightburn_invert">
-        Flip the sign of the LightBurn Z offset column
+        <input type="checkbox" id="lhp-set-burn_closeup_after" data-bind="checked: settings.plugins.laserheightprobe.burn_closeup_after">
+        Take a close-up of the burned area after each LightBurn burn
       </label>
-      <span class="help-block">
-        Off: positive means the point is higher than the datum, so the head must go up.
-        LightBurn's docs say a positive cut-setting Z Offset moves the head towards the
-        material, and its Reverse Z device setting swaps that. Check the direction once with
-        the beam off.
-      </span>
+      <span class="help-block">Once a flat burn has finished and the bridge has been idle for 10 s, the 10W photographs the burned area (plus 5 mm round it) and keeps it in Recent burns on the Burn tab. It disarms the laser, as any close-up does.</span>
     </div>
   </div>
 
   <h4>LightBurn bridge</h4>
   <div class="control-group">
-    <label class="control-label">Enabled</label>
     <div class="controls">
-      <label class="checkbox"><input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.bridge_enabled"> Answer as a GRBL laser for LightBurn</label>
+      <label class="checkbox">
+        <input type="checkbox" id="lhp-set-bridge_enabled" data-bind="checked: settings.plugins.laserheightprobe.bridge_enabled">
+        Answer as a GRBL laser for LightBurn
+      </label>
       <span class="help-block">Turning it on or off, or changing the port, takes effect after an OctoPrint restart.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">TCP port</label>
+    <label class="control-label" for="lhp-set-bridge_port">TCP port</label>
     <div class="controls">
-      <input type="number" step="1" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.bridge_port">
-      <span class="help-block">LightBurn's GRBL Ethernet/TCP device points at this port on this computer.</span>
+      <input type="number" id="lhp-set-bridge_port" min="1024" max="65535" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.bridge_port">
+      <span class="help-block">LightBurn's "GRBL, Ethernet/TCP" device points at this port on the computer OctoPrint runs on. Allowed: 1024 to 65535.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Allowed addresses</label>
+    <label class="control-label" for="lhp-set-bridge_allow">Allowed addresses</label>
     <div class="controls">
-      <input type="text" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.bridge_allow">
+      <input type="text" id="lhp-set-bridge_allow" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.bridge_allow">
       <span class="help-block">IPv4 addresses, comma separated, that may connect. GRBL has no login, so this list (and a firewall rule on this computer) is the access control. See the README, Access and authentication.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Beam offset, mm</label>
+    <label class="control-label" for="lhp-set-bridge_offset_x">Beam offset</label>
     <div class="controls">
-      <div class="input-prepend input-append"><span class="add-on">X</span><input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.bridge_offset_x"><span class="add-on">Y</span><input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.bridge_offset_y"><span class="add-on">mm</span></div>
-      <span class="help-block">Added to LightBurn's X and Y for flat jobs (with the module's own offset), so LightBurn's 0,0 is where the beam lands.</span>
+      <div class="input-prepend input-append"><span class="add-on">X</span><input type="number" id="lhp-set-bridge_offset_x" min="-60" max="60" step="any" class="input-mini" aria-label="Beam offset, X" data-bind="value: settings.plugins.laserheightprobe.bridge_offset_x"><span class="add-on">Y</span><input type="number" id="lhp-set-bridge_offset_y" min="-60" max="60" step="any" class="input-mini" aria-label="Beam offset, Y" data-bind="value: settings.plugins.laserheightprobe.bridge_offset_y"><span class="add-on">mm</span></div>
+      <span class="help-block">Added to LightBurn's X and Y for flat jobs (with the module's own dx, dy), so LightBurn's 0, 0 is where the beam lands.</span>
+      <span class="help-block">Allowed: X -60 to 60, Y -60 to 60 mm.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">X backlash, mm</label>
+    <label class="control-label" for="lhp-set-bridge_backlash_x">X backlash</label>
     <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.bridge_backlash_x">
-      <span class="help-block">How far short the head stops when it arrives moving +X; flat jobs add it back. It differs from machine to machine (0.52 mm on one A350, about 0 on another), so measure yours with split-line burns before setting it. 0, the default, is no correction.</span>
+      <div class="input-append">
+        <input type="number" id="lhp-set-bridge_backlash_x" min="0" max="2" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.bridge_backlash_x">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">How far short the head stops when it arrives moving +X; flat jobs add it back. It differs from machine to machine (0.52 mm on one A350, about 0 on another), so measure yours with split-line burns before setting it. 0, the default, is no correction. Allowed: 0 to 2 mm.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Module gap, mm</label>
+    <label class="control-label" for="lhp-set-bridge_arm_minutes">Arm time</label>
     <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.module_gap">
-      <span class="help-block">From the laser module's lowest point down to its focus. 10 for the bare 10W hood; measure it if an air-assist nozzle or anything else hangs lower. Close-ups and the obstacle guard keep clear by this.</span>
+      <div class="input-append">
+        <input type="number" id="lhp-set-bridge_arm_minutes" min="1" max="240" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.bridge_arm_minutes">
+        <span class="add-on">min</span>
+      </div>
+      <span class="help-block">The laser stays armed for this long at most; it disarms itself after, or when the door opens. Allowed: 1 to 240 minutes.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Arm time, minutes</label>
+    <label class="control-label" for="lhp-set-pointer_s_max">Pointer power</label>
     <div class="controls">
-      <input type="number" step="1" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.bridge_arm_minutes">
-      <span class="help-block">Arm the laser for this long at most; it disarms itself after, or when the door opens.</span>
+      <input type="number" id="lhp-set-pointer_s_max" min="1" max="25" step="1" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.pointer_s_max"> of 255, off after <input type="number" id="lhp-set-pointer_minutes" min="1" max="30" step="1" class="input-mini" aria-label="Pointer off after, minutes" data-bind="value: settings.plugins.laserheightprobe.pointer_minutes"> min
+      <span class="help-block">The 10W's own beam as a pointer, for LightBurn's Fire button and laser-on framing: capped this low, and switched off by itself after this long. Allowed: power 1 to 25, time 1 to 30 minutes.</span>
+    </div>
+  </div>
+  <details class="lhp-settings-advanced">
+    <summary>Advanced: how burn moves are sent</summary>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-bridge_seg_mm">Segment length</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-bridge_seg_mm" min="1" max="20" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.bridge_seg_mm">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">Long moves are split this short so a stop or a door opening takes effect quickly. Allowed: 1 to 20 mm.</span>
+    </div>
+  </div>
+  </details>
+
+  <h4>Safety: when the printer stops answering during a burn</h4>
+  <p class="help-block lhp-settings-note">A burn line the printer never answers would leave the beam on in one spot. The link guard watches for that.</p>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-link_ok_s">Wait for an answer</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-link_ok_s" min="0.5" max="10" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.link_ok_s">
+        <span class="add-on">s</span>
+      </div>
+      <span class="help-block">How long a burn line may go unanswered, after the motion already queued should have ended, before the guard acts. The first loss is passed over; a second, or a silent printer, stops the burn. Allowed: 0.5 to 10 s.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Segment length, mm</label>
+    <label class="control-label" for="lhp-set-link_power_s">Then cut the power after</label>
     <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.bridge_seg_mm">
-      <span class="help-block">Long moves are split this short so a stop or a door opening takes effect quickly.</span>
+      <div class="input-append">
+        <input type="number" id="lhp-set-link_power_s" min="1" max="30" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.link_power_s">
+        <span class="add-on">s</span>
+      </div>
+      <span class="help-block">After the guard has stopped a burn: how long to wait for a real answer from the printer before its mains power is cut (only with a power switch below). Allowed: 1 to 30 s.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Pointer power</label>
+    <label class="control-label" for="lhp-set-emergency_power_switch">Printer power switch</label>
     <div class="controls">
-      <input type="number" step="1" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.pointer_s_max"> of 255, off after <input type="number" step="1" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.pointer_minutes"> min
-      <span class="help-block">The 10W's beam as a pointer for LightBurn's Fire button and framing: capped this low, and switched off by itself.</span>
+      <input type="text" id="lhp-set-emergency_power_switch" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.emergency_power_switch">
+      <span class="help-block">Optional. A Home Assistant switch on the printer's mains, for example <code>switch.laser_printer</code>, switched off when the printer stays silent after a stop. It uses the Home Assistant address and token under Air purifier. Empty: the power is never cut.</span>
     </div>
   </div>
+
+  <h4>Rotary</h4>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-rotary_max_b_feed">Fastest rotary turn</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-rotary_max_b_feed" min="300" max="2400" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.rotary_max_b_feed">
+        <span class="add-on">deg/min</span>
+      </div>
+      <span class="help-block">The fastest the rotary may turn in a burn or a travel. Faster moves are slowed to it with their power scaled down to match. The firmware allows more, but one machine stopped answering on fast turns (2000 deg/min and up), never on slower ones. Allowed: 300 to 2400 deg/min.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-rotary_head_y_limit">Rotary body, head Y</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-rotary_head_y_limit" min="100" max="330" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.rotary_head_y_limit">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">The nearest the head may go to the rotary's body while measuring: it never passes this Y. Objects can sit over the chuck, so this is the body's own limit, not the object's. Allowed: 100 to 330 mm.</span>
+    </div>
+  </div>
+  <details class="lhp-settings-advanced">
+    <summary>Advanced: the housing reference (measured by a run with a known diameter)</summary>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-rotary_ref_offset">Housing above the axis</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-rotary_ref_offset" min="5" max="100" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.rotary_ref_offset">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">How far the top of the rotary's motor housing is above its spin axis. With it a measurement can find the diameter from one touch on the housing. A measuring run with "known diameter" filled in measures it again and saves it here. Allowed: 5 to 100 mm. Empty: not set.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-rotary_ref_slope">Axis rise per mm of Y</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-rotary_ref_slope" min="-0.02" max="0.02" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.rotary_ref_slope">
+        <span class="add-on">mm/mm</span>
+      </div>
+      <span class="help-block">How much the spin axis rises for each mm along Y (the rotary is never quite level). Saved by the same run. Allowed: -0.02 to 0.02 mm per mm. Empty: not set.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-rotary_ref_housing_z">Housing touch Z</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-rotary_ref_housing_z" min="0" max="400" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.rotary_ref_housing_z">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">Where that run touched the housing: the next run looks for the housing there, and warns if it finds it far away (the probe sits differently on the head). Allowed: 0 to 400 mm. Empty: not set.</span>
+    </div>
+  </div>
+  </details>
+
+  <h4>Probe board</h4>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-esp_url">Probe board address</label>
+    <div class="controls">
+      <input type="text" id="lhp-set-esp_url" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.esp_url">
+      <span class="help-block">The probe head's controller (an ESP32 running ESPHome), for example <code>http://laserprobe.local</code>. OctoPrint must be able to reach it. <strong>No probe board? Leave this empty:</strong> the probe's buttons then say they need it instead of failing, and you type the bed height at the top of this page.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <div class="controls">
+      <label class="checkbox">
+        <input type="checkbox" id="lhp-set-tap_test" data-bind="checked: settings.plugins.laserheightprobe.tap_test">
+        Tap test before every automatic job and calibration
+      </label>
+      <span class="help-block">Probe here always needs one tap test per session (and again after the probe board restarts), whatever this says.</span>
+      <div class="alert alert-error">
+        <strong>Leave this on.</strong> The tap test is the only check that a touch really
+        reaches the probe board today. If the signal path is dead, the probe trips on the object and
+        nobody hears it: the head keeps stepping down until the Z floor. The probe's own wiring
+        test cannot stand in for it, because some clones have no touch mode.
+      </div>
+    </div>
+  </div>
+  <div class="control-group">
+    <div class="controls">
+      <label class="checkbox">
+        <input type="checkbox" id="lhp-set-home_first" data-bind="checked: settings.plugins.laserheightprobe.home_first">
+        Home (G28) before each automatic job
+      </label>
+      <span class="help-block">G28 homes Z upwards on this machine. After homing, the first point probes its way down from the top, which takes a while.</span>
+      <span class="help-block">Off only if the machine is already homed and nothing moved it by hand.</span>
+    </div>
+  </div>
+  <details class="lhp-settings-advanced">
+    <summary>Advanced: timing and the pin check</summary>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-http_timeout">Probe board timeout</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-http_timeout" min="0.2" max="10" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.http_timeout">
+        <span class="add-on">s</span>
+      </div>
+      <span class="help-block">For each request to the probe board. A failed read of the probe is tried once more, then stops the job. Display updates never stop a job. Allowed: 0.2 to 10 s.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-arm_wait_s">Wait after deploying the pin</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-arm_wait_s" min="0.7" max="5" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.arm_wait_s">
+        <span class="add-on">s</span>
+      </div>
+      <span class="help-block">Before the probe is cleared and checked. The deploy pulse lasts 0.68 s, so 0.7 s is the least. Allowed: 0.7 to 5 s.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <div class="controls">
+      <label class="checkbox">
+        <input type="checkbox" id="lhp-set-verify_pin" data-bind="checked: settings.plugins.laserheightprobe.verify_pin">
+        Check the pin before the first touch of every point
+      </label>
+      <span class="help-block">The probe is reset and its pin position proved (touch mode) before each point's first touch. It was added after descents that never tripped. Off skips the check: only for a clone probe that has no touch mode.</span>
+    </div>
+  </div>
+  </details>
+
+  <h4>Probe: heights</h4>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-safe_z">Safe Z</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-safe_z" min="0" max="400" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.safe_z">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">No default: capture it on the Probe tab (jog, then Use current Z). Travel happens at this height or higher: a head above it travels where it is. It must clear the tallest part of the object with the pin deployed. Allowed: 0 to 400 mm. Empty: not set.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-z_floor">Z floor</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-z_floor" min="0" max="400" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.z_floor">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">No default: deploy the pin, jog its tip to just above the bed or fixture, and capture it on the Probe tab. No probing step goes below this. The firmware's own limit stops Z at 0 without saying so, which is why this must be set. Allowed: 0 to 400 mm. Empty: not set.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-max_descent">Max descent</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-max_descent" min="1" max="330" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.max_descent">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">An extra bound: no probing step goes further than this below Safe Z. Allowed: 1 to 330 mm.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-here_max_descent">Probe here window</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-here_max_descent" min="0.5" max="100" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.here_max_descent">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">Probe here lowers the head at most this far below where you left it (and never below the Z floor, if one is set). Jog to a few mm above the spot first. Allowed: 0.5 to 100 mm.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-here_square_size">Probe square default</label>
+    <div class="controls">
+      <input type="number" id="lhp-set-here_square_size" min="0.5" max="50" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.here_square_size"> mm,
+      <input type="number" id="lhp-set-here_square_n" min="2" max="9" step="1" class="input-mini" aria-label="Probe square, points per side" data-bind="value: settings.plugins.laserheightprobe.here_square_n"> points per side
+      <span class="help-block">The square Probe here starts with. It reports the highest point. Allowed: 0.5 to 50 mm, 2 to 9 points per side.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-map_tolerance">Height map tolerance</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-map_tolerance" min="0.02" max="5" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.map_tolerance">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">The plugin warns when the printer's 28 mm mesh misses a probed height by more than this. Use roughly how far your laser can be out of focus before the burn changes. Allowed: 0.02 to 5 mm.</span>
+    </div>
+  </div>
+
+  <h4>Probe: how each point is measured</h4>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-samples">Samples</label>
+    <div class="controls">
+      <input type="number" id="lhp-set-samples" min="1" max="10" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.samples">
+      <span class="help-block">Fine measurements that must agree for each point, the first included. Allowed: 1 to 10.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-tolerance">Tolerance</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-tolerance" min="0.001" max="1" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.tolerance">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">How closely they must agree. Allowed: 0.001 to 1 mm.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-max_samples">Max samples</label>
+    <div class="controls">
+      <input type="number" id="lhp-set-max_samples" min="1" max="10" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.max_samples">
+      <span class="help-block">If they do not agree, take more, up to this many. Then the point fails. Not fewer than Samples. Allowed: 1 to 10.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-probe_feed">Probe feed</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-probe_feed" min="10" max="1200" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.probe_feed">
+        <span class="add-on">mm/min</span>
+      </div>
+      <span class="help-block">The speed of each probing step. Allowed: 10 to 1200 mm/min.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-z_feed">Z travel feed</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-z_feed" min="60" max="3000" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.z_feed">
+        <span class="add-on">mm/min</span>
+      </div>
+      <span class="help-block">Rises, and the moves between stages. Allowed: 60 to 3000 mm/min.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-xy_feed">XY travel feed</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-xy_feed" min="100" max="12000" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.xy_feed">
+        <span class="add-on">mm/min</span>
+      </div>
+      <span class="help-block">Travel at Safe Z. Allowed: 100 to 12000 mm/min.</span>
+    </div>
+  </div>
+  <details class="lhp-settings-advanced">
+    <summary>Advanced: the stages of a touch</summary>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-stages">Stages</label>
+    <div class="controls">
+      <input type="text" id="lhp-set-stages" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.stages">
+      <span class="help-block">How a touch is found, coarse first: 2 to 4 stages separated by <code>;</code>. Each stage is <code>step size, start height</code> in mm, for example <code>0.5; 0.1, 1.5; 0.02, 1.0</code>. The first stage steps down from Safe Z (it needs only its step size). Each later stage starts its start height above where the stage before it touched, and takes smaller steps. The start height must be more than the step, and 20 mm at most.</span>
+    </div>
+  </div>
+  </details>
+
+  <h4>Head camera and close-ups (10W)</h4>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-headcam_url">Touchscreen address</label>
+    <div class="controls">
+      <input type="text" id="lhp-set-headcam_url" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.headcam_url">
+      <span class="help-block">The Snapmaker touchscreen's own web server, for example <code>http://192.168.1.60:8080</code>. The 10W's camera is reached only through the touchscreen. Empty: the camera is off.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-headcam_x">Overview photo from</label>
+    <div class="controls">
+      <div class="input-prepend input-append"><span class="add-on">X</span><input type="number" id="lhp-set-headcam_x" min="0" max="330" step="any" class="input-mini" aria-label="Overview photo from, X" data-bind="value: settings.plugins.laserheightprobe.headcam_x"><span class="add-on">Y</span><input type="number" id="lhp-set-headcam_y" min="0" max="350" step="any" class="input-mini" aria-label="Overview photo from, Y" data-bind="value: settings.plugins.laserheightprobe.headcam_y"><span class="add-on">Z</span><input type="number" id="lhp-set-headcam_z" min="200" max="310" step="any" class="input-mini" aria-label="Overview photo from, Z" data-bind="value: settings.plugins.laserheightprobe.headcam_z"><span class="add-on">mm</span></div>
+      <span class="help-block">Where the head takes the whole-bed photo the close-up box is drawn on. The head moves up to Z first.</span>
+      <span class="help-block">Allowed: X 0 to 330, Y 0 to 350, Z 200 to 310 mm.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-headcam_quality">Photo quality</label>
+    <div class="controls">
+      <input type="number" id="lhp-set-headcam_quality" min="0" max="255" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.headcam_quality">
+      <span class="help-block">The touchscreen's photoQuality (smaller is finer): 8 takes about 4 s a photo and is as sharp for the close-up as 1 (12 s). Above 20 photos start to look blocky. Allowed: 0 to 255.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_standoff">Stand-off</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_standoff" min="35" max="150" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_standoff">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">How high the head goes above the object's top for a close-up. It must be a height the camera calibration covers: the Camera tab shows that range beside its Stand-off field and offers to change this setting when it is outside. A calibration from the A4 board covers about 40 mm and up; one from the large board or the two Letter sheets starts at 80 mm. Allowed: 35 to 150 mm.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <div class="controls">
+      <label class="checkbox">
+        <input type="checkbox" id="lhp-set-closeup_fresh_overview" data-bind="checked: settings.plugins.laserheightprobe.closeup_fresh_overview">
+        Take a fresh overview at the start of every close-up
+      </label>
+      <span class="help-block">So the close-up is built on the bed as it is now. About 20 s longer.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_base">Close-up base</label>
+    <div class="controls">
+      <select id="lhp-set-closeup_base" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.closeup_base">
+        <option value="headcam">10W head camera overview (from the position above)</option>
+        <option value="usb">Fixed USB bed camera</option>
+      </select>
+      <span class="help-block">The whole-bed picture the sharp close-up tiles are blended over. The tiles always come from the 10W. The USB bed camera needs its own calibration first (the <code>bedcam_calibrate</code> command, see the README).</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-bedcam_url">Bed camera snapshot</label>
+    <div class="controls">
+      <input type="text" id="lhp-set-bedcam_url" class="input-xxlarge" data-bind="value: settings.plugins.laserheightprobe.bedcam_url">
+      <span class="help-block">For the USB bed camera only: a JPEG snapshot address, for example go2rtc's <code>http://octopi.local:1984/api/frame.jpeg?src=bed_cam</code>.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-bedcam_park_x">Bed camera park</label>
+    <div class="controls">
+      <div class="input-prepend input-append"><span class="add-on">X</span><input type="number" id="lhp-set-bedcam_park_x" min="0" max="330" step="any" class="input-mini" aria-label="Bed camera park, X" data-bind="value: settings.plugins.laserheightprobe.bedcam_park_x"><span class="add-on">Y</span><input type="number" id="lhp-set-bedcam_park_y" min="0" max="350" step="any" class="input-mini" aria-label="Bed camera park, Y" data-bind="value: settings.plugins.laserheightprobe.bedcam_park_y"><span class="add-on">Z</span><input type="number" id="lhp-set-bedcam_park_z" min="200" max="310" step="any" class="input-mini" aria-label="Bed camera park, Z" data-bind="value: settings.plugins.laserheightprobe.bedcam_park_z"><span class="add-on">mm</span></div>
+      <span class="help-block">Where the head waits for the bed camera's photo: out of its view, with the bed at the Y the camera was calibrated at (the bed moves in Y under it). Y must match the calibration. Refused with the rotary fitted.</span>
+      <span class="help-block">Allowed: X 0 to 330, Y 0 to 350, Z 200 to 310 mm.</span>
+    </div>
+  </div>
+  <details class="lhp-settings-advanced">
+    <summary>Advanced: how close-ups are planned and put together</summary>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_max_height">Tallest object</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_max_height" min="0" max="150" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_max_height">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">The tallest object a close-up accepts (the Height field on the Camera tab). Allowed: 0 to 150 mm.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_min_clearance">Hood clearance</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_min_clearance" min="5" max="50" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_min_clearance">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">The least gap allowed between the laser module's lowest point and the tallest thing under it. Allowed: 5 to 50 mm.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_hood_radius">Module margin</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_hood_radius" min="0" max="50" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_hood_radius">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">Added all round the 10W's outline (from Snapmaker's CAD: 74 mm to the camera side of the beam, 40 to the other, 37 front and back) for the dashed area on the Camera tab. An air-assist nozzle or hose that sticks out further needs a bigger margin. Allowed: 0 to 50 mm.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_max_tiles">Most tiles</label>
+    <div class="controls">
+      <input type="number" id="lhp-set-closeup_max_tiles" min="1" max="64" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_max_tiles">
+      <span class="help-block">A close-up needing more photos than this is refused: draw a smaller box or stand further off. Allowed: 1 to 64.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_overlap">Tile overlap</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_overlap" min="0.1" max="0.5" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_overlap">
+        <span class="add-on">of 1</span>
+      </div>
+      <span class="help-block">The share of each photo that it has in common with its neighbour (0.25 is a quarter). Allowed: 0.1 to 0.5.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_shadow_frac">Head shadow band</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_shadow_frac" min="0" max="0.6" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_shadow_frac">
+        <span class="add-on">of 1</span>
+      </div>
+      <span class="help-block">The least share of each photo's right side treated as the head's shadow when photos are blended (0.4 is 40 %); each photo's own shadow widens it. The tile plan uses a shadow measured on one machine in room light: in daylight or under other lamps it may differ. Allowed: 0 to 0.6.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_approach_mm">Approach</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_approach_mm" min="0" max="5" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_approach_mm">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">Every photo position is reached from the same side (from -X, -Y) by this much, so that any slack in the axes is taken up the same way each time. Allowed: 0 to 5 mm.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_capture_s">Photo time</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_capture_s" min="2" max="60" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_capture_s">
+        <span class="add-on">s</span>
+      </div>
+      <span class="help-block">How long one photo takes, for the time estimates only. Allowed: 2 to 60 s.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_dpm">Close-up resolution</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_dpm" min="2" max="20" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_dpm">
+        <span class="add-on">px/mm</span>
+      </div>
+      <span class="help-block">Of the image LightBurn gets. 15 matches what the camera sees from 50 mm above the work. Allowed: 2 to 20 px/mm.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_max_mp">Largest image</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_max_mp" min="1" max="45" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_max_mp">
+        <span class="add-on">MP</span>
+      </div>
+      <span class="help-block">The image LightBurn gets is made coarser if it would be bigger than this (LightBurn took 6400 x 7000 pixels, 45 megapixels). Allowed: 1 to 45 megapixels.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_feather_mm">Blend width</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_feather_mm" min="0" max="10" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_feather_mm">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">How wide the soft join between two neighbouring photos is. Allowed: 0 to 10 mm.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_jpeg_quality">Image JPEG quality</label>
+    <div class="controls">
+      <input type="number" id="lhp-set-closeup_jpeg_quality" min="50" max="98" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_jpeg_quality">
+      <span class="help-block">Of the close-up image (higher is finer and bigger). Allowed: 50 to 98.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_stream_s">Camera stream interval</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_stream_s" min="0.5" max="10" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_stream_s">
+        <span class="add-on">s</span>
+      </div>
+      <span class="help-block">How often the camera stream LightBurn watches sends the close-up image again. Allowed: 0.5 to 10 s.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-closeup_repeat_minutes">Repeat a close-up within</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-closeup_repeat_minutes" min="1" max="240" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_repeat_minutes">
+        <span class="add-on">min</span>
+      </div>
+      <span class="help-block">LightBurn's camera macro (M240 P1) takes the last close-up again only if it was asked for this recently. Allowed: 1 to 240 minutes.</span>
+    </div>
+  </div>
+  </details>
 
   <h4>Air purifier</h4>
   <div class="control-group">
     <div class="controls">
-      <label class="checkbox"><input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.purifier_enabled">
+      <label class="checkbox"><input type="checkbox" id="lhp-set-purifier_enabled" data-bind="checked: settings.plugins.laserheightprobe.purifier_enabled">
         Run the purifier for laser jobs</label>
-      <label class="checkbox"><input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.purifier_enclosure_fan">
+      <label class="checkbox"><input type="checkbox" id="lhp-set-purifier_enclosure_fan" data-bind="checked: settings.plugins.laserheightprobe.purifier_enclosure_fan">
         Run the enclosure fan at full speed with it (it blows into the purifier's hose and uses no filter)</label>
       <span class="help-block">It counts the laser energy each job commands (time x power x the module's watts) and
         starts the purifier once a job passes the start energy, or at once if the air sensor sees heavy smoke. After
@@ -280,274 +675,116 @@
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Home Assistant</label>
+    <label class="control-label" for="lhp-set-purifier_ha_url">Home Assistant</label>
     <div class="controls">
-      <input type="text" class="input-xlarge" autocomplete="off" data-bind="value: settings.plugins.laserheightprobe.purifier_ha_url">
+      <input type="text" id="lhp-set-purifier_ha_url" class="input-xlarge" autocomplete="off" data-bind="value: settings.plugins.laserheightprobe.purifier_ha_url">
       <span class="help-block">Where the purifier's socket and the air sensor live, for example <code>http://homeassistant.local:8123</code>.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Home Assistant token</label>
+    <label class="control-label" for="lhp-set-purifier_ha_token">Home Assistant token</label>
     <div class="controls">
-      <input type="password" class="input-xlarge" autocomplete="off" data-bind="value: settings.plugins.laserheightprobe.purifier_ha_token">
+      <input type="password" id="lhp-set-purifier_ha_token" class="input-xlarge" autocomplete="off" data-bind="value: settings.plugins.laserheightprobe.purifier_ha_token">
       <span class="help-block">A long-lived access token (your Home Assistant profile, Security). Empty: no socket and no air readings; the fan alone runs on a timer from the job's energy, and only if the socket is already on.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Socket switch</label>
+    <label class="control-label" for="lhp-set-purifier_switch">Socket switch</label>
     <div class="controls">
-      <input type="text" class="input-xlarge" autocomplete="off" data-bind="value: settings.plugins.laserheightprobe.purifier_switch">
+      <input type="text" id="lhp-set-purifier_switch" class="input-xlarge" autocomplete="off" data-bind="value: settings.plugins.laserheightprobe.purifier_switch">
       <span class="help-block">The switch that powers the purifier, for example <code>switch.laser_purifier</code>.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">PM2.5 sensor</label>
+    <label class="control-label" for="lhp-set-purifier_pm25">PM2.5 sensor</label>
     <div class="controls">
-      <input type="text" class="input-xlarge" autocomplete="off" data-bind="value: settings.plugins.laserheightprobe.purifier_pm25">
-      <span class="help-block">Inside the enclosure, for example <code>sensor.pm_2_5mm</code> (Printmonitor2).</span>
+      <input type="text" id="lhp-set-purifier_pm25" class="input-xlarge" autocomplete="off" data-bind="value: settings.plugins.laserheightprobe.purifier_pm25">
+      <span class="help-block">A fine-dust sensor inside the enclosure, for example <code>sensor.pm_2_5mm</code>.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Formaldehyde sensor</label>
+    <label class="control-label" for="lhp-set-purifier_hcho">Formaldehyde sensor</label>
     <div class="controls">
-      <input type="text" class="input-xlarge" autocomplete="off" data-bind="value: settings.plugins.laserheightprobe.purifier_hcho">
+      <input type="text" id="lhp-set-purifier_hcho" class="input-xlarge" autocomplete="off" data-bind="value: settings.plugins.laserheightprobe.purifier_hcho">
       <span class="help-block">Optional, for example <code>sensor.formaldehyde</code>.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Start energy</label>
+    <label class="control-label" for="lhp-set-purifier_start_j">Start energy</label>
     <div class="controls">
       <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_start_j">
+        <input type="number" id="lhp-set-purifier_start_j" min="0" max="100000" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_start_j">
         <span class="add-on">J</span>
       </div>
-      <span class="help-block">Laser energy in a job before the purifier starts. 300 J is 10 W at full power for 30 s, or about 100 s at 30 %.</span>
+      <span class="help-block">Laser energy in a job before the purifier starts. 300 J is 10 W at full power for 30 s, or about 100 s at 30 %. Allowed: 0 to 100000 J.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Smoke alarm</label>
+    <label class="control-label" for="lhp-set-purifier_alarm_pm25">Smoke alarm</label>
     <div class="controls">
       <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_alarm_pm25">
+        <input type="number" id="lhp-set-purifier_alarm_pm25" min="10" max="2000" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_alarm_pm25">
         <span class="add-on">&micro;g/m&sup3;</span>
       </div>
-      <span class="help-block">PM2.5 over the air before the job that starts it whatever the energy.</span>
+      <span class="help-block">If the fine dust (PM2.5) rises this far above what it was before the job, the purifier starts at once, however little the laser has burned. Allowed: 10 to 2000.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Bearable PM2.5</label>
+    <label class="control-label" for="lhp-set-purifier_pm25_margin">Bearable PM2.5</label>
     <div class="controls">
       <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_pm25_margin">
+        <input type="number" id="lhp-set-purifier_pm25_margin" min="1" max="500" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_pm25_margin">
         <span class="add-on">&micro;g/m&sup3;</span>
       </div>
-      <span class="help-block">Over the air before the job: the run-on stops once two readings in a row are under this (and under the formaldehyde margin).</span>
+      <span class="help-block">How far above the air before the job the fine dust may stay: the run-on stops once two readings in a row are under this (and under the formaldehyde margin). Allowed: 1 to 500.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Bearable formaldehyde</label>
+    <label class="control-label" for="lhp-set-purifier_hcho_margin">Bearable formaldehyde</label>
     <div class="controls">
       <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_hcho_margin">
+        <input type="number" id="lhp-set-purifier_hcho_margin" min="1" max="500" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_hcho_margin">
         <span class="add-on">&micro;g/m&sup3;</span>
       </div>
-      <span class="help-block">Over the air before the job.</span>
+      <span class="help-block">The same, for formaldehyde. Allowed: 1 to 500.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Run-on at least</label>
+    <label class="control-label" for="lhp-set-purifier_runon_min_s">Run-on at least</label>
     <div class="controls">
       <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_runon_min_s">
+        <input type="number" id="lhp-set-purifier_runon_min_s" min="0" max="1800" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_runon_min_s">
         <span class="add-on">s</span>
       </div>
-      <span class="help-block">After the last burn.</span>
+      <span class="help-block">After the last burn. Allowed: 0 to 1800 s.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Run-on at most</label>
+    <label class="control-label" for="lhp-set-purifier_runon_max_s">Run-on at most</label>
     <div class="controls">
       <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_runon_max_s">
+        <input type="number" id="lhp-set-purifier_runon_max_s" min="30" max="3600" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_runon_max_s">
         <span class="add-on">s</span>
       </div>
-      <span class="help-block">After the last burn, whatever the sensor says: the filter is precious.</span>
+      <span class="help-block">After the last burn, whatever the sensor says: the filter is precious. Not less than the least run-on. Allowed: 30 to 3600 s.</span>
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Smoke decay time</label>
+    <label class="control-label" for="lhp-set-purifier_tau_s">Smoke decay time</label>
     <div class="controls">
       <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_tau_s">
+        <input type="number" id="lhp-set-purifier_tau_s" min="10" max="7200" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.purifier_tau_s">
         <span class="add-on">s</span>
       </div>
-      <span class="help-block">Learnt from each run-on (how fast the smoke falls with the purifier on). Used for the timer when the sensor is quiet. Leave empty to learn it again.</span>
-    </div>
-  </div>
-
-  <h4>Head camera and close-ups (10W)</h4>
-  <div class="control-group">
-    <label class="control-label">Overview photo from</label>
-    <div class="controls">
-      <div class="input-prepend input-append"><span class="add-on">X</span><input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.headcam_x"><span class="add-on">Y</span><input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.headcam_y"><span class="add-on">Z</span><input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.headcam_z"><span class="add-on">mm</span></div>
-      <span class="help-block">Where the head takes the whole-bed photo the close-up box is drawn on. Z 200 or higher (it moves up first).</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Photo quality</label>
-    <div class="controls">
-      <input type="number" step="1" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.headcam_quality">
-      <span class="help-block">The touchscreen's photoQuality: 8 takes about 4 s a photo and is as sharp for the close-up as 1 (12 s).</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Photo time, s</label>
-    <div class="controls">
-      <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.closeup_capture_s">
-      <span class="help-block">How long one photo takes, for the time estimates.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Most tiles</label>
-    <div class="controls">
-      <input type="number" step="1" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.closeup_max_tiles">
-      <span class="help-block">A close-up needing more photos than this is refused: draw a smaller box or stand further off.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Touchscreen address</label>
-    <div class="controls">
-      <input type="text" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.headcam_url">
-      <span class="help-block">The Snapmaker touchscreen's HTTP server, for example
-        <code>http://192.168.1.60:8080</code>. The 10W's camera reaches only the touchscreen. Empty: off.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Stand-off</label>
-    <div class="controls">
-      <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_standoff">
-        <span class="add-on">mm</span>
-      </div>
-      <span class="help-block">How high the head goes above the object's top for a close-up. It must be a height the camera calibration covers: the Camera tab shows that range beside its Stand-off field and offers to change this setting when it is outside. A calibration from the A4 board covers about 40 mm and up; one from the large board or the two Letter sheets starts at 80 mm.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Close-up resolution</label>
-    <div class="controls">
-      <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_dpm">
-        <span class="add-on">px/mm</span>
-      </div>
-      <span class="help-block">Of the image LightBurn gets (the close-up camera). 15 matches the camera at Z50; LightBurn took up to 20.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Tile overlap</label>
-    <div class="controls">
-      <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_overlap">
-        <span class="add-on"></span>
-      </div>
-      <span class="help-block">Fraction (0.1 to 0.5) neighbouring photos share.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Head shadow band</label>
-    <div class="controls">
-      <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_shadow_frac">
-        <span class="add-on"></span>
-      </div>
-      <span class="help-block">The least share of each photo's right side treated as the head's shadow when photos are blended (0.4 = 40 %); each photo's own shadow widens it. The tile plan uses the shadow measured on this machine at night in room light (2026-11-21): in daylight or under other lamps it may differ.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Hood clearance</label>
-    <div class="controls">
-      <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_min_clearance">
-        <span class="add-on">mm</span>
-      </div>
-      <span class="help-block">The least gap allowed between the 10W's hood and the tallest thing under the module.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Module margin</label>
-    <div class="controls">
-      <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_hood_radius">
-        <span class="add-on">mm</span>
-      </div>
-      <span class="help-block">Added all round the 10W's outline (from Snapmaker's CAD: 74 mm to the camera side of the beam, 40 to the other, 37 front and back) for the dashed area on the tab.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Approach</label>
-    <div class="controls">
-      <div class="input-append">
-        <input type="number" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_approach_mm">
-        <span class="add-on">mm</span>
-      </div>
-      <span class="help-block">Every photo position is reached from -X, -Y by this much (the X axis has about 0.4 mm of backlash).</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <div class="controls">
-      <label class="checkbox">
-        <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.closeup_fresh_overview">
-        Take a fresh overview at the start of every close-up
-      </label>
-      <span class="help-block">So the close-up is built on the bed as it is now. About 20 s longer.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <div class="controls">
-      <label class="checkbox">
-        <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.burn_closeup_after">
-        Take a close-up of the burned area after each LightBurn burn
-      </label>
-      <span class="help-block">Once a flat burn has finished and the bridge has been idle for 10 s, the 10W photographs the burned area (plus 5 mm round it) and keeps it in Recent burns on the Burn tab. It disarms the laser, as any close-up does.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Close-up base</label>
-    <div class="controls">
-      <select class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.closeup_base">
-        <option value="headcam">10W head camera overview (from X232 Y178 Z290)</option>
-        <option value="usb">Fixed USB bed camera</option>
-      </select>
-      <span class="help-block">The whole-bed picture the sharp close-up tiles are blended over. The tiles always come from the 10W. The USB bed camera needs its own calibration first (the <code>bedcam_calibrate</code> command, see the README).</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Bed camera snapshot</label>
-    <div class="controls">
-      <input type="text" class="input-xxlarge" data-bind="value: settings.plugins.laserheightprobe.bedcam_url">
-      <span class="help-block">A JPEG snapshot URL, for example go2rtc's <code>http://octopi.local:1984/api/frame.jpeg?src=bed_cam</code>.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label">Bed camera park</label>
-    <div class="controls">
-      <div class="input-prepend input-append">
-        <span class="add-on">X</span>
-        <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.bedcam_park_x">
-        <span class="add-on">Y</span>
-        <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.bedcam_park_y">
-        <span class="add-on">Z</span>
-        <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.bedcam_park_z">
-        <span class="add-on">mm</span>
-      </div>
-      <span class="help-block">Where the head waits for the bed camera's photo: out of its view, with the bed at the Y the camera was calibrated at (the bed moves in Y under it). Y must match the calibration. Z 200 or higher. Refused with the rotary fitted.</span>
+      <span class="help-block">Learnt from each run-on (how fast the smoke falls with the purifier on). Used for the timer when the sensor is quiet. Leave empty to learn it again. Allowed: 10 to 7200 s. Empty: not set.</span>
     </div>
   </div>
 
   <h4>3D printing: the bed mesh</h4>
   <div class="control-group">
-    <label class="control-label">When a print starts</label>
+    <label class="control-label" for="lhp-set-mesh_guard">When a print starts</label>
     <div class="controls">
-      <select class="input-xxlarge" data-bind="value: settings.plugins.laserheightprobe.mesh_guard">
+      <select id="lhp-set-mesh_guard" class="input-xxlarge" data-bind="value: settings.plugins.laserheightprobe.mesh_guard">
         <option value="hold">Hold: cancel the print if the bed mesh cannot be right</option>
         <option value="warn">Warn only, and print</option>
         <option value="off">Off: do not look at the mesh</option>
@@ -556,25 +793,25 @@
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Mesh for the bed temperature</label>
+    <label class="control-label" for="lhp-set-mesh_auto">Mesh for the bed temperature</label>
     <div class="controls">
-      <select class="input-xxlarge" data-bind="value: settings.plugins.laserheightprobe.mesh_auto">
+      <select id="lhp-set-mesh_auto" class="input-xxlarge" data-bind="value: settings.plugins.laserheightprobe.mesh_auto">
         <option value="off">Off: leave the printer's mesh alone</option>
         <option value="ask">Ask: cancel the print and say which stored mesh fits</option>
         <option value="load">Load: put the stored mesh back by itself, then print</option>
       </select>
       <div class="input-prepend input-append">
         <span class="add-on">within</span>
-        <input type="number" step="1" min="0" max="50" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.mesh_temp_window">
+        <input type="number" id="lhp-set-mesh_temp_window" min="0" max="50" step="any" class="input-mini" aria-label="How far a stored mesh's bed temperature may be from the print's, in C" data-bind="value: settings.plugins.laserheightprobe.mesh_temp_window">
         <span class="add-on">C</span>
       </div>
-      <span class="help-block">At a print's start, the stored mesh (Printing page) with the same plate label as the one last saved or put back, and the bed temperature nearest to the job's, is compared with the printer's mesh. Off by default: a mesh put back onto a refitted head has not been checked on enough machines. "Load" writes to the printer's mesh without asking, with the job held, and cancels the print if the mesh does not read back.</span>
+      <span class="help-block">At a print's start, the stored mesh (Printing page) with the same plate label as the one last saved or put back, and the bed temperature nearest to the job's, is compared with the printer's mesh. Off by default: a mesh put back onto a refitted head has not been checked on enough machines. "Load" writes to the printer's mesh without asking, with the job held, and cancels the print if the mesh does not read back. Allowed for "within": 0 to 50 C.</span>
     </div>
   </div>
   <div class="control-group">
     <div class="controls">
       <label class="checkbox">
-        <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.mesh_restore_save">
+        <input type="checkbox" id="lhp-set-mesh_restore_save" data-bind="checked: settings.plugins.laserheightprobe.mesh_restore_save">
         Save to the printer's flash (M500) after a stored mesh is put back
       </label>
       <span class="help-block">Off: the mesh is in the printer's memory only, and a power cycle brings the old one back (the guard then stops the next print). On: M500 also saves every other setting the printer holds in memory at that moment.</span>
@@ -583,7 +820,7 @@
   <div class="control-group">
     <div class="controls">
       <label class="checkbox">
-        <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.block_harmful_gcode">
+        <input type="checkbox" id="lhp-set-block_harmful_gcode" data-bind="checked: settings.plugins.laserheightprobe.block_harmful_gcode">
         Stop G-code that is harmful on this firmware
       </label>
       <span class="help-block">With the print head fitted (or the head not known yet), these lines from a job or the terminal are not sent, and a message says why: <code>M420</code> with a fade height (<code>Z</code> above 0) or <code>C</code> (the word is cut out, the rest of the line is sent), <code>G29</code> without <code>W</code>, <code>G1029 W</code>, <code>G27</code>. The Snapmaker's mesh values are absolute heights, which these commands treat as small corrections, and two of them move to places that are not safe on this machine.</span>

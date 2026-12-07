@@ -311,10 +311,11 @@ def test_a_map_is_checked_against_the_module_gap_when_it_is_made_and_when_it_is_
     assert any("dips up to" in w for w in built["warnings"])
     assert not any("Set the laser's focus gap" in w for w in built["warnings"])      # module_gap is the gap
     assert built["focus_gap"] == 10.0
-    p._settings.values["map_focus_gap"] = 1.5                # the smaller of the two, when both are set
+    p._settings.values["module_gap"] = 1.5                   # a nozzle fitted since: the one Module gap setting
     del rig.machine.sent[:]
     with pytest.raises(ValueError, match="the height map was not loaded: .*it could touch"):
         p._api_map_load({})
     assert not any(c.startswith(("M421", "G1029", "M420 S1")) for c in rig.machine.sent)
-    p._settings.values["map_focus_gap"] = None
+    p._settings.values["module_gap"] = 10.0
+    p._settings.values["map_focus_gap"] = 1.5                # the old, separate setting is not read any more
     assert p._api_map_load({})["ok"]
