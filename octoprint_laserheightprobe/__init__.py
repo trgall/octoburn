@@ -426,11 +426,56 @@ class LaserHeightProbePlugin(
     def get_settings_defaults(self):
         return dict(DEFAULTS)
 
+    # 2: bridge_backlash_x's default went from 0.52 mm (the value measured on the machine the
+    #    bridge was written on) to 0 (off until measured). See on_settings_migrate.
+    SETTINGS_VERSION = 2
+    BACKLASH_X_BEFORE = 0.52                  # the default of settings version 1
+
     def get_settings_version(self):
-        return 1
+        return self.SETTINGS_VERSION
+
+    def on_settings_migrate(self, target, current):
+        """OctoPrint stores only the settings that differ from the defaults, so a changed default
+        changes every install that never set that value. Called once, at the first start with a
+        newer settings version (current: the stored one; None on a new install, which has
+        nothing to keep and gets the defaults as they are now).
+
+        From 1: an install that never set bridge_backlash_x has been burning with 0.52 mm of X
+        backlash compensation. It keeps that (written into its settings now) and is told once,
+        in the log. Left alone: a value that is stored, and an install that already holds a
+        setting which only exists since the default became 0 (auto_home): that one has been
+        running with 0, and 0.52 would be a change."""
+        if current is None or current >= 2:
+            return
+        try:
+            self._migrate_backlash()
+        except Exception:                                    # noqa: BLE001 - a start-up must not fail on this
+            self._logger.exception("could not carry the X backlash setting over: check bridge_backlash_x in the "
+                                   "settings (its default changed from %.2f mm to 0)" % self.BACKLASH_X_BEFORE)
+
+    def _migrate_backlash(self):
+        stored = lambda key: self._settings.get([key], incl_defaults=False)      # noqa: E731
+        if stored("bridge_backlash_x") is not None:
+            return
+        if stored("auto_home") is not None:
+            self._log_line("Settings updated: X backlash compensation (bridge_backlash_x) is not set and stays at "
+                           "its default, 0 mm.")
+            return
+        self._settings.set(["bridge_backlash_x"], self.BACKLASH_X_BEFORE)
+        self._logger.warning(
+            "Settings updated: the default X backlash compensation changed from %.2f mm to 0 (it was one machine's "
+            "measured value). This install had been using %.2f mm and keeps it: bridge_backlash_x is now set to "
+            "%.2f in the settings. Measure your own machine's backlash and set it there (0 if it has none), then "
+            "set the bridge mode again.", self.BACKLASH_X_BEFORE, self.BACKLASH_X_BEFORE, self.BACKLASH_X_BEFORE)
+        self._log.append("%s  Settings updated: X backlash compensation kept at %.2f mm, the old default this "
+                         "install had been using. It was one machine's measured value: measure yours and set "
+                         "bridge_backlash_x (0 if it has none)." % (time.strftime("%H:%M:%S"), self.BACKLASH_X_BEFORE))
 
     def on_settings_save(self, data):
-        """Check the settings before they are saved, not after."""
+        """Check the settings before they are saved, not after. A save that is refused changes
+        nothing of the plugin's settings, and says so in the page: OctoPrint itself only logs the
+        exception and answers the save as if it had worked (its settings API catches whatever a
+        plugin's on_settings_save raises), so the dialog would close without a word."""
         merged = self._config()
         merged.update(dict((k, v) for k, v in (data or {}).items() if k in DEFAULTS))
         try:
@@ -438,8 +483,18 @@ class LaserHeightProbePlugin(
             routine_config(merged, require_heights=False)
         except SettingsError as exception:
             self._logger.warning("refused a settings save: %s", exception)
+            message = ("The OctoBurn settings were NOT saved: %s. Nothing in OctoBurn's settings was changed: "
+                       "open the settings again, correct that value and save." % str(exception).rstrip("."))
+            self._settings_refused = dict(time=time.time(), message=message)
+            self._log_line(message)
+            try:
+                self._plugin_manager.send_plugin_message(self._identifier, dict(
+                    type="refused", title="OctoBurn settings not saved", message=message))
+            except Exception:                                # noqa: BLE001 - the refusal itself must still be raised
+                self._logger.exception("could not tell the page that the settings were not saved")
             raise ValueError(str(exception))
         octoprint.plugin.SettingsPlugin.on_settings_save(self, data)
+        self._settings_refused = None
         self._air_reconfigure()
 
     def get_settings_restricted_paths(self):
@@ -4902,6 +4957,7 @@ class LaserHeightProbePlugin(
             log=list(self._log),
             error=self._last_error,
             settings_error=settings_error,
+            settings_refused=getattr(self, "_settings_refused", None),     # the last save, if it was refused
             heights=dict(safe_z=raw.get("safe_z"), z_floor=raw.get("z_floor"), missing=missing),
             tap_test=bool(raw.get("tap_test")),
             points=raw.get("points") or "",

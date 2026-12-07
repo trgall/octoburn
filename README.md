@@ -1121,6 +1121,21 @@ The buttons are refused while a job runs.
 
 ## Settings
 
+A save with a value that is not safe to use is refused as a whole: nothing in OctoBurn's
+settings changes, and a pop-up and the activity log say which value and why ("The OctoBurn
+settings were NOT saved: ..."). OctoPrint's own dialog closes as if the save had worked, so
+look for that message.
+
+**Updating from a version whose X backlash default was 0.52 mm.** `bridge_backlash_x` (X
+backlash, under LightBurn bridge) used to default to 0.52 mm, the value measured on the machine
+the bridge was written on. The default is now 0: no correction until you have measured your
+own machine. An install that never set the value has been burning with 0.52 mm, so on its
+first start with this version the plugin writes 0.52 into its settings and says so once in
+OctoPrint's log and in the activity log. Nothing changes until you change it: measure your
+machine's backlash with split-line burns, set the value (0 if it has none), and set the bridge
+mode again. An install that already holds a value, or already uses a setting that only exists
+since the default changed (`auto_home`), is left as it is.
+
 | Setting | Default | Meaning |
 |---|---|---|
 | ESP base URL | `http://laserprobe.local` | The probe board's ESPHome web server |
