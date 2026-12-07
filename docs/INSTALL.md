@@ -102,11 +102,11 @@ Nothing moves after an install. The LightBurn link is switched off until you tur
 Scroll to the foot of the OctoBurn tab. This fork prints a line there:
 
 ```
-OctoBurn fork build 2026.12.07.1
+OctoBurn fork build 2026.12.07.2
 ```
 
 The number is the day the build was made and a counter within that day. OctoPrint's Plugin Manager
-shows the same build as version `0.1.0+fork.20261207.1`.
+shows the same build as a version, here `0.1.0+fork.20261207.2`.
 
 - **No such line, and the version is a plain `0.1.0`:** you have the original project's build, or a
   build of this fork from before 7 December 2026. Install again from the address above.
@@ -126,12 +126,13 @@ off or change its port. A restart has side effects:
   the head until a mode is set again.
 - **The printer's position is no longer trusted** until it has been homed. If the setting **Home by
   itself after connecting, and to clear a work origin** is on, **the head moves by itself after
-  the restart**: Z up, then X and Y to the home corner. It only does that with a laser fitted, the
-  door not open, the rotary unplugged and nothing running. The setting is off unless you turned it
-  on.
+  the restart**: Z up, then X and Y to the home corner. It only does that with the LightBurn link
+  on, a laser fitted, the door read and not open, the rotary unplugged, no mode set and nothing
+  running. The setting is off unless you turned it on.
 - If **Set the mode by itself** is on (it is by default), Flat or Rotary mode comes back by itself
-  once the printer has been homed. The laser stays disarmed. In builds that have the "What is on
-  the bed" box on the Burn pane, a mode you switched **Off** stays off across a restart.
+  once the printer has been homed. The laser stays disarmed. If you pressed **Off** on the Burn
+  pane, that is kept across a restart: nothing sets a mode, or homes, by itself until you press a
+  mode button.
 - The **tap test** for the probe must be done again.
 - Settings, calibrations, stored meshes and results are kept.
 
@@ -232,7 +233,7 @@ USB cable to the printer. This link is called the bridge.
 2. Tick **Answer as a GRBL laser for LightBurn**.
 3. **TCP port**: leave 2323 unless something else uses it.
 4. **Allowed addresses**: the IPv4 address of the computer LightBurn runs on, after `127.0.0.1`,
-   separated by a comma. For example `127.0.0.1, 192.168.1.50`. Names do not work here, only
+   separated by a comma. For example `127.0.0.1, 192.168.0.50`. Names do not work here, only
    numbers. If OctoPrint runs in Docker with its port passed through a proxy, every connection can
    appear to come from one gateway address: then this list cannot tell computers apart, and the
    firewall has to.
@@ -266,6 +267,8 @@ Make one device for each laser and each kind of work you use. For flat work with
    This line is the job marker. It tells OctoBurn which laser and mode a job is meant for. A burn
    from a device without it is refused. `dia=` is the object's diameter and must match the rotary
    measurement. Do not add homing, origin or Z lines: OctoBurn does the focus and the origin.
+8. For the two rotary devices, switch LightBurn's rotary on in that device; leave it off for the
+   flat ones.
 
 Connect the device. In OctoPrint, the status strip's **LightBurn** chip turns to **Connected**, and
 the Activity log has a line "LightBurn connected from ...".
