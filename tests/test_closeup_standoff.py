@@ -30,22 +30,23 @@ def refusal(z_range, h, standoff, **change):
 def test_a_stand_off_below_what_the_calibration_covers_says_what_to_set_it_to():
     assert refusal((80.0, 330.0), 0.0, 50.0) == (
         "the camera is calibrated for the head from Z80 to Z330, and this close-up would put it at Z50 "
-        "(Stand-off 50 mm above the bed): set Stand-off to 80 mm or more "
+        "(Stand-off 50): set Stand-off to 80 mm or more "
         "(Camera tab, or Settings > OctoBurn > Head camera and close-ups)")
     # over an object the head is that much higher already
-    assert "above an object 20 mm high): set Stand-off to 60 mm or more" in refusal((80.0, 330.0), 20.0, 50.0)
+    assert "at Z70 (Stand-off 50 + the object's 20 mm): set Stand-off to 60 mm or more" in refusal((80.0, 330.0), 20.0, 50.0)
     # and with the bed reference 2 mm higher than at the calibration, 2 mm less still
-    assert "set Stand-off to 58 mm or more" in refusal((80.0, 330.0), 20.0, 50.0, d_bed=2.0)
+    assert ("at Z72 (Stand-off 50 + the object's 20 mm + 2 mm for what is on the bed): set Stand-off to 58 mm or more"
+            in refusal((80.0, 330.0), 20.0, 50.0, d_bed=2.0))
 
 
 def test_a_stand_off_above_what_the_calibration_covers_says_how_far_down_to_bring_it():
-    assert "would put it at Z190 (Stand-off 150 mm above an object 40 mm high): set Stand-off to 80 mm or less" \
+    assert "would put it at Z190 (Stand-off 150 + the object's 40 mm): set Stand-off to 80 mm or less" \
         in refusal((40.0, 120.0), 40.0, 150.0)
 
 
 def test_a_calibration_no_stand_off_can_reach_says_so():
     assert refusal((200.0, 330.0), 0.0, 50.0).endswith(
-        "(Stand-off 50 mm above the bed): no Stand-off from 35 to 150 mm fits this height with this calibration")
+        "(Stand-off 50): no Stand-off from 35 to 150 mm fits this height with this calibration")
 
 
 def test_the_stand_offs_a_calibration_covers_are_whole_millimetres_inside_the_settings_limits():
@@ -85,3 +86,23 @@ def test_with_no_calibration_there_is_nothing_to_say_and_the_default_is_what_it_
     p, rig, screen = ready(module, tmp_path, model=False)
     assert p._status()["closeup"]["standoff"] is None
     assert config.DEFAULTS["closeup_standoff"] == 50.0
+
+
+def test_the_page_and_the_settings_help_call_the_stand_off_the_head_z_the_plan_uses():
+    import os
+    import re
+    from test_closeup_plan import cam, ctx
+    model = cam()
+    model.z_range = None
+    assert cp.plan(BOX, 0.0, 50.0, ctx(), model)["head_z"] == 50.0                  # over the bare bed: the head is AT the stand-off
+    assert cp.plan(BOX, 20.0, 50.0, ctx(), model)["head_z"] == 70.0                 # over an object: raised by its height
+    root = os.path.join(os.path.dirname(__file__), os.pardir, "octoprint_laserheightprobe")
+    js = open(os.path.join(root, "static", "js", "laserheightprobe.js")).read()
+    page = open(os.path.join(root, "templates", "laserheightprobe_settings.jinja2")).read()
+    help_text = re.search(r'closeup_standoff">.*?<span class="help-block">(.*?)</span>', page, re.S).group(1)
+    assert "The head's Z (as OctoPrint shows it) for a close-up of the bare bed" in help_text
+    assert "above the object's top" not in help_text
+    for name in ("closeupStandoffHint", "closeupStandoffWarning"):
+        body = js[js.index("self.%s = " % name):]
+        body = body[:body.index("});")]
+        assert "mm above the bed" not in body and "covers a Stand-off of" in body, name

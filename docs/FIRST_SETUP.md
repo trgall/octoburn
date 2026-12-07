@@ -348,17 +348,18 @@ large board or the two Letter sheets (step 12) instead: their photos stop at Z80
 
 ### Step 8. Put the Stand-off inside the calibrated range
 
-A close-up is taken with the head a set height over the work: the **Stand-off** (a setting, 50 by
-default; the Camera pane has a field to override it once). A calibration covers only the head
+A close-up is taken with the head at a set Z: the **Stand-off** (a setting, 50 by default; the
+Camera pane has a field to override it once). It is the head's Z for a close-up of the bare bed;
+over an object the head goes up by the object's height. A calibration covers only the head
 heights its photos were taken from, and a close-up outside them is refused. On one machine the
 A4 board was not found below Z60, so its calibration started at 60 and every close-up at 50 was
 refused.
 
 **You should see** on the Camera pane, beside the Stand-off field: "The camera calibration covers
-... to ... mm above the bed."
+a Stand-off of ... to ... mm."
 
 **If it differs:** an orange line says "The Stand-off setting is 50 mm, but the camera calibration
-in use covers ... to ... mm above the bed: close-ups are refused until the setting is changed.",
+in use covers a Stand-off of ... to ... mm: close-ups are refused until the setting is changed.",
 with a button **Set Stand-off to ... mm**. Press it. Nothing changes the setting without that
 button.
 

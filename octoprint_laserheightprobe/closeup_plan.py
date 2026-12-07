@@ -105,6 +105,19 @@ def _spread(lo, hi, size, step):
 STANDOFF_WHERE = "Camera tab, or Settings > OctoBurn > Head camera and close-ups"
 
 
+def head_z_parts(standoff, h, d_bed):
+    """What a close-up's head Z is made of, in words: the Stand-off is the head's Z over the bed
+    the camera was calibrated on (normally the bare bed), and the head goes up by the object's
+    height and by how far the bed has risen since (something fitted on it)."""
+    words = "Stand-off %g" % standoff
+    if h:
+        words += " + the object's %g mm" % h
+    if abs(d_bed) >= 0.05:
+        words += " %s %g mm for %s" % ("+" if d_bed > 0 else "-", abs(round(d_bed, 1)),
+                                       "what is on the bed" if d_bed > 0 else "a bed lower than at the camera calibration")
+    return words
+
+
 def standoff_span(z_range, h, d_bed, limits):
     """(lo, hi) in whole mm: the stand-offs that keep the head inside the heights the camera was
     calibrated at (z_range) over an object h high, and inside the setting's own limits. None when
@@ -160,8 +173,7 @@ def plan(box_lb, h, standoff, ctx, model):
         # the large board or the two sheets covers, and "outside (80..330)" left the owner guessing
         span = standoff_span(model.z_range, h, d_bed, ctx["standoff_range"])
         text = ("the camera is calibrated for the head from Z%.0f to Z%.0f, and this close-up would put it at Z%.0f "
-                "(Stand-off %g mm above %s)" % (model.z_range[0], model.z_range[1], head_z, standoff,
-                                                "the bed" if h == 0 else "an object %g mm high" % h))
+                "(%s)" % (model.z_range[0], model.z_range[1], head_z, head_z_parts(standoff, h, d_bed)))
         if span is None:
             raise ValueError("%s: no Stand-off from %g to %g mm fits this height with this calibration"
                              % ((text,) + tuple(ctx["standoff_range"])))

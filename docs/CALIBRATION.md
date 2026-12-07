@@ -261,17 +261,19 @@ calibration is kept."
 
 ## The Stand-off setting
 
-A close-up is taken with the head a set height over the top of the work: the **Stand-off**. It is
+A close-up is taken with the head at a set Z: the **Stand-off**, the head's Z (as OctoPrint shows
+it) for a close-up of the bare bed. Over an object, or with something fitted on the bed, the head
+goes up by that height. It is a head height, not the distance from the camera to the work. It is
 a setting (Settings, OctoBurn, Head camera and close-ups; 35 to 150, default 50), and the Camera
 pane has a field to override it for one close-up.
 
 The Stand-off must be inside the head heights the calibration covers. The Camera pane says what
-those allow: "The camera calibration covers ... to ... mm above the bed." When the setting is
+those allow: "The camera calibration covers a Stand-off of ... to ... mm." When the setting is
 outside, an orange line appears on the Camera pane and at the top of the calibration card, for
 example:
 
-> The Stand-off setting is 50 mm, but the camera calibration in use covers 60 to 150 mm above the
-> bed: close-ups are refused until the setting is changed.
+> The Stand-off setting is 50 mm, but the camera calibration in use covers a Stand-off of 60 to
+> 150 mm: close-ups are refused until the setting is changed.
 
 Press **Set Stand-off to ... mm** beside it. It sets the nearest value that works. Nothing changes
 the setting without that button. Higher is safer for tall work and covers more in one photo; lower

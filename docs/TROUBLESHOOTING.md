@@ -226,8 +226,8 @@ burns and OctoBurn's own routines are.
 
 | Message | Cause | What to do |
 |---|---|---|
-| Orange line: "The Stand-off setting is ... mm, but the camera calibration in use covers ... to ... mm above the bed: close-ups are refused until the setting is changed." | The **Stand-off** is outside the heights the calibration was photographed from. The usual case: Stand-off 50 mm after a calibration with the large board or the two Letter sheets, which starts at 80 mm | Press **Set Stand-off to ... mm** beside the line |
-| "the camera is calibrated for the head from Z... to Z..., and this close-up would put it at Z... (Stand-off ... mm above ...): set Stand-off to ... mm or more (...)" | The same, said when a close-up was tried | Set the Stand-off as it says |
+| Orange line: "The Stand-off setting is ... mm, but the camera calibration in use covers a Stand-off of ... to ... mm: close-ups are refused until the setting is changed." | The **Stand-off** is outside the heights the calibration was photographed from. The usual case: Stand-off 50 mm after a calibration with the large board or the two Letter sheets, which starts at 80 mm | Press **Set Stand-off to ... mm** beside the line |
+| "the camera is calibrated for the head from Z... to Z..., and this close-up would put it at Z... (Stand-off ... + the object's ... mm): set Stand-off to ... mm or more (...)" | The same, said when a close-up was tried | Set the Stand-off as it says |
 | "...: no Stand-off from ... to ... mm fits this height with this calibration" | No Stand-off the setting allows puts the head inside the heights the calibration covers, for an object this tall | Calibrate with a board that is photographed from the heights you work at |
 | "The Stand-off setting cannot reach the heights the camera calibration in use covers: close-ups are refused. ..." | The same, for flat work | The same |
 | "the 10W's hood would be ... mm above the object (minimum clearance ... mm): ..." | The module would come too close to the height you typed | Raise the Stand-off, or correct the height |

@@ -1123,8 +1123,8 @@ through the whole calibration for a user: choosing a board, each row of the resu
 message the solve can give, and when to calibrate again.
 
 A calibration covers the head heights its board was photographed from, and a close-up outside
-them is refused. The **Stand-off** setting (how high the head goes above the work for a close-up,
-default 50 mm) must therefore be inside that range: a calibration from the large board or the two
+them is refused. The **Stand-off** setting (the head's Z for a close-up of the bare bed, raised by
+the object's height over an object; default 50 mm) must therefore be inside that range: a calibration from the large board or the two
 Letter sheets starts at Z80. The Camera pane shows the range beside its Stand-off field; when the
 setting is outside it, the pane and the calibration card say so and offer a button that sets it to
 the nearest height that works (nothing changes it without that button), and the refusal itself

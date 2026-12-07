@@ -139,7 +139,9 @@ DEFAULTS = dict(
     headcam_z=290.0,
     headcam_quality=8,
     # Close-up camera (closeup_plan.py, compositor.py). The camera is sharp from about 40 to
-    # 60 mm above a surface (Tests B3-B5): stand-off is the head Z above the object's top.
+    # 60 mm above a surface (Tests B3-B5). Stand-off: the head's Z for a close-up of the bed the
+    # camera was calibrated on (the bare bed); the head goes up by the object's height and by what is
+    # fitted on the bed (closeup_plan.plan: head Z = stand-off + h + d_bed).
     closeup_standoff=50.0,
     closeup_overlap=0.25,
     closeup_min_clearance=10.0,     # the 10W hood's least gap over the object
