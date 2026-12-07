@@ -810,3 +810,371 @@ def test_a_disarm_ends_a_job_in_progress_in_an_alarm_and_leaves_an_idle_bridge_a
         pass
     c.t += 3600                                                # after its M2 and its last move: no job
     assert bridge.disarmed("disarmed") is False and bridge.error is None
+
+
+# -- the line worker survives a bad line (E06) ---------------------------------------------------
+
+def flat(armed=False, clock=None, **kw):
+    clock = clock or Clock()
+    return gb.FlatContext(20.5, laser_until=(clock.t + 900) if armed else None, clock=clock, **kw), clock
+
+
+def replies_after(session, written, data, count, timeout=5.0):
+    """Send bytes through the real worker thread and wait for `count` more replies."""
+    import time
+    before = len(written)
+    session.receive(data)
+    deadline = time.time() + timeout
+    while time.time() < deadline and len(written) < before + count:
+        time.sleep(0.01)
+    return [w.strip() for w in written[before:]]
+
+
+class Log(object):
+    def __init__(self):
+        self.exceptions, self.other = [], []
+
+    def exception(self, text, *args):
+        import sys
+        self.exceptions.append((text % args, sys.exc_info()[0]))
+
+    def info(self, text, *args):
+        self.other.append(text % args)
+
+    warning = info
+
+
+@pytest.mark.parametrize("line", [b"G1 X20 F0\n", b"G1 X20 F-600\n", b"G1 X20 S0 F0.0\n"])
+def test_a_feed_of_zero_or_less_is_refused_as_an_alarm_and_the_worker_keeps_answering(line):
+    ctx, clock = flat()
+    clock, sender, bridge, session, written = rig(ctx)
+    session.start()
+    try:
+        got = replies_after(session, written, b"G0 X10 Y10\n" + line, 2)
+        assert got[0] == "ok"
+        assert "error:" in got[1] and "feed rate" in got[1]
+        assert session.worker.is_alive()
+        assert bridge.state() == "Alarm"
+        assert "M410" in sender.urgent_lines and sender.lines[-1] == ("M5", False)
+        session.receive(b"\x18")                              # LightBurn's Stop clears it
+        got = replies_after(session, written, b"G0 X10 Y10\n", 1)
+        assert got == ["ok"] and bridge.state() != "Alarm"
+    finally:
+        session.close()
+
+
+def test_a_jog_with_a_feed_below_zero_is_refused():
+    ctx, clock = flat()
+    clock, sender, bridge, session, written = rig(ctx)
+    assert "error:" in session.handle("$J=G91G21 X10 F-800")
+    assert not any(l.startswith("G1") for l, c in sender.lines)
+
+
+def test_an_unexpected_error_in_a_line_stops_the_job_laser_off_and_the_worker_lives():
+    # Before: anything but a refusal ended the worker thread. Every later line then got no reply,
+    # "?" still said Run, and nothing reached the log.
+    ctx, clock = flat(armed=True)
+    log = Log()
+    clock, sender, bridge, session, written = rig(ctx)
+    session.log = log
+    session.start()
+    try:
+        got = replies_after(session, written, b"G0 X10 Y10\nM4\nG1 X20 S100 F600\n", 3)
+        assert got == ["ok", "ok", "ok"]
+        while bridge.pump():
+            pass
+        assert any(l.startswith("G1") and " S100 " in l for l, c in sender.lines)   # the beam is on
+
+        def boom(line):
+            raise RuntimeError("boom")
+        bridge.reader.feed_line = boom
+        sender.lines[:] = []
+        got = replies_after(session, written, b"G1 X30\n", 1)
+        assert len(got) == 1 and "error:" in got[0] and "internal error" in got[0] and "boom" in got[0]
+        assert session.worker.is_alive()
+        assert bridge.state() == "Alarm" and not bridge.queue
+        assert sender.urgent_lines[-1] == "M410" and ("M5", False) in sender.lines
+        assert len(log.exceptions) == 1 and log.exceptions[0][1] is RuntimeError   # with its traceback
+        del bridge.reader.feed_line
+        got = replies_after(session, written, b"G1 X40\n", 1)
+        assert "error:9" in got[0] and "alarm" in got[0]      # held until a reset
+        session.receive(b"\x18")
+        got = replies_after(session, written, b"G0 X10 Y10\n", 1)
+        assert got == ["ok"]
+    finally:
+        session.close()
+
+
+def test_an_error_while_raising_the_alarm_still_answers_the_line():
+    class Broken(object):
+        def gcode(self, line, still_current):
+            raise RuntimeError("first")
+
+        def fault(self, message):
+            raise RuntimeError("second")
+
+        def disconnect(self):
+            pass
+    written = []
+    session = gb.GrblSession(Broken(), written.append)
+    session.start()
+    try:
+        got = replies_after(session, written, b"G1 X1\nG1 X2\n", 2)
+        assert len(got) == 2 and all("error:" in g for g in got)
+        assert session.worker.is_alive()
+    finally:
+        session.close()
+
+
+# -- the plugin moved the head itself (E02) ------------------------------------------------------
+
+def sent_since(sender, mark):
+    return [l for l, c in sender.lines[mark:]]
+
+
+def axis_words(line):
+    return dict((k, float(v)) for k, v in re.findall(r"\b([XYZBSF])(-?[\d.]+)", line.split(";")[0]))
+
+
+def test_after_the_plugin_moves_the_head_lightburns_next_move_goes_up_before_it_goes_across():
+    # 2026-12-07 review: flat mode, focus Z37.7. LightBurn moves to X10 Y10; a red-dot reading leaves
+    # the head at machine (150, 150, Z170); LightBurn sends G0 X20 Y10. The bridge wrote the single
+    # line "G0 X25.600 Y15.700 Z37.700": one diagonal from Z170 down to focus height.
+    clock = Clock()
+    ctx = gb.FlatContext(37.7, offset_x=5.6, offset_y=5.7, laser_until=None, clock=clock)
+    clock, sender, bridge, session, written = rig(ctx)
+    sender.where = (15.6, 15.7, 37.7, 0.0)
+    feed(session, bridge, clock, [b"G90\nG0 X10 Y10\n"])
+    bridge.lock_out("measuring a height with the red dot")
+    sender.where = (150.0, 150.0, 170.0, 0.0)
+    bridge.lock_release()
+    assert bridge.locked is None
+    assert bridge.pos[:2] == pytest.approx((144.4, 144.3))     # LightBurn is told where the head is
+    mark = len(sender.lines)
+    assert [r for t, r in feed(session, bridge, clock, [b"G0 X20 Y10\n"])] == ["ok"]
+    out = sent_since(sender, mark)
+    assert out[0] == "M5" and out[1].startswith("G53")         # the preamble again
+    moves = [l for l in out if l.startswith("G0") or l.startswith("G1")]
+    first = axis_words(moves[0])
+    assert set(first) - {"F"} == {"Z"} and first["Z"] >= 170.0  # up (or staying up): no X, no Y
+    assert moves[1].startswith("G0 X25.600 Y15.700") and "Z" not in moves[1]
+    assert moves[2] == "G0 Z37.700 F600"
+    # X and Y change only while the head is as high as the plugin left it, never on the way down
+    x, y, z = 150.0, 150.0, 170.0
+    for line in moves:
+        w = axis_words(line)
+        if (w.get("X", x), w.get("Y", y)) != (x, y):
+            assert z >= 170.0 and w.get("Z", z) >= 170.0, line
+        x, y, z = w.get("X", x), w.get("Y", y), w.get("Z", z)
+    assert (x, y, z) == pytest.approx((25.6, 15.7, 37.7))
+
+
+def test_a_resync_alone_also_forgets_the_last_point():
+    clock = Clock()
+    ctx = gb.FlatContext(37.7, offset_x=5.6, offset_y=5.7, laser_until=None, clock=clock)
+    clock, sender, bridge, session, written = rig(ctx)
+    sender.where = (15.6, 15.7, 37.7, 0.0)
+    feed(session, bridge, clock, [b"G90\nG0 X10 Y10\n"])
+    sender.where = (232.0, 178.0, 290.0, 0.0)                  # the close-up's end, the head photo
+    bridge.resync()
+    mark = len(sender.lines)
+    feed(session, bridge, clock, [b"$J=G91G21 X5 F800\n"])     # a jog from where the head now is
+    out = sent_since(sender, mark)
+    moves = [l for l in out if l.startswith("G0") or l.startswith("G1")]
+    assert out[0] == "M5" and moves[0] == "G0 Z290.000 F1200"
+    assert moves[1].startswith("G0 X237.000 Y178.000") and "Z" not in moves[1]
+
+
+def test_the_lock_is_held_until_the_position_has_been_read_again():
+    clock = Clock()
+    ctx = gb.FlatContext(37.7, laser_until=None, clock=clock)
+    clock, sender, bridge, session, written = rig(ctx)
+    seen = []
+
+    def position():
+        seen.append(bridge.locked)                             # LightBurn is still refused meanwhile
+        return (100.0, 100.0, 200.0, 0.0)
+    sender.position = position
+    bridge.lock_out("taking close-up photos")
+    bridge.lock_release()
+    assert seen == ["taking close-up photos"] and bridge.locked is None and bridge.machine_z == 200.0
+
+    def broken():
+        raise RuntimeError("printer is not connected")
+    sender.position = broken
+    bridge.lock_out("taking close-up photos")
+    bridge.lock_release()                                      # never left locked
+    assert bridge.locked is None and bridge.machine_z is None  # unknown: the next move goes up high first
+    mark = len(sender.lines)
+    feed(session, bridge, clock, [b"G90\nG0 X20 Y10\n"])
+    moves = [l for l in sent_since(sender, mark) if l.startswith("G0")]
+    assert moves[0] == "G0 Z%.3f F1200" % rg.SAFE_HIGH
+
+
+def test_in_rotary_the_head_is_never_lowered_where_the_plugin_left_it():
+    ctx, clock = rotary(armed=False)
+    clock, sender, bridge, session, written = rig(ctx)
+    bridge.machine_z = 300.0
+    feed(session, bridge, clock, [b"G90\nG0 X50A10\n"])
+    bridge.lock_out("checking the rotary object with the red dot")
+    sender.where = (164.0, 240.0, 250.0, 0.0)                  # over the chuck end, high
+    bridge.lock_release()
+    mark = len(sender.lines)
+    feed(session, bridge, clock, [b"G0 X60A10\n"])
+    out = sent_since(sender, mark)
+    moves = [l for l in out if l.startswith("G0") or l.startswith("G1")]
+    assert out[0] == "M5"
+    first = axis_words(moves[0])
+    assert set(first) - {"F"} == {"Z"} and first["Z"] >= 250.0
+    assert "Z" not in moves[1] and "Y" in moves[1]             # across at that height, then down
+
+
+def test_a_resync_in_the_middle_of_a_burn_never_leaves_the_beam_on_for_the_hop():
+    # A job is streaming with the beam armed (M4, inline S). If the head is moved outside the bridge
+    # and the stream carries on, the hop back (up, across, down) must run with the laser off: M5
+    # before the first travel line, no powered line until the head is down again, then "M3 S0".
+    clock = Clock()
+    ctx = gb.FlatContext(37.7, offset_x=5.6, offset_y=5.7, laser_until=clock.t + 900, clock=clock)
+    clock, sender, bridge, session, written = rig(ctx)
+    sender.where = (15.6, 15.7, 37.7, 0.0)
+    replies = feed(session, bridge, clock, [b"G90\nM4\nG0 X10 Y10\nG1 X20 S200 F600\n"])
+    assert all(r == "ok" for t, r in replies)
+    assert bridge.emitter.armed
+    assert any(l.startswith("G1") and axis_words(l).get("S", 0) > 0 for l, c in sender.lines)
+    sender.where = (150.0, 150.0, 170.0, 0.0)
+    bridge.resync()
+    mark = len(sender.lines)
+    replies = feed(session, bridge, clock, [b"G1 X30 S200\nG1 X40 S200\n"])
+    assert all(r == "ok" for t, r in replies)
+    out = sent_since(sender, mark)
+    assert out[0] == "M5"                                      # beam off before anything moves
+    rearm = next(i for i, l in enumerate(out) if l.startswith("M3 S0"))
+    hop = [l for l in out[:rearm] if l.startswith("G0") or l.startswith("G1")]
+    assert [sorted(set(axis_words(l)) - {"F"}) for l in hop] == [["Z"], ["X", "Y"], ["Z"]]
+    assert all(l.startswith("G0") and "S" not in axis_words(l) for l in hop)   # travel only, no power word
+    assert axis_words(hop[0])["Z"] >= 170.0 and axis_words(hop[-1])["Z"] == pytest.approx(37.7)
+    burns_after = [l for l in out[rearm:] if l.startswith("G1") and axis_words(l).get("S", 0) > 0]
+    assert burns_after and all(axis_words(l)["Z"] == pytest.approx(37.7) for l in burns_after)
+    assert not any(l.startswith("G1") and axis_words(l).get("S", 0) > 0 for l in out[:rearm])
+
+
+def test_after_a_resync_only_the_target_is_checked_against_the_obstacles():
+    clock = Clock()
+    box = dict(box=[90.0, 0.0, 110.0, 20.0], name="a tape roll", top=50.0)
+    ctx = gb.FlatContext(37.7, laser_until=None, clock=clock, obstacles=[box])
+    clock, sender, bridge, session, written = rig(ctx)
+    sender.where = (10.0, 10.0, 37.7, 0.0)
+    feed(session, bridge, clock, [b"G90\nG0 X10 Y10\n"])
+    # at focus height a short straight move towards the roll is refused...
+    assert "error:" in feed(session, bridge, clock, [b"G1 X50 Y10 S0 F800\n"])[0][1]
+    bridge.reset()
+    feed(session, bridge, clock, [b"G90\nG0 X10 Y10\n"])
+    # ...and after the plugin has left the head high on the far side, a move there is not judged by
+    # the line from the old point (which crosses the roll), and one onto the roll is still refused
+    sender.where = (250.0, 10.0, 290.0, 0.0)
+    bridge.resync()
+    assert [r for t, r in feed(session, bridge, clock, [b"G1 X240 Y10 S0 F800\n"])] == ["ok"]
+    assert "error:" in feed(session, bridge, clock, [b"G1 X100 Y10 S0 F800\n"])[0][1]
+
+
+# -- a line that lost to a stop is never acted on (E05) ---------------------------------------------
+
+def test_a_line_taken_before_a_disconnect_or_stop_is_not_queued_after_it():
+    # The worker takes a line off its queue; the connection closes (or LightBurn's Stop arrives) and
+    # the bridge stops; the worker then hands that line over. It used to be queued after the stop: a
+    # move, a jog or a home going out with nobody connected, or in the session that replaced it.
+    ctx, clock = flat()
+    clock, sender, bridge, session, written = rig(ctx)
+    gen = session.gen
+    session.close()                                           # the disconnect: stop, laser off
+    mark = len(sender.lines)
+    for line in ("G0 X10 Y10", "$J=G91G21 X10 F800", "$H"):
+        with pytest.raises(gb.Reset):                         # dropped without a reply
+            session.handle(line, gen)
+    assert not bridge.queue and sender.lines[mark:] == []
+    # and for the backend alone
+    for call in (lambda: bridge.gcode("G0 X10 Y10", lambda: False),
+                 lambda: bridge.jog("G91G21 X10 F800", lambda: False),
+                 lambda: bridge.home(lambda: False)):
+        with pytest.raises(gb.Reset):
+            call()
+    assert not bridge.queue and sender.lines[mark:] == []
+
+
+# -- the arm ends with the connection (E12) -------------------------------------------------------
+
+def test_a_disconnect_withdraws_the_arm_and_the_next_session_cannot_burn_until_armed_again():
+    ctx, clock = flat(armed=True)
+    clock, sender, bridge, session, written = rig(ctx)
+    replies = feed(session, bridge, clock, [b"G90\nM4\nG0 X10 Y10\nG1 X20 S200 F600\n"])
+    assert all(r == "ok" for t, r in replies)
+    assert session.close() is True                            # says an arm was withdrawn
+    assert ctx.laser_until is None and not ctx.laser_armed()[0]
+    assert "M410" in sender.urgent_lines and sender.lines[-1] == ("M5", False)
+    again = gb.GrblSession(bridge, written.append)
+    mark = len(sender.lines)
+    replies = feed(again, bridge, clock, [b"G90\nM4\nG0 X10 Y10\nG1 X20 S200 F600\n"])
+    assert "not armed" in replies[-1][1] and "error:9" in replies[-1][1]
+    assert not any(l.startswith("G1") and axis_words(l).get("S", 0) > 0 for l in sent_since(sender, mark))
+    ctx.laser_until = clock.t + 900                           # armed again in OctoPrint
+    bridge.reset()
+    replies = feed(again, bridge, clock, [b"G90\nM4\nG0 X10 Y10\nG1 X20 S200 F600\n"])
+    assert all(r == "ok" for t, r in replies)
+
+
+def test_a_disconnect_with_no_arm_or_no_mode_changes_nothing_else():
+    clock, sender, bridge, session, written = rig()
+    assert session.close() is False                           # no mode: nothing to withdraw
+    ctx, clock = flat(armed=False)
+    clock, sender, bridge, session, written = rig(ctx)
+    assert session.close() is False and bridge.context is ctx  # the mode stays
+
+
+# -- small protocol and stale-state items (E19) -----------------------------------------------------
+
+@pytest.mark.parametrize("end", ["M2", "M02", "m2", "M2 ; end of job", " M2 (done)", "M5 M2"])
+def test_the_end_of_a_job_is_recognised_however_m2_is_written(end):
+    # Only the exact line "M2" used to end a job: after "M02" or "M2 ; end" the marker stayed open,
+    # so the next job's first burn rode on this job's arm check.
+    ctx, clock = rotary()
+    c, sender, bridge, session, written = rig(ctx)
+    for l in ("(lhp mode=rotary)", "G90", "M4", "G0 X50A10", "G1 X60S100F1200"):
+        assert session.handle(l) == "ok"
+    assert bridge.job is not None and bridge.job_armed
+    assert session.handle(end) == "ok"
+    assert bridge.job is None and not bridge.job_armed
+
+
+@pytest.mark.parametrize("line", ["M2002 T3 P1", "M20", "M21", "G1 X2 M3", "(lhp mode=rotary) ; M2", "G0 X1 (M2)"])
+def test_other_lines_are_not_taken_for_the_end_of_a_job(line):
+    assert not gb._JOB_END.search(gb._PARENS.sub(" ", line.split(";", 1)[0]))
+
+
+def test_a_marker_whose_diameter_is_not_a_number_counts_as_having_none():
+    # float("nan") compares false with everything, so "dia=nan" passed the check against the
+    # measured diameter and the burn went ahead with LightBurn's diameter unknown.
+    assert gb.job_marker("(lhp head=10W mode=rotary dia=78)")["dia"] == 78.0
+    for bad in ("nan", "NaN", "inf", "-inf", "wide"):
+        assert gb.job_marker("(lhp head=10W mode=rotary dia=%s)" % bad)["dia"] is None, bad
+    ctx, clock = rotary(module="10W")
+    clock, sender, bridge, session, written = rig(ctx)
+    replies = feed(session, bridge, clock, [b"(lhp head=10W mode=rotary dia=nan)\n" + JOB])
+    refused = [r for t, r in replies if r != "ok"]
+    assert refused and "add dia=78.0 to the Start GCode" in refused[0]
+    assert not any(re.search(r" S[1-9]", l) for l, c in sender.lines if l.startswith("G1"))
+
+
+def test_a_stop_forgets_that_the_fire_button_was_held():
+    clock = Clock()
+    ctx = gb.FlatContext(20.5, laser_until=None, clock=clock, module="10W")
+    clock, sender, bridge, session, written = rig(ctx)
+    bridge.set_pointer(dict(kind="spot", s_max=10, until=clock.t + 300))
+    feed(session, bridge, clock, [b"M3 S40\nG1 F1000\n"])     # LightBurn's Fire button, held
+    assert bridge.pointer_lit and "M3 S10" in [l for l, c in sender.lines]
+    session.receive(b"\x18")                                  # Stop: M5 goes out
+    assert not bridge.pointer_lit and sender.lines[-1] == ("M5", False)
+    bridge.set_pointer(dict(kind="spot", s_max=10, until=clock.t + 300))
+    feed(session, bridge, clock, [b"M3 S40\nG1 F1000\n"])
+    assert bridge.pointer_lit
+    bridge.set_context(ctx)                                   # a mode change stops too
+    assert not bridge.pointer_lit

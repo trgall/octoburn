@@ -424,7 +424,8 @@ Prove it before trusting it. For the 10W, swap the probe back, go to the light p
 dx, dy and lower: the pin should land on the dot. The 2W IR's beam is invisible and its number
 trusts Snapmaker's crosshair calibration, so burn a small + at H1 + (dx, dy) on tape over the dot
 and check that it is centred. The 1064 nm beam needs 100%, 300 mm/min on masking tape; 30% leaves
-nothing. The pointer goes off by itself after `pointer_minutes`, and on a disconnect.
+nothing. The pointer goes off by itself after `pointer_minutes`, on a disconnect, and when
+OctoPrint shuts down or restarts.
 
 The plugin also records machine Z (from the M114 step counter) at both touches. If the work
 origin changed between the probe touch and the laser focus, the two disagree and the tab warns
@@ -657,13 +658,22 @@ setting to send credentials. What protects it:
 
 - **`bridge_allow`**: the plugin accepts connections only from the listed IPv4 addresses
   (for example `127.0.0.1, 192.168.1.50`, the LightBurn computer) and logs the rest as refused.
-  It takes one client at a time.
+  It takes one client at a time: while one is connected, a connection from another address is
+  refused. A new connection from the same address is LightBurn connecting again, so it takes
+  over, after the old connection has been closed with its stop and laser off.
 - **The host's firewall**: allow TCP 2323 only from the LightBurn computer and block it from
   every other address. On Windows a block rule wins over any broader allow rule added later.
   If the LightBurn computer's address changes, update the rule and `bridge_allow`.
 - **Arming**: nothing moves until a mode is picked in OctoPrint, and nothing burns until the
   laser is armed there (for `bridge_arm_minutes`), the module reports it is on the head and the
-  enclosure door is shut.
+  enclosure door is shut. The arm ends when LightBurn's connection ends: after a disconnect or a
+  reconnect, arm again.
+
+The port listens on every network interface of the OctoPrint host, whatever `bridge_allow`
+holds; the allow-list and the firewall are what restrict it. When OctoPrint runs in a container
+whose port is published through a user-space proxy, every connection arrives with the gateway's
+address, so `bridge_allow` can then only admit everyone or no one: restrict the port with the
+host's firewall instead.
 
 This does not stop anything that can send from an allowed address, or spoof one on the LAN,
 from moving the head while a mode is picked, and anyone on the LAN can read the stream. For
@@ -690,7 +700,8 @@ from scripts, listens on 127.0.0.1 of the computer running LightBurn only.
    the M211 soft limits less the beam offset. The work-offset guard (step counters - M114 + M206)
    must be zero. A new probe job, a printer disconnect or another mode drops it.
 2. Arm the laser for `bridge_arm_minutes`: `{"command": "bridge_laser", "laser": true}`. Unarmed,
-   only S0 motion runs (Frame, jog); a burn is refused. `dry_run` sends every burn at S0.
+   only S0 motion runs (Frame, jog); a burn is refused. `dry_run` sends every burn at S0. A
+   LightBurn disconnect disarms it (the mode stays).
 3. Use LightBurn as normal, from the device for the laser that is fitted.
 
 One LightBurn device per laser module and mode. Each is a copy of the same GRBL TCP device: Z
@@ -747,7 +758,10 @@ beam on the pin.
 
 The bridge shares one Reader and emitter with the file translator; tests prove the stream
 matches translate() move for move on the four real exports. A G53 preamble goes at each start.
-The head goes up before across, never down outside the body. Moves are split to `bridge_seg_mm` so
+The head goes up before across, never down outside the body. After the plugin has moved the head
+itself (a head photo, a close-up, a red-dot reading) the bridge reads the position again before
+it lets LightBurn back in, and LightBurn's next move starts the same way: M5, up, across, then
+down. Moves are split to `bridge_seg_mm` so
 Stop waits behind little. Z follows the measured top and runout, and X follows
 the eccentric centre (ROT_SIGN), so the beam stays on the true top. Safety: a refused stream line
 latches Alarm, which stops, sends M5 and refuses until LightBurn's Stop, a reconnect or a new mode
@@ -760,7 +774,21 @@ refused at its first burn. The status carries the alarm and its reason (`bridge.
 clear it. Stop (0x18) or a disconnect drops the queue, OctoPrint's
 sending hook drops older lines still queued, then M410 and M5. Pause stops feeding and sends M5,
 because the firmware leaves the PWM on when its queue runs dry. If LightBurn goes quiet after a
-burn the bridge sends M5 itself.
+burn the bridge sends M5 itself. When OctoPrint shuts down or restarts with a mode set, the
+bridge does the same as for Stop (queue dropped, M410, M5), refuses whatever LightBurn still
+sends, and waits up to 4 s for the printer to take those lines before OctoPrint goes on closing.
+That covers a normal stop or restart of OctoPrint only: if its process is killed, crashes or
+loses power in the middle of a burn, nothing is left to send M5, and the firmware finishes the
+moves it holds and leaves the beam at the last power. Stay with the machine, and do not restart
+OctoPrint during a burn.
+
+A LightBurn computer that sleeps, crashes or drops off the network does not close its connection.
+The bridge finds out through TCP keepalive (a probe after 10 s without traffic, then every 5 s,
+dead after three unanswered: about 25 s) and treats it as a disconnect: queue dropped, M410, M5.
+Meanwhile the starvation guard has already sent M5 when the queued moves ran out. Silence alone
+never ends a connection, because LightBurn does not poll all the time (the recording has 24 s
+without a byte during a paused job). When LightBurn comes back before the old connection has
+been found dead, its new connection replaces the old one as described under Access.
 
 Proven 2026-11-17 on the A350, laser off: Frame traced the outline at focus height, and the 40 mm
 fill ran at S0 in 11:14 against LightBurn's 11:19 estimate, so the stream keeps up. LightBurn
@@ -788,7 +816,10 @@ The link guard watches every line sent and received:
    queue is dropped, then M410 (quick stop) and M5. The LightBurn bridge raises an alarm, so
    LightBurn's job ends. LightBurn's Stop or Disarm clears it.
 3. If no real `ok` follows within `link_power_s`, the guard turns off `emergency_power_switch`,
-   when one is set.
+   when one is set. The stop does not wait for the printer (it used to wait up to 15 s for a
+   position report first), so the power cut comes `link_power_s` after the stop. If the switch
+   cannot be reached the guard tries again every 5 s, and after six tries every minute, until it
+   works or the printer answers.
 
 The tests replay the real stalls from the serial log (`tests/data/serial/`), and the slow queues
 that once made the guard stop a healthy burn.

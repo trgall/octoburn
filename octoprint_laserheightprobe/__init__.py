@@ -233,6 +233,8 @@ class LaserHeightProbePlugin(
         self._grbl = None              # the LightBurn bridge (grbl_bridge.Bridge)
         self._grbl_server = None
         self._grbl_client = None
+        self._grbl_session = None      # the one connection being served: dict(who, conn, stop, thread)
+        self._grbl_lock = threading.Lock()
         self._grbl_stop = threading.Event()
         self._rotary = None
         self._b_frame = dict(last_b=0.0, shift=0.0, check=False)
@@ -473,11 +475,65 @@ class LaserHeightProbePlugin(
         self._link_start()
         self._logger.info("laser height probe ready")
 
+    SHUTDOWN_FLUSH_S = 4.0                    # how long a shutdown waits for the printer to take the beam-off lines
+
     def on_shutdown(self):
+        """OctoPrint is stopping or restarting. The guards that turn the beam off (the bridge's
+        starvation guard, the link guard, the pointer's timer) die with the process, and the
+        firmware leaves the PWM at the last block's power, so the beam is switched off here,
+        first, and the printer is given a moment to take the lines. Never raises: every step
+        runs whatever the one before it did. A hard kill, a crash or a power cut of the OctoPrint
+        host cannot be covered from here."""
         self._frame_watching = False
-        self._stop_job("OctoPrint is shutting down")
-        self._bridge_stop()
-        self._air_stop("OctoPrint is shutting down")
+        sent = self._shutdown_step("the beam", self._shutdown_beam_off)
+        self._shutdown_step("the probe job", lambda: self._stop_job("OctoPrint is shutting down"))
+        if sent:
+            self._shutdown_step("waiting for the printer", self._shutdown_flush)
+        self._shutdown_step("the LightBurn bridge", self._bridge_stop)
+        self._shutdown_step("the air purifier", lambda: self._air_stop("OctoPrint is shutting down"))
+
+    def _shutdown_step(self, what, step):
+        try:
+            return step()
+        except Exception:                                    # noqa: BLE001 - a shutdown never raises
+            self._logger.exception("shutting down: %s", what)
+            return None
+
+    def _shutdown_beam_off(self):
+        """Bridge job or jog: queue dropped, M410, M5, and an alarm so that nothing LightBurn still
+        sends is accepted. Hand pointer: M5 (and the crosshair off). True if anything was sent."""
+        sent = False
+        bridge = self._grbl
+        if bridge is not None and bridge.context is not None:
+            sent = True
+            try:
+                bridge.context.laser_until = None
+                bridge.fault("OctoPrint is shutting down: stopped, laser off", resync=False)
+                self._logger.info("shutting down: LightBurn bridge stopped (M410, M5)")
+            except Exception:                                # noqa: BLE001
+                self._logger.exception("shutting down: the LightBurn bridge")
+        if getattr(self, "_pointer_kind", None) or getattr(self, "_pointer_timer", None) is not None:
+            sent = True
+            try:
+                self._pointer_light(False)
+                self._logger.info("shutting down: pointer off (M5)")
+            except Exception:                                # noqa: BLE001
+                self._logger.exception("shutting down: the pointer")
+        return sent
+
+    def _shutdown_flush(self):
+        """Wait (bounded) until the printer has run what was just sent: OctoPrint's send queue is
+        emptied by a thread that ends with the process."""
+        def flush():
+            try:
+                self._bridge.run([], self.SHUTDOWN_FLUSH_S)
+            except Exception as exception:                   # noqa: BLE001
+                self._logger.warning("shutting down: the printer did not confirm the beam-off lines (%s)", exception)
+        if self._bridge is None:
+            return
+        waiter = threading.Thread(target=flush, name="laserheightprobe-shutdown", daemon=True)
+        waiter.start()
+        waiter.join(self.SHUTDOWN_FLUSH_S + 0.5)             # the bridge's own lock may be held by a routine
 
     def on_event(self, event, payload):
         if event in (getattr(Events, "CONNECTED", "Connected"), getattr(Events, "DISCONNECTED", "Disconnected"),
@@ -1129,19 +1185,31 @@ class LaserHeightProbePlugin(
                 self._logger.exception("link guard")
 
     def _link_stop(self):
-        """A burn whose oks have stopped: unstick OctoPrint's queue, drop the bridge's, quickstop, beam off."""
+        """A burn whose oks have stopped: beam off, drop the bridge's queue, quickstop, then unstick
+        OctoPrint's queue so those lines go out. Runs on the guard's own thread and must return at
+        once: the guard's power-cut timer cannot run while this waits, and the printer it would wait
+        for is the one that has stopped answering. Each step runs whatever the one before did."""
         try:
+            self._printer.commands(["M5"])                   # first, and whatever the bridge's stop does
+        except Exception:                                    # noqa: BLE001
+            self._logger.exception("link guard: M5")
+        try:
+            if self._grbl is not None:
+                if self._grbl.context is not None:
+                    self._grbl.context.laser_until = None
+                # an alarm, not a quiet reset: LightBurn's next line is refused and its job ends instead of
+                # waiting for ever; disarming (or LightBurn's Stop) clears it. wait=False: no position read
+                # on this thread (it took up to 15 s before the power cut could even be considered)
+                self._grbl.fault("the printer stopped answering mid-burn: the link guard stopped it, beam off. "
+                                 "Disarm in OctoPrint (or press Stop) to clear", wait=False)
+        except Exception:                                    # noqa: BLE001
+            self._logger.exception("link guard: stopping the LightBurn bridge")
+        try:
+            # last: the bridge's lines still in OctoPrint's queue are stale by now and are dropped
+            # unsent, so the next lines out are M410 and M5, not one more burn line
             self._printer.fake_ack()
         except Exception:                                    # noqa: BLE001
             self._logger.exception("link guard: fake_ack")
-        if self._grbl is not None:
-            if self._grbl.context is not None:
-                self._grbl.context.laser_until = None
-            # an alarm, not a quiet reset: LightBurn's next line is refused and its job ends instead of
-            # waiting for ever; disarming (or LightBurn's Stop) clears it
-            self._grbl.fault("the printer stopped answering mid-burn: the link guard stopped it, beam off. "
-                             "Disarm in OctoPrint (or press Stop) to clear")
-        self._printer.commands(["M5"])
 
     def _link_power_off(self):
         cfg = getattr(self, "_link_cfg", None) or {}
@@ -1594,6 +1662,30 @@ class LaserHeightProbePlugin(
                     self._logger.exception("LightBurn bridge pump")
             self._grbl_stop.wait(0.02)
 
+    # TCP keepalive on LightBurn's connection: first probe after this many seconds without traffic,
+    # then one every `interval`, and the connection is dead after `count` unanswered (25 s in all).
+    # The operating system answers the probes, so a LightBurn that is merely quiet is never dropped.
+    # There is deliberately no "no bytes for N seconds" limit: LightBurn does not poll all the time
+    # (tests/data/lightburn/stream_capture_2_1_04.log has 24 s of silence in a paused job, then Stop
+    # on the same connection), and dropping a live connection stops the job.
+    BRIDGE_KEEPALIVE = (10, 5, 3)
+    BRIDGE_REPLACE_WAIT_S = 20.0   # how long a new connection waits for the old one's stop to finish
+
+    def _bridge_keepalive(self, conn):
+        """So a LightBurn computer that slept, crashed or dropped off the network without closing
+        the connection is noticed: the read then fails and the session ends (stop, laser off)."""
+        idle, interval, count = self.BRIDGE_KEEPALIVE
+        options = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)]
+        for name, value in (("TCP_KEEPIDLE", idle), ("TCP_KEEPALIVE", idle), ("TCP_KEEPINTVL", interval),
+                            ("TCP_KEEPCNT", count)):
+            if hasattr(socket, name):                          # TCP_KEEPIDLE is TCP_KEEPALIVE on macOS
+                options.append((socket.IPPROTO_TCP, getattr(socket, name), value))
+        for level, option, value in options:
+            try:
+                conn.setsockopt(level, option, value)
+            except (OSError, socket.error, AttributeError) as exception:
+                self._logger.info("LightBurn bridge: keepalive option not set: %s", exception)
+
     def _bridge_accept(self, server, allow):
         while not self._grbl_stop.is_set():
             try:
@@ -1602,20 +1694,62 @@ class LaserHeightProbePlugin(
                 continue
             except (OSError, socket.error):
                 return
-            if addr[0] not in allow:
-                self._logger.warning("LightBurn bridge: refused %s (not in bridge_allow)", addr[0])
-                conn.close()
-                continue
-            if self._grbl_client is not None:
-                self._logger.warning("LightBurn bridge: refused %s (%s is connected)", addr[0],
-                                     self._grbl_client)
-                conn.close()
-                continue
-            threading.Thread(target=self._bridge_serve, args=(conn, addr[0]),
-                             name="laserheightprobe-grbl-client", daemon=True).start()
+            try:
+                self._bridge_admit(conn, addr[0], allow)
+            except Exception:                                  # noqa: BLE001 - never kill the listener
+                self._logger.exception("LightBurn bridge: accepting %s", addr[0])
+                self._bridge_close(conn)
 
-    def _bridge_serve(self, conn, who):
-        self._grbl_client = who
+    @staticmethod
+    def _bridge_close(conn):
+        try:
+            conn.close()
+        except (OSError, socket.error):
+            pass
+
+    def _bridge_admit(self, conn, who, allow):
+        """One client at a time, decided here on the listener's thread (the client's own thread used
+        to note it, so two connections arriving together were both served). A second connection
+        from another address is refused. One from the same address is LightBurn connecting again:
+        its old connection may be dead without the bridge knowing (the computer slept), so the old
+        session is closed first, with its stop and laser off, and only then is the new one served.
+        Returns whether the connection is being served."""
+        if who not in allow:
+            self._logger.warning("LightBurn bridge: refused %s (not in bridge_allow)", who)
+            self._bridge_close(conn)
+            return False
+        entry = dict(who=who, conn=conn, stop=threading.Event(), thread=None)
+        with self._grbl_lock:
+            old = self._grbl_session
+            if old is None:
+                self._grbl_session, self._grbl_client = entry, who
+        if old is not None:
+            if old["who"] != who:
+                self._logger.warning("LightBurn bridge: refused %s (%s is connected)", who, old["who"])
+                self._bridge_close(conn)
+                return False
+            self._log_line("LightBurn connected again from %s: its old connection is closed first "
+                           "(stopped, laser off)." % who)
+            old["stop"].set()
+            try:
+                old["conn"].shutdown(socket.SHUT_RDWR)         # wakes its read at once
+            except (OSError, socket.error):
+                pass
+            if old["thread"] is not None:
+                old["thread"].join(self.BRIDGE_REPLACE_WAIT_S)
+            with self._grbl_lock:
+                if self._grbl_session is not None:
+                    self._logger.warning("LightBurn bridge: refused %s (its old connection has not closed yet)", who)
+                    self._bridge_close(conn)
+                    return False
+                self._grbl_session, self._grbl_client = entry, who
+        self._bridge_keepalive(conn)
+        entry["thread"] = threading.Thread(target=self._bridge_serve, args=(conn, who, entry),
+                                           name="laserheightprobe-grbl-client", daemon=True)
+        entry["thread"].start()
+        return True
+
+    def _bridge_serve(self, conn, who, entry):
         self._log_line("LightBurn connected from %s." % who)
         lock = threading.Lock()
 
@@ -1626,24 +1760,30 @@ class LaserHeightProbePlugin(
         try:
             session.start()
             conn.settimeout(1.0)
-            while not self._grbl_stop.is_set() and session.alive:
+            while not self._grbl_stop.is_set() and not entry["stop"].is_set() and session.alive:
                 try:
                     data = conn.recv(4096)
-                except socket.timeout:
+                except socket.timeout as exception:
+                    if getattr(exception, "errno", None):      # the system's "timed out" (keepalive: the peer
+                        raise                                  # is dead), not this read's own 1 s timeout
                     continue
                 if not data:
                     break
                 session.receive(data)
-        except (OSError, socket.error) as exception:
+        except (OSError, socket.error) as exception:           # a reset, or keepalive found the peer dead
             self._logger.info("LightBurn bridge connection: %s", exception)
         finally:
-            session.close()                                    # stop and laser off
+            disarmed = False
             try:
-                conn.close()
-            except (OSError, socket.error):
-                pass
-            self._grbl_client = None
-            self._log_line("LightBurn disconnected (%s): stopped, laser off." % who)
+                disarmed = session.close()                     # stop, laser off, and the arm withdrawn
+            except Exception:                                  # noqa: BLE001
+                self._logger.exception("LightBurn bridge: closing the session of %s", who)
+            self._bridge_close(conn)
+            with self._grbl_lock:
+                if self._grbl_session is entry:
+                    self._grbl_session = self._grbl_client = None
+            self._log_line("LightBurn disconnected (%s): stopped, laser off%s." % (
+                who, ", and the laser disarmed: arm it again when LightBurn is back" if disarmed else ""))
 
     def _bridge_disarm(self, why):
         if self._grbl is not None and self._grbl.context is not None:
@@ -1971,16 +2111,22 @@ class LaserHeightProbePlugin(
                              % (head or "fitted head"))
         x, y, z = config["headcam_x"], config["headcam_y"], config["headcam_z"]
         a = config["closeup_approach_mm"]                 # from -X, -Y: the X axis has backlash
-        lines = self._bridge.run(["G90", "G0 Z%.1f F1500" % z, "G0 X%.1f Y%.1f F4000" % (x - a, y - a),
-                                  "G0 X%.1f Y%.1f F4000" % (x, y)], 120.0)
-        where = gcode.position(lines)
-        if where is None or max(abs(where[0] - x), abs(where[1] - y), abs(where[2] - z)) > 0.5:
-            raise ValueError("the head did not reach the photo spot X%.1f Y%.1f Z%.1f (M114: %s)"
-                             % (x, y, z, where))
-        jpeg = headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"])
-        after = gcode.position(self._bridge.run([], 15.0))
-        if after is not None and max(abs(after[0] - x), abs(after[1] - y)) > 0.5:
-            self._log_line("Head photo: the touchscreen moved the head to X%.1f Y%.1f." % after[:2])
+        if self._grbl is not None:
+            self._grbl.lock_out("taking the head photo")  # released with the position read again
+        try:
+            lines = self._bridge.run(["G90", "G0 Z%.1f F1500" % z, "G0 X%.1f Y%.1f F4000" % (x - a, y - a),
+                                      "G0 X%.1f Y%.1f F4000" % (x, y)], 120.0)
+            where = gcode.position(lines)
+            if where is None or max(abs(where[0] - x), abs(where[1] - y), abs(where[2] - z)) > 0.5:
+                raise ValueError("the head did not reach the photo spot X%.1f Y%.1f Z%.1f (M114: %s)"
+                                 % (x, y, z, where))
+            jpeg = headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"])
+            after = gcode.position(self._bridge.run([], 15.0))
+            if after is not None and max(abs(after[0] - x), abs(after[1] - y)) > 0.5:
+                self._log_line("Head photo: the touchscreen moved the head to X%.1f Y%.1f." % after[:2])
+        finally:
+            if self._grbl is not None:
+                self._grbl.lock_release()
         self._headcam_jpeg = jpeg
         self._headcam = dict(bytes=len(jpeg), time=time.time())
         self._headcam_save(jpeg)

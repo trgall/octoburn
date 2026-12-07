@@ -67,6 +67,7 @@ SETTINGS = [
     ("$130", "320.000"), ("$131", "350.000"), ("$132", "330.000"), ("$133", "360.000"),
 ]
 
+_PARENS = re.compile(r"\([^)]*\)")                 # "( )" comments
 _JOG_WORD = re.compile(r"([XYZAF])\s*(-?\d*\.?\d+)", re.I)
 _MOTION = re.compile(r"[XYZA]\s*-?\d")
 # The job marker each LightBurn device sends at the start of a job (its Start GCode):
@@ -74,6 +75,8 @@ _MOTION = re.compile(r"[XYZA]\s*-?\d")
 # ones, and only on Start (not Frame or jog).
 _MARKER = re.compile(r"^\s*\(\s*lhp\b(.*)\)\s*$", re.I)
 _MARKER_FIELD = re.compile(r"(\w+)\s*=\s*(.*?)\s*(?=\w+\s*=|$)")
+# LightBurn's end of job, as it sends it ("M2") or as an End GCode might write it ("M02", "M2 ; end")
+_JOB_END = re.compile(r"(?:^|\s)M0*2(?:\s|$)", re.I)
 MODES = ("rotary", "flat")
 
 
@@ -94,6 +97,8 @@ def job_marker(line):
         dia = float(fields["dia"]) if fields.get("dia") else None
     except ValueError:
         dia = None
+    if dia is not None and not math.isfinite(dia):
+        dia = None                                 # "dia=nan" would pass every comparison with the measured one
     return dict(head=fields.get("head") or None, mode=mode.lower() if mode else None, dia=dia)
 
 
@@ -152,7 +157,7 @@ class GrblSession(object):
             self.gen += 1
             self.lines.clear()
             self.cond.notify_all()
-        self.backend.disconnect()
+        return self.backend.disconnect()
 
     # -- bytes in ------------------------------------------------------------
 
@@ -222,18 +227,39 @@ class GrblSession(object):
         if not s:
             return "ok"
         u = s.upper()
+
+        def current():
+            return gen is None or self.current(gen)
         try:
             if u.startswith("$"):
-                return self._dollar(s, u)
-            self.backend.gcode(s, lambda: gen is None or self.current(gen))
+                return self._dollar(s, u, current)
+            self.backend.gcode(s, current)
             return "ok"
         except BridgeError as exception:
             if self.log:
                 self.log.info("GRBL bridge refused %r: %s", s, exception.message)
             return "[MSG:%s]\r\nerror:%d" % (exception.message.replace("\r", " ").replace("\n", " "),
                                              exception.code)
+        except Reset:
+            raise
+        except Exception as exception:                         # noqa: BLE001
+            return self._crashed(s, exception)
 
-    def _dollar(self, s, u):
+    def _crashed(self, s, exception):
+        """A line the bridge could not handle at all (a bug): the worker must outlive it, or every
+        later line would get no reply and LightBurn would wait for ever. Stop, laser off, hold an
+        alarm (LightBurn's Stop clears it), and answer this line with an error."""
+        message = "internal error on %r (%s: %s): stopped, laser off" % (s, type(exception).__name__, exception)
+        if self.log:
+            self.log.exception("GRBL bridge: unexpected error handling %r", s)
+        try:
+            self.backend.fault(message)
+        except Exception:                                      # noqa: BLE001
+            if self.log:
+                self.log.exception("GRBL bridge: could not raise the alarm after an unexpected error")
+        return "[MSG:%s]\r\nerror:%d" % (message.replace("\r", " ").replace("\n", " "), ERR_LOCKED)
+
+    def _dollar(self, s, u, current=lambda: True):
         if u == "$$":
             return "\r\n".join("%s=%s" % kv for kv in SETTINGS) + "\r\nok"
         if u == "$I":
@@ -246,10 +272,10 @@ class GrblSession(object):
         if u == "$X":
             return "ok"
         if u == "$H":
-            self.backend.home()
+            self.backend.home(current)
             return "ok"
         if u.startswith("$J="):
-            self.backend.jog(s[3:])
+            self.backend.jog(s[3:], current)
             return "ok"
         return "error:%d" % ERR_SETTING
 
@@ -384,8 +410,15 @@ class Bridge(object):
             self.locked = reason
 
     def lock_release(self):
-        with self.cond:
-            self.locked = None
+        """The plugin has finished moving the head. It is not where the bridge last sent it, so the
+        last point is forgotten and the position read again BEFORE LightBurn is let back in: its
+        next move then starts with the preamble and goes up, across and down, instead of one
+        straight line from wherever the head was left down to the work."""
+        try:
+            self.resync()
+        finally:
+            with self.cond:
+                self.locked = None
 
     def _refuse_if_locked(self):
         if self.locked:
@@ -414,6 +447,7 @@ class Bridge(object):
                 raise BridgeError(ERR_LOCKED, str(exception))
             return
         with self.cond:
+            self._still_current(still_current)
             self.last_input = self.clock()
             marker = job_marker(line)
             if marker is not None:
@@ -424,7 +458,7 @@ class Bridge(object):
                     self._alarm(why)
                     raise BridgeError(ERR_LOCKED, why)
                 return
-            if line.strip().upper() == "M2":
+            if _JOB_END.search(_PARENS.sub(" ", line.split(";", 1)[0])):
                 self.job = None                                # LightBurn's end of job
                 self.job_armed = False
             if self.context is None:
@@ -572,16 +606,25 @@ class Bridge(object):
         if self.emitter.prev is not None:
             return []
         self.emitter.start_z = self.machine_z
+        self.emitter.laser_off()                               # the preamble's M5: a burn after it re-arms (M3 S0)
         return self.emitter.preamble()
 
-    def fault(self, message):
+    def fault(self, message, resync=True, wait=True):
         """Stop and hold an alarm from outside the stream (the link guard): LightBurn's next line
-        gets an error and its job ends; a reset (LightBurn's Stop, or disarming in OctoPrint) clears it."""
+        gets an error and its job ends; a reset (LightBurn's Stop, or disarming in OctoPrint) clears it.
+        resync=False: nothing will follow (OctoPrint is shutting down), so the position is not read.
+        wait=False: the position is read on another thread, for a caller that must not wait for a
+        printer which may not answer (the link guard, whose power-cut timer runs on the same thread)."""
         with self.cond:
             self._pointer_off_locked()
             self._alarm(message)
             self.cond.notify_all()
-        self._resync()
+        if not resync:
+            return
+        if wait:
+            self._resync()
+        else:
+            threading.Thread(target=self._resync, name="grbl-bridge-resync", daemon=True).start()
 
     def disarmed(self, message, wait=True):
         """The laser was disarmed in OctoPrint, or the door opened (wait=False: the caller is the serial
@@ -611,8 +654,17 @@ class Bridge(object):
         if self.log:
             self.log.warning("GRBL bridge alarm: %s", message)
 
-    def jog(self, text):
+    def _still_current(self, still_current):
+        """A line whose session was reset or closed after it was taken off its queue must not be
+        acted on: the stop it lost to has already run, and whatever it queued now would move the head
+        after that stop (or land in the session that replaced it). Checked under the lock the stop
+        takes, so the line is either queued before the stop (and dropped by it) or never queued."""
+        if not still_current():
+            raise Reset()
+
+    def jog(self, text, still_current=lambda: True):
         with self.cond:
+            self._still_current(still_current)
             self._refuse_if_locked()
             self.last_input = self.clock()
             self._need_context()
@@ -629,6 +681,8 @@ class Bridge(object):
             feed = words.get("F")
             if not feed:
                 raise BridgeError(ERR_UNSUPPORTED, "a jog needs F")
+            if not (feed > 0 and math.isfinite(feed)):
+                raise BridgeError(ERR_UNSUPPORTED, "a jog's F must be above 0")
             u0, v0 = self._target()
             mv = self.context.jog_move(u0, v0, words, relative, feed)
             try:
@@ -638,7 +692,7 @@ class Bridge(object):
             self.reader.u, self.reader.v = mv["u"], mv["v"]   # the next move starts here
             self.jogging = True
             self._enqueue_move(lines, mv)
-            self._wait_room(gen, lambda: True)
+            self._wait_room(gen, still_current)
 
     def _target(self):
         """The LightBurn (u, v) the next move starts from."""
@@ -671,6 +725,7 @@ class Bridge(object):
         self.jogging = False
         self.job_armed = False
         self.job = None
+        self.pointer_lit = False                               # the M5 below puts the Fire button's spot out
         self.busy_until = 0.0
         self.sender.urgent(["M410"])
         self.sender.send(["M5"], False)
@@ -686,6 +741,7 @@ class Bridge(object):
         self.gen += 1
         self.job_armed = False
         self.job = None
+        self.pointer_lit = False
         self.busy_until = 0.0
         self.sender.send(["M5"], False)
         if self.reader is not None:
@@ -710,8 +766,9 @@ class Bridge(object):
             self._stop_locked()
         self._resync()
 
-    def home(self):
+    def home(self, still_current=lambda: True):
         with self.cond:
+            self._still_current(still_current)
             self._refuse_if_locked()
             self._need_context()
             self._enqueue(["G28 X Y Z"], None, 30.0, "home")
@@ -721,7 +778,16 @@ class Bridge(object):
                 self.reader.u = self.reader.v = None
 
     def disconnect(self):
+        """LightBurn's connection has ended: stop, laser off, and the arm is withdrawn. The arm was
+        given for the job about to be sent on that connection; whatever connects next must not find
+        the laser already armed (it used to stay armed for the rest of its time, up to hours).
+        Returns whether an arm was withdrawn."""
+        with self.cond:
+            armed = self.context is not None and self.context.laser_until is not None
+            if armed:
+                self.context.laser_until = None
         self.reset()
+        return armed
 
     def _camera_macro(self, variant=0):
         """LightBurn's camera macro (M240): the plugin moves the head to the photo spot and asks
@@ -742,7 +808,12 @@ class Bridge(object):
             self.resync()
 
     def resync(self):
-        """The head moved outside the bridge (a head photo): read where it is."""
+        """The head moved outside the bridge (a head photo, a close-up, a red-dot reading): forget
+        the last point sent, so the next move starts again with the preamble (M5 first, then up
+        before across, with only the target checked against the obstacles), and read where it is."""
+        with self.cond:
+            if self.emitter is not None:
+                self.emitter.forget()
         self._resync()
 
     def _resync(self):

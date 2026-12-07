@@ -171,3 +171,191 @@ def test_the_queue_estimate_counts_only_the_moves_the_firmware_can_hold():
     for k in range(200):                      # 200 x 0.4 s of moves sent in a burst
         g.sent("G1 X%.1f S10 F1500" % (10.0 * (k + 1)))
     assert g.busy_until - clock.t <= linkguard.PLANNER_MOVES * 0.4 + 1e-6
+
+
+# -- the power cut is retried (E04) --------------------------------------------------------------
+
+def silent_stop(power_off, **kw):
+    """A guard that has just stopped a burn on a silent printer (at t = 2.5)."""
+    clock = Clock()
+    acts = []
+    g = linkguard.LinkGuard(fake_ack=lambda: acts.append("fake_ack"), stop=lambda: acts.append("stop"),
+                            power_off=power_off, clock=clock, **kw)
+    g.sent("G1 X1 B10 S46 F2000")
+    for t in (1.0, 2.5):
+        clock.t = t
+        g.step()
+    assert acts == ["stop"] and g.stopped_at == 2.5
+    return g, clock
+
+
+def test_a_power_cut_that_fails_is_tried_again_until_it_works():
+    calls = []
+
+    def power_off():
+        calls.append(len(calls))
+        if len(calls) < 3:
+            raise IOError("the switch did not answer")
+    g, clock = silent_stop(power_off)
+    clock.t = 6.0
+    g.step()
+    assert len(calls) == 1 and not g.powered_off               # failed: not marked as done
+    clock.t = 8.0
+    g.step()
+    assert len(calls) == 1                                     # not hammered: every few seconds
+    clock.t = 6.0 + linkguard.POWER_RETRY_S + 0.1
+    g.step()
+    assert len(calls) == 2 and not g.powered_off
+    clock.t += linkguard.POWER_RETRY_S + 0.1
+    g.step()
+    assert len(calls) == 3 and g.powered_off                   # worked
+    clock.t += 600.0
+    g.step()
+    assert len(calls) == 3                                     # and is not repeated
+
+
+def test_a_real_ok_ends_the_power_cut_retries():
+    calls = []
+
+    def power_off():
+        calls.append(1)
+        raise IOError("the switch did not answer")
+    g, clock = silent_stop(power_off)
+    clock.t = 6.0
+    g.step()
+    assert len(calls) == 1
+    g.received("ok")                                           # the printer answers again
+    clock.t = 60.0
+    g.step()
+    assert len(calls) == 1
+
+
+def test_a_power_cut_that_keeps_failing_is_retried_more_slowly_but_never_given_up():
+    calls = []
+
+    def power_off():
+        calls.append(1)
+        raise IOError("the switch did not answer")
+    g, clock = silent_stop(power_off)
+    for _ in range(3000):                                      # ten minutes of the guard's steps
+        clock.t += 0.2
+        g.step()
+    quick = linkguard.POWER_QUICK_TRIES
+    assert quick + 5 <= len(calls) <= quick + 12 and not g.powered_off
+
+
+def test_each_stop_gets_its_own_power_cut():
+    calls = []
+    g, clock = silent_stop(lambda: calls.append(1))
+    clock.t = 6.0
+    g.step()
+    assert calls == [1] and g.powered_off
+    g.received("ok")                                           # switched back on, burning again
+    g.sent("G1 X2 B11 S46 F2000")
+    since = clock.t
+    for dt in (1.0, 2.5, 6.0):
+        clock.t = since + dt
+        g.step()
+    assert calls == [1, 1]
+
+
+def test_with_no_power_switch_the_cut_is_noted_once():
+    g, clock = silent_stop(None)
+    for t in (6.0, 12.0, 60.0):
+        clock.t = t
+        g.step()
+    assert [k for _, k in g.events] == ["stop", "power"]
+
+
+# -- three threads share the guard (E15) ---------------------------------------------------------
+
+def test_the_guards_checks_survive_lines_being_sent_and_answered_on_other_threads():
+    # OctoPrint's sender thread calls sent(), its serial reader calls received(), and the guard's own
+    # thread calls step(). Without a lock, step() could find a line waiting and have it answered
+    # before reading it (a TypeError that costs the check). Whether a thread switch can fall there
+    # depends on the interpreter (CPython 3.12 has none between the two reads), so this is a guard
+    # for the lock, not a test that failed before it.
+    import sys
+    import threading
+    acts, errors = [], []
+    g = linkguard.LinkGuard(fake_ack=lambda: acts.append("fake_ack"), stop=lambda: acts.append("stop"),
+                            power_off=lambda: acts.append("power"), ok_s=1e9)   # never due: only the race
+    done = threading.Event()
+
+    def sender():
+        while not done.is_set():
+            g.sent("G1 X1 B10 S46 F2000")
+
+    def reader():
+        while not done.is_set():
+            g.received("ok")
+
+    threads = [threading.Thread(target=sender), threading.Thread(target=reader)]
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for t in threads:
+            t.start()
+        for _ in range(60000):
+            try:
+                g.step()
+            except Exception as exception:                     # noqa: BLE001
+                errors.append(repr(exception))
+                break
+    finally:
+        done.set()
+        sys.setswitchinterval(old)
+        for t in threads:
+            t.join(5)
+    assert errors == [] and acts == []
+
+
+def test_the_guard_never_holds_its_lock_while_it_acts():
+    # The actions take time (the power switch is an HTTP call) and call back into OctoPrint, whose
+    # threads call sent() and received(): if the guard held its lock meanwhile, the serial reader
+    # would wait behind a power cut, and a stop that sends M5 would wait for itself.
+    import threading
+    clock = Clock()
+    seen = []
+
+    def hooks_from_another_thread(name):
+        def act():
+            def other():
+                g.sent("M5")
+                g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+                seen.append(name)
+            t = threading.Thread(target=other)
+            t.start()
+            t.join(2.0)
+            assert not t.is_alive(), "%s: the hooks waited for the guard" % name
+            g.sent("M5")                                       # and on its own thread, as a stop does
+        return act
+    g = linkguard.LinkGuard(fake_ack=hooks_from_another_thread("fake_ack"), stop=hooks_from_another_thread("stop"),
+                            power_off=hooks_from_another_thread("power"), clock=clock)
+    g.sent("G1 X1 B10 S46 F2000")
+    clock.t = 1.0
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+    clock.t = 2.5
+    g.step()                                                   # fakes the lost ok
+    g.waiting = None
+    g.sent("G1 X2 B11 S46 F2000")
+    clock.t = 3.5
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+    clock.t = 6.0
+    g.step()                                                   # stops
+    clock.t = 10.0
+    g.step()                                                   # cuts the power
+    assert seen == ["fake_ack", "stop", "power"] and g.powered_off
+
+
+def test_the_guards_record_of_what_it_did_is_bounded():
+    clock = Clock()
+    g = linkguard.LinkGuard(fake_ack=lambda: None, stop=lambda: None, clock=clock)
+    for n in range(5000):                                      # a lost ok faked, a real ok, and again
+        g.sent("G1 X%d B10 S46 F2000" % n)
+        clock.t += 1.0
+        g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+        clock.t += 1.5
+        g.step()
+        g.received("ok")
+    assert 0 < len(g.events) <= linkguard.EVENTS_KEPT and g.events[-1][1] == "fake_ack"

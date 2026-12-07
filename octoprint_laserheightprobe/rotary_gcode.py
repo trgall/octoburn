@@ -260,6 +260,9 @@ class Reader(object):
                                      "to %g" % (n, params["S"], self.s_max, self.s_max))
             self.power = params["S"]
         if "F" in params:
+            if not (params["F"] > 0 and math.isfinite(params["F"])):
+                # F0 would divide by zero below, and a negative feed would come out as F1 (a crawl)
+                raise TranslateError("line %d: F%g is not a feed rate: it must be above 0" % (n, params["F"]))
             self.feed = params["F"]
         if a not in params and b not in params:
             return None                                       # setup words, no motion
@@ -366,6 +369,12 @@ class RotaryEmitter(object):
     def laser_off(self):
         """An M5 went out (the end of a burst, or the bridge's starvation guard)."""
         self.armed = False
+
+    def forget(self):
+        """The head is no longer where the last move left it (something else moved it): the next
+        move goes up before it goes across, as the first one does."""
+        self.prev = None
+        self.last_dir = None
 
     def emit(self, mv, check=True):
         y, b = self.machine(mv)
@@ -508,6 +517,12 @@ class FlatEmitter(object):
 
     def laser_off(self):
         self.armed = False
+
+    def forget(self):
+        """The head is no longer where the last move left it (something else moved it): the next
+        move goes up, across and down like the first one, and nothing is assumed about the path
+        from the old point (the obstacle check, the X slack)."""
+        self.prev = self.prev_uv = self.raw = self.xdir = None
 
     def machine(self, mv):
         return mv["u"] + self.ox, mv["v"] + self.oy

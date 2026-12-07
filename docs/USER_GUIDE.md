@@ -115,7 +115,8 @@ stops a burn and what to do about it. When every line is green, you can burn.
 
    ![Armed: the red safety bar with Disarm](img/ui_burn_armed.png)
 
-   Arming lasts 30 minutes at most. Opening the door disarms it at once.
+   Arming lasts 30 minutes at most. Opening the door disarms it at once, and so does LightBurn
+   disconnecting: if LightBurn drops its connection or you switch its device, arm again.
 6. **Press Start in LightBurn.** Watch it in LightBurn or OctoPrint. Disarm when you are done,
    or let it time out.
 
@@ -128,6 +129,10 @@ stops a burn and what to do about it. When every line is green, you can burn.
    2. Clear the alarm: press **Stop** in LightBurn. Reconnecting LightBurn, or setting the mode
       again on the Burn pane, also clears it. Arming does not.
    3. Arm again and start the job from the beginning. A stopped job cannot be resumed.
+
+   Shutting OctoPrint down or restarting it also stops the beam (quick stop, laser off) before it
+   closes. A crash or a power cut of the computer OctoPrint runs on cannot, so do not restart
+   OctoPrint during a burn.
 7. **Look at Recent burns.** After a flat burn with the door shut, OctoBurn takes a close-up
    photo of the burnt area and lists it with the time, duration, energy and power. Click a
    thumbnail for the full photo.
@@ -322,7 +327,7 @@ mistakes. They do not replace you.
 - **A printer that stops answering.** If the printer stops acknowledging burn lines mid-job,
   the link guard first covers one lost reply, then stops the burn and turns the laser off. If
   you have set an emergency power switch in Home Assistant, it cuts the printer's power when the
-  printer still does not answer.
+  printer still does not answer, and keeps trying if the switch cannot be reached.
 - **Rotary speed.** Rotary moves never turn faster than 1500 deg/min by default. Faster burn
   moves are slowed with their power scaled down to match, so the burn depth stays the same.
 - **Air purifier.** It starts with the burn, picks its gear from the smoke the air sensor sees,
