@@ -4,8 +4,7 @@ The words the OctoBurn tab, its settings and its documents use, in plain languag
 **bold** inside an entry have their own entry.
 
 Other pages: [install](INSTALL.md), [first-time setup](FIRST_SETUP.md), [user guide](USER_GUIDE.md),
-[camera calibration](CALIBRATION.md), [3D printing](PRINTING.md), [troubleshooting](TROUBLESHOOTING.md),
-[reference (README)](../README.md).
+[calibration](CALIBRATION.md), [3D printing](PRINTING.md), [troubleshooting](TROUBLESHOOTING.md), [README](../README.md).
 
 ## The machine and its coordinates
 
@@ -13,17 +12,18 @@ Other pages: [install](INSTALL.md), [first-time setup](FIRST_SETUP.md), [user gu
 means that plate with nothing on it.
 
 **Machine coordinates (machine X, Y, Z).** Where the head is, counted from the place the printer
-finds when it homes. Machine Z 0 is the bottom of the travel. A bigger Z is higher. The numbers
-OctoBurn stores (bed height, focus Z, stand-off) are machine Z values.
+finds when it homes. Machine Z 0 is the bottom of the travel. A bigger Z is higher. The bed height,
+a trigger Z and a focus Z are machine Z values. The stand-off and what is on the bed are not: they
+are heights above something.
 
 **Home, homing (G28).** The printer drives the head up, then to its corner switches, to find where
 it is. After OctoPrint connects, the position is not trusted until the printer has been homed once.
 OctoBurn's camera routines and the automatic mode wait for that.
 
 **Work origin, work offset.** A shift of the coordinates so that "0, 0, 0" is somewhere you chose.
-The Snapmaker touchscreen sets one when you use its own "set origin", and it can put it back after
-its own Home. OctoBurn works in machine coordinates and refuses to set a **mode** or run a camera
-routine while a work origin is active. Homing from OctoPrint (G28) clears it.
+The Snapmaker touchscreen sets one when you set an origin there, and puts it back after its own
+Home. OctoBurn works in machine coordinates and refuses to set a **mode**, take a photo or run a
+close-up while a work origin is active. Homing from OctoPrint (G28) clears it.
 
 **LightBurn coordinates.** The X and Y you see in LightBurn, in millimetres. OctoBurn adds the
 **beam offset** to turn them into machine coordinates. Set the beam offset so that LightBurn's 0, 0
@@ -46,42 +46,46 @@ the 3D print head, or the OctoBurn probe. OctoBurn asks the printer which one it
 **Rotary.** Snapmaker's rotary module, which turns a round object under the laser. OctoBurn calls
 its angle "B".
 
-**Enclosure door.** The door of Snapmaker's enclosure. The printer reports whether it is open.
-OctoBurn does not arm the laser and does not start a routine that moves the head with the door open.
+**Enclosure door.** The printer reports whether it is open. With it open OctoBurn does not arm the
+laser or start a routine that moves the head, and opening it disarms the laser.
 
 ## Focus and heights
 
 **Focus, focus Z.** A laser burns a fine line only at one distance from its lens. Focus Z is the
 machine Z at which the laser is in focus on a given surface.
 
-**Bed height.** The machine Z of the bare bed, as OctoBurn stores it. With the probe it is the Z at
-which the probe touched the bare bed. Flat mode focuses at the bed height plus the module's
-**focus offset**, plus the material thickness you type.
+**Bed height.** The machine Z of the bare laser platform, as OctoBurn stores it (settings page,
+"The bed and the laser module"). With the probe it is the Z at which the probe touched the bare
+bed. Flat mode focuses at the bed height plus the module's **focus offset**, plus **what is on the
+bed**, plus the material thickness you type.
 
 **Focus offset.** One number per laser module: how far above the probe's touch height that module
 is in focus. Without the probe you can set it to 0 and store the focus Z itself as the bed height:
 only the sum matters.
 
-**Module gap.** How far the lowest point of the laser module is above the work when the laser is in
-focus. 10 mm for the bare 10W. Much less with an air-assist nozzle fitted: measure it. OctoBurn
-uses this number to keep the module off the work, so a value that is too big is unsafe.
+**Module gap.** A setting: how far the lowest point of the laser module is above the work when the
+laser is in focus. 10 mm (the default) for the bare 10W. A few mm with an air-assist nozzle fitted:
+measure it. OctoBurn uses this number to keep the module off the work, so a value that is too big
+is unsafe. It replaced the older "Laser focus gap".
 
-**Platform height ("What is on the bed").** The height of anything that stays on the laser platform
-under the work: the 3D print bed, a spoil board, a jig. With it set, the focus and the camera
-heights are counted from its top. (A setting in builds that have the "What is on the bed" box on
-the Burn pane.)
+**What is on the bed (platform height).** How tall the thing is that stays on the bare laser
+platform under the work: the 3D print bed, a spoil board, a jig. 0 for the bare platform. Set on
+the Burn pane's Focus card ("Something ... mm tall fitted") or on the settings page. It raises the
+focus and every working height: close-ups, the marker search, the red dot and the module's
+clearance. Changing it disarms the laser. Not used with the rotary plugged in.
 
-**Material thickness.** The number you type on the Burn pane next to "On the bed, or on material".
-The focus is raised by this much above the bed.
+**Material thickness.** The "mm thick" box next to "On the bed, or on material" on the Burn pane.
+The focus is raised by this much above the bed (or above what is on the bed).
 
-**Stand-off.** How high the head goes above the top of the work for a close-up photo. It must be a
-height the camera **calibration** covers.
+**Stand-off.** A setting: how high the head goes above the top of the work for a close-up photo
+(50 mm by default). It must be a height the camera **calibration** covers.
 
-**Safe Z, Z floor.** Two heights for the probe's automatic job only. Safe Z: the head travels at
-this height or higher. Z floor: no probing step goes below it. Neither has a default.
+**Safe Z, Z floor.** Two machine Z heights for the probe's automatic job. Safe Z: the head travels
+at this height or higher. Z floor: no probing step goes below it (Probe here also keeps above it,
+if it is set). Neither has a default.
 
 **Datum.** The spot the other probed spots are compared with. Its LightBurn Z offset is 0. The
-first spot you probe is the datum unless you choose another.
+first spot measured is the datum unless you choose another ("Set as datum").
 
 **Trigger Z.** The machine Z at which the probe felt the surface.
 
@@ -97,20 +101,22 @@ under it, then go up by a known distance.
 ## Surfaces
 
 **Mesh, bed mesh.** A small grid of heights that the printer keeps for the bed. With "levelling" on,
-the printer adds the height under the head to every move, so the head follows the surface. The
-Snapmaker keeps only one mesh.
+the printer adjusts every move to the height under the head, so the head follows the surface. On
+the Snapmaker each value is the machine Z at which the nozzle touches the bed there (about 23 mm
+on an A350 with the quick-swap kit), and the printer keeps only one mesh.
 
 **Print mesh.** The bed mesh made by levelling the bed for 3D printing.
 
 **Placeholder mesh.** A mesh with the same number at every point. The firmware writes one (50.0
-everywhere) over the print mesh when it starts with a laser or CNC head fitted.
+everywhere) over the print mesh when it starts with a laser or CNC head fitted. A machine never
+levelled since a settings reset has 9.0 everywhere.
 
 **Stored mesh.** A copy of a print mesh that OctoBurn keeps in OctoPrint, with a name, a plate and
 a bed temperature, so it can be put back later.
 
 **Height map.** OctoBurn's own map of an uneven surface for laser work, made with the probe or the
 **red dot**. "Load into the printer" writes it into the printer's bed mesh so that burns follow the
-surface.
+surface. With none loaded the Surface chip says "Flat (no height map)".
 
 **Bed map, object map.** A height map of the bare bed, or of an object lying on it.
 
@@ -131,18 +137,20 @@ what is safe.
 why the bridge exists.
 
 **Mode.** What LightBurn's moves are turned into: **Flat mode** (work lying on the bed, one focus
-height), **Rotary mode** (work in the rotary), or **Off** (LightBurn cannot move the head). With
-no mode set, nothing LightBurn sends moves anything.
+height) or **Rotary mode** (work in the rotary). **Off** sets no mode: nothing LightBurn sends
+moves anything, and no mode is set by itself until you pick one, also after OctoPrint restarts.
+The Laser chip says, for example, "Flat mode, not armed" or "No mode, not armed".
 
-**Dry run.** A mode in which the whole job runs with the laser at zero power, so you can watch the
-moves.
+**Dry run.** A mode in which the whole job runs with every burn at power 0, so you can watch the
+moves. The Laser chip then says "dry run".
 
 **Frame.** LightBurn's button that traces the outline of the job with the laser off. OctoBurn
 remembers the last frame and checks it against obstacles.
 
-**Armed, arm, disarm.** The laser can fire only while it is armed. You arm it with two clicks on the
-Burn pane. It disarms by itself after the arm time (30 minutes unless you change the setting), when
-the door opens, and when LightBurn disconnects.
+**Armed, arm, disarm.** The laser can fire only while it is armed. You arm it with two clicks on
+**Arm the laser** on the Burn pane. It disarms by itself after the arm time (30 minutes unless you
+change the setting), when the door opens, when LightBurn disconnects, and when a camera or probe
+routine starts.
 
 **Alarm.** The bridge has stopped a LightBurn job and refuses everything LightBurn sends until the
 alarm is cleared. It happens when the laser is disarmed or the door opens in the middle of a job,
@@ -156,8 +164,9 @@ itself at very low power, so treat it as a laser. On the 2W infrared it is a red
 `(lhp head=10W mode=flat)`. It tells OctoBurn which laser and mode the job is for. A burn without
 it is refused.
 
-**Seated, safety state.** The laser module reports whether it is clipped onto the head and upright.
-OctoBurn refuses to arm unless it is ("safety 0").
+**Seated, safety state.** The laser module reports whether it can fire, as a code. 0 is fine; 0x4
+means it is not clipped onto the head (or lies on its side); 0x2 means it is too hot. OctoBurn
+refuses to arm unless the code is 0.
 
 **Link guard.** A watchdog for the USB link. If the printer stops answering during a burn, it stops
 the job and turns the laser off.
@@ -171,10 +180,9 @@ laser work and on for 3D printing. OctoBurn offers a button for each.
 **Head camera.** The camera inside the 10W laser module. Its photos reach OctoBurn through the
 Snapmaker touchscreen.
 
-**Overview.** One photo of the whole bed from high up.
-
-**Close-up.** Photos taken from low over a box you drew, corrected and joined into one sharp image
-that LightBurn can show under your design.
+**Overview, close-up.** An overview is one photo of the whole bed from high up. A close-up is
+photos taken from low over a box you drew on it, corrected and joined into one sharp image that
+LightBurn can show under your design.
 
 **Tile.** One of the photos a close-up is made of. **Seam**: where two tiles meet.
 
@@ -186,8 +194,8 @@ name is ChArUco). The camera is calibrated by photographing it from many positio
 
 **Solve ("Solve the lens").** Working the camera's numbers out from the board photos.
 
-**Held-back photos.** Photos left out of the solve and then used to test it. "Camera fit: held-back
-photos within 0.18 mm" is the size of the error on photos the solve never saw.
+**Held-back photos.** Photos left out of the solve and then used to test it. "held-back photos within
+0.18 mm" is the size of the error on photos the solve never saw.
 
 **Candidate ("New calibration, not in use yet").** The result of a solve. Nothing uses it until you
 press "Use this calibration".
@@ -195,8 +203,8 @@ press "Use this calibration".
 **Cross (alignment crosses).** Four small crosses you burn at known LightBurn positions. Photographs
 of them tell OctoBurn where the camera is relative to the laser beam.
 
-**Line the camera up with the laser (older name: tie to the beam).** The step that uses the cross
-photos. Until it is done, the calibration knows the lens but not where the beam is.
+**Line the camera up with the laser (tie, stage B).** The step that uses the cross photos. Until it
+is done, the calibration knows the lens but not where the beam is. Solving the lens is stage A.
 
 **rms.** A kind of average size of an error. "0.2 mm rms" means errors are typically about 0.2 mm,
 and single points can be about twice that.
@@ -209,16 +217,14 @@ calibration.
 ArUco). OctoBurn finds markers on a printed sheet and reports where they are in LightBurn
 coordinates, so that a cut or a burn can be lined up with the print.
 
-**Layout.** Where a sheet's markers were meant to be in the design. A print-and-cut tool sends it
-with its request so that OctoBurn can check the sheet against it.
-
 ## The probe
 
 **Probe, probe head.** A home-made part: a BLTouch-style touch sensor on a printed plate that takes
-the laser's place on the head. Optional.
+the laser's place on the head. Optional. Its **pin** is the small plunger: Deploy lowers it, Stow
+raises it.
 
-**Probe board.** The small Wi-Fi board on the probe head that reports touches to OctoBurn. Older
-text calls it "the ESP".
+**Probe board.** The small Wi-Fi board on the probe head that reports touches to OctoBurn (an ESP32,
+so older text calls it "the ESP"). No probe? Leave **Probe board address** empty.
 
 **Probe here.** The button in OctoPrint's Control tab that measures the height of the spot under
 the probe.
@@ -227,8 +233,6 @@ the probe.
 a finger when asked.
 
 **Latched.** The probe board has recorded a touch and holds it until OctoBurn has read it.
-
-**Pin.** The probe's small plunger. Deploy lowers it, Stow raises it.
 
 ## Rotary words
 
@@ -239,28 +243,24 @@ clamped perfectly centred.
 
 **Housing.** The body of the rotary module. The probe touches it as a fixed reference.
 
-**Stale (measurement).** A rotary measurement that can no longer be trusted, for example because the
-rotary was moved.
+**Stale (measurement).** A rotary measurement that can no longer be trusted, as after the rotary moved.
 
 ## 3D printing words
 
-**Run-out.** The filament has come to its end.
-
-**Filament sensor.** A switch in the print head that tells whether filament is present.
+**Run-out.** The filament has come to its end. The print head's filament sensor tells whether
+filament is present.
 
 **Park.** Moving the head away from the print to a fixed place while the print waits.
 
 **Standby temperature.** A lower nozzle temperature used while a paused print waits, so the
 filament does not cook.
 
-**Purge.** Pushing a little filament through the nozzle to clear the old colour.
-
-**Guard (print-start guard).** OctoBurn's check of the bed mesh when a 3D print starts.
+**Guard.** OctoBurn's check of the bed mesh when a 3D print starts ("When a print starts").
 
 ## Other
 
 **Build number.** A line at the foot of the OctoBurn tab, such as "OctoBurn fork build
-2026.12.07.1". It tells this fork's builds apart from each other and from the original project.
+2026.12.07.2". It tells this fork's builds apart from each other and from the original project.
 
 **Activity log.** The drawer at the bottom of the tab. It lists what OctoBurn did and why it
 refused something, with times.
