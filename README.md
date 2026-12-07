@@ -164,6 +164,12 @@ sudo service octoprint restart
 The close-up camera also needs `numpy` and `opencv-python-headless` in OctoPrint's Python
 (`pip install "./octoburn[closeup]"`). Everything else runs without them.
 
+A build of this fork says which one it is: the foot of the OctoBurn tab reads "OctoBurn fork build
+2026.12.07.1" (the day the build was cut and a counter within that day), the status
+(`GET /api/plugin/laserheightprobe`) carries the same string as `build`, and OctoPrint's plugin
+list shows the version as `0.1.0+fork.20261207.1`. The original project's builds are a plain
+`0.1.0` and have no such line.
+
 ## The setup
 
 **WARNING: The laser stays plugged in. Never fire it while the probe is in the bay.**

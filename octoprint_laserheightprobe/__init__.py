@@ -43,6 +43,7 @@ from . import bedcam, camera_model, closeup_plan, lightburn_camera, statefile
 from . import bedmesh
 from . import air as air_mod, purifier as purifier_mod, redot
 from . import filament as filament_mod
+from ._build import BUILD
 from .closeup_job import CloseupJob
 from .closeup_libs import CloseupError, versions as closeup_versions
 from .esp import EspError, EspProbe
@@ -599,6 +600,11 @@ class LaserHeightProbePlugin(
 
     def is_template_autoescaped(self):
         return True
+
+    def get_template_vars(self):
+        """For the templates, as plugin_laserheightprobe_<name>: which build of the fork this is
+        (_build.py), shown at the bottom of the tab."""
+        return dict(build=BUILD)
 
     def get_template_configs(self):
         return [
@@ -2347,16 +2353,21 @@ class LaserHeightProbePlugin(
 
     def _focus_range(self, config, module, z_max):
         """(lowest, highest, why) a focus Z given through the API may be. Lowest: 1 mm under the
-        bare bed's own focus (the loaded map's base focus, else the bed height plus the module's
-        focus offset) when that is known: nothing is burned below the bed. When it is not known,
-        the module's lowest point (module_gap under the focus) must stay above Z0, the bottom of
-        the travel. Highest: the Z soft limit."""
+        bed's own focus (the loaded map's base focus, else the bed height plus the module's focus
+        offset) when that is known: nothing is burned below the bed. With something fitted on the
+        bed (platform_height) the bed is its top, so the floor is that much higher; a map is
+        lifted by what was fitted after it was probed, as in _dot_bed_focus. When the bed is not
+        known, the module's lowest point (module_gap under the focus) must stay above Z0, the
+        bottom of the travel. Highest: the Z soft limit."""
         base = (self._map or {}).get("base") or {}
+        platform = self._platform(config)
         if self._mesh_loaded() and base.get("focus") is not None:
-            low, why = float(base["focus"]) - 1.0, "1 mm under the height map's base focus Z%.2f" % float(base["focus"])
+            bed = float(base["focus"]) + max(0.0, platform - float((self._map or {}).get("platform") or 0.0))
+            low, why = bed - 1.0, "1 mm under the height map's base focus Z%.2f" % bed
         elif config.get("flat_bed_z") is not None and (module or {}).get("focus_offset") is not None:
-            bed = config["flat_bed_z"] + module["focus_offset"]
-            low, why = bed - 1.0, "1 mm under the bare bed's focus Z%.2f" % bed
+            bed = config["flat_bed_z"] + module["focus_offset"] + platform
+            low, why = bed - 1.0, ("1 mm under the bare bed's focus Z%.2f" % bed if not platform else
+                                   "1 mm under the focus Z%.2f on top of the %g mm that is on the bed" % (bed, platform))
         else:
             low, why = float(config["module_gap"]), ("the bed height is not set, so only this is known: the module's "
                                                     "lowest point, %g mm under the focus, must stay above Z0"
@@ -5295,6 +5306,7 @@ class LaserHeightProbePlugin(
             damaged=[dict(what=what, why=why) for what, why in sorted(self._damaged.items())],
             bed_mesh=self._bed_status_light(),
             filament=self._filament_quietly("status"),       # filament: the Filament card
+            build=BUILD,                                     # which build of the fork answers (_build.py)
         )
 
     def _rotary_status(self):
@@ -5469,7 +5481,8 @@ class LaserHeightProbePlugin(
             if data.get("top") not in (None, ""):
                 # the head drops to 6 mm above this without probing, the pin stowed: it must be a
                 # height the plugin can vouch for, at or above the bed (or the probe's own floor)
-                low = config["flat_bed_z"] - 1.0 if config.get("flat_bed_z") is not None else config.get("z_floor")
+                # (the bed: the top of what is fitted on it, if anything is)
+                low = self._bed_z(config) - 1.0 if config.get("flat_bed_z") is not None else config.get("z_floor")
                 if low is None:
                     raise ValueError("top cannot be checked: neither the bed height nor z_floor is set. Touch the "
                                      "bare bed and press \"Use last result as bed\" (then height, above the bed, works too)")

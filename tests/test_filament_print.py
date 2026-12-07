@@ -74,7 +74,8 @@ def test_a_run_out_pauses_parks_waits_and_resumes_exactly_where_the_job_was(rig)
     assert after == ["M119", "M400", "M114", "M211", "M400", "M114",
                      "G90", "M83", "G1 E-4 F1800", "G1 Z10.3 F600", "G1 X0 Y0 F6000", "M400", "M114"]
     assert (m.x, m.y, m.z) == (0.0, 0.0, 10.3) and m.e == pytest.approx(e0 - 4.0)
-    assert printer.holds == [True, False]                      # the job hold, only while the moves ran
+    # the job hold: the bed mesh guard's two looks (the start, after the home), then only while the moves ran
+    assert printer.holds == [True, False] * 3 and printer.held == 0
     assert (m.nozzle_target, m.bed_target) == (210.0, 60.0)    # nothing has touched the heaters yet
 
     # standby: the nozzle after five minutes, never the bed
@@ -151,7 +152,8 @@ def test_the_same_flow_with_the_work_in_threads_of_its_own_as_in_octoprint(modul
     rig.api("filament_resume")
     assert printer.state == "printing" and rig.fil.hold is None and rig.fil.busy is None
     assert printer.run() is True and printer.job_lines() == job() and m.e == 117.0 and m.unsafe == []
-    assert printer.holds == [True, False] * 4                  # the pause moves and the three buttons
+    # the bed mesh guard's two looks, then the pause moves and the three buttons
+    assert printer.holds == [True, False] * 6 and printer.held == 0
 
 
 def test_a_button_that_fails_leaves_the_pause_in_place_and_the_standby_clock_running(rig):
@@ -253,7 +255,7 @@ def test_nothing_is_polled_while_the_monitor_is_off(module, tmp_path):
     rig.machine.ends_after = 42.0
     rig.printer.start(job())
     assert rig.printer.run() is True                            # the print runs dry: the monitor is off
-    assert "M119" not in rig.printer.lines() and rig.printer.job_lines() == rig.printer.lines()
+    assert "M119" not in rig.printer.lines() and rig.printer.others() == []
 
 
 def test_with_a_laser_fitted_nothing_is_polled_and_the_buttons_are_refused(module, tmp_path):
@@ -271,7 +273,7 @@ def test_with_a_laser_fitted_nothing_is_polled_and_the_buttons_are_refused(modul
 
 
 def test_a_job_started_before_the_head_was_detected_asks_once_what_is_fitted(module, tmp_path):
-    rig = FilamentRig(module, tmp_path, detected=None)
+    rig = FilamentRig(module, tmp_path, detected=None, settings=dict(mesh_guard="off"))   # the monitor by itself
     rig.machine.ends_after = 42.0
     rig.printer.start(job())
     assert rig.printer.run() is False
@@ -342,14 +344,14 @@ def test_lines_the_user_types_and_jobs_with_another_head_are_not_touched(module,
     rig.printer.start(["G90", "M600", "G1 X1"])
     assert rig.printer.run() is True and rig.machine.unsafe == ["M600"]
     rig = FilamentRig(module, tmp_path, settings=dict(filament_guard_codes=False))
-    rig.printer.start(["G90", "M600", "M76", "G1 X1"])
+    rig.printer.start(["G28", "G90", "M600", "M76", "G1 X1"])
     assert rig.printer.run() is True and rig.machine.unsafe == ["M600", "M76"]
 
 
 # -- other kinds of job ----------------------------------------------------------------------------
 
 def test_a_job_in_relative_extrusion_gets_m83_back(rig):
-    lines = ["M104 S210", "M109 S210", "G90", "M83", "G1 Z0.3 F600", "G1 X50 Y50 F6000"]
+    lines = ["M104 S210", "M109 S210", "G28", "G90", "M83", "G1 Z0.3 F600", "G1 X50 Y50 F6000"]
     lines += ["G1 X%d Y%d E2.5 F1500" % (50 + 50 * (i % 2), 50 + (i // 2) % 2 * 50) for i in range(60)]
     hold = run_out(rig, lines)
     e0 = rig.machine.e + 4.0
@@ -366,7 +368,7 @@ def test_a_job_in_relative_extrusion_gets_m83_back(rig):
 
 
 def test_a_job_in_relative_positioning_is_parked_with_absolute_moves_and_gets_g91_back(rig):
-    lines = ["M104 S210", "M109 S210", "G90", "M82", "G92 E0", "G1 X50 Y50 Z0.3 F3000", "G91"]
+    lines = ["M104 S210", "M109 S210", "G28", "G90", "M82", "G92 E0", "G1 X50 Y50 Z0.3 F3000", "G91"]
     lines += ["G1 X%d Y%d E2.5" % ((10, 0), (0, 10), (-10, 0), (0, -10))[i % 4] for i in range(60)]
     hold = run_out(rig, lines)
     m = rig.machine
@@ -383,7 +385,7 @@ def test_a_job_in_relative_positioning_is_parked_with_absolute_moves_and_gets_g9
 
 
 def test_a_job_that_has_set_no_feed_rate_yet_gets_the_firmware_default_back(rig):
-    lines = ["M104 S210", "M109 S210", "G90", "M82", "G92 E0", "G1 Z0.3"]
+    lines = ["M104 S210", "M109 S210", "G28", "G90", "M82", "G92 E0", "G1 Z0.3"]
     lines += ["G1 X%d Y50 E%g" % (50 + 10 * (i % 2), 2.5 * (i + 1)) for i in range(40)]
     hold = run_out(rig, lines)
     assert hold.job.feed is None
@@ -395,7 +397,7 @@ def test_a_job_that_has_set_no_feed_rate_yet_gets_the_firmware_default_back(rig)
 
 
 def test_near_the_top_of_the_travel_the_lift_is_clamped(rig):
-    lines = ["M104 S210", "M109 S210", "G90", "M82", "G92 E0", "G1 Z325 F600"]
+    lines = ["M104 S210", "M109 S210", "G28", "G90", "M82", "G92 E0", "G1 Z325 F600"]
     lines += ["G1 X%d Y50 E%g F1800" % (50 + 10 * (i % 2), 2.5 * (i + 1)) for i in range(40)]
     hold = run_out(rig, lines)
     assert hold.lift_z == 329.0 and rig.machine.z == 329.0 and "G1 Z329 F600" in rig.printer.lines()
@@ -509,7 +511,8 @@ def test_read_the_sensor_now_shows_the_word_and_what_it_is_taken_to_mean(rig):
 
 def test_the_plugin_never_asks_for_a_cold_extrusion(rig):
     # a "print" whose nozzle target is below the firmware's limit: every extruder move is refused by the firmware
-    lines = ["M104 S150", "G90", "M82", "G92 E0", "G1 Z0.3 F600"] + ["G1 X%d Y50 F3000" % (50 + i) for i in range(20)]
+    lines = ["M104 S150", "G28", "G90", "M82", "G92 E0", "G1 Z0.3 F600"]
+    lines += ["G1 X%d Y50 F3000" % (50 + i) for i in range(20)]
     rig.printer.start(lines)
     rig.printer.run(lines=12)
     cold_before = list(rig.machine.cold)
@@ -529,7 +532,7 @@ def test_the_plugin_never_asks_for_a_cold_extrusion(rig):
 
 
 def test_filament_is_not_moved_when_the_jobs_nozzle_target_is_not_known(rig):
-    lines = ["G90", "M82", "G92 E0", "G1 Z0.3 F600"] + ["G1 X%d Y50 F3000" % (50 + i) for i in range(20)]
+    lines = ["G28", "G90", "M82", "G92 E0", "G1 Z0.3 F600"] + ["G1 X%d Y50 F3000" % (50 + i) for i in range(20)]
     rig.printer.start(lines)
     rig.printer.run(lines=10)
     rig.api("filament_change")
@@ -737,4 +740,6 @@ def test_the_plugin_itself_never_sends_g27_m600_m25_or_m76(rig):
     rig.printer.run()
     assert rig.machine.unsafe == []
     codes = {line.split()[0] for line, tags in rig.printer.wire if "source:file" not in tags}
-    assert codes == {"M119", "M400", "M114", "M211", "M118", "G90", "M83", "M82", "G1", "G92", "M104", "M109", "M105"}
+    assert codes == {"M119", "M400", "M114", "M211", "M118", "G90", "M83", "M82", "G1", "G92", "M104", "M109", "M105",
+                     "M1006", "M420"}                           # the last two: the bed mesh guard's readings
+    assert {line.split()[0] for line in rig.printer.others()} == codes - {"M1006", "M420"}

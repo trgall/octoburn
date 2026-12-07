@@ -377,3 +377,31 @@ def test_the_burn_pane_and_the_settings_page_both_ask_what_is_on_the_bed():
     assert 'command("set_platform", {height: want})' in save and "want < had && !window.confirm(" in save
     # the Laser chip and the armed chip carry it when it is not zero
     assert "laser.value += platformNote();" in js and '"ARMED " + self.uiArmClock() + platformNote()' in js
+
+
+# -- the floors the API checks added (merged 2026-12-07) -----------------------------------------------
+
+def test_a_focus_given_as_a_number_may_not_be_below_the_top_of_what_is_fitted(module, tmp_path):
+    bare, _ = flat(module, tmp_path / "bare")
+    bare._api_bridge_mode(dict(mode="flat", focus_z=21.5))                # 0.7 mm under the bare bed's focus, 22.2: allowed
+    assert bare._grbl.context.focus_z == 21.5
+    p, _ = flat(module, tmp_path / "fitted", platform_height=FITTED)
+    config = p._checked_loose()
+    module_10w = module.config_module.find_module(config["laser_modules"], "10W")
+    low, high, why = p._focus_range(config, module_10w, 330.0)
+    assert low == pytest.approx(22.2 + FITTED - 1.0) and high == 330.0
+    assert why == "1 mm under the focus Z30.70 on top of the 8.5 mm that is on the bed"
+    assert bare._focus_range(bare._checked_loose(), module_10w, 330.0)[0] == pytest.approx(21.2)
+    with pytest.raises(ValueError):
+        p._api_bridge_mode(dict(mode="flat", focus_z=21.5))               # that is inside what is fitted
+    assert p._grbl.context is None
+    p._api_bridge_mode(dict(mode="flat", focus_z=31.0))
+    assert p._grbl.context.focus_z == 31.0
+
+
+def test_probe_here_from_a_top_does_not_start_inside_what_is_fitted(module, tmp_path):
+    from test_api_checks import here_plugin, moves
+    p, rig = here_plugin(module, tmp_path, flat_bed_z=13.6, platform_height=FITTED)     # the tap test done
+    with pytest.raises(ValueError, match="top .* from 21.1 to 394 mm"):
+        p._api_here(dict(top=15.0))                           # above the bare bed (13.6) but 7 mm inside what is on it
+    assert moves(rig) == [] and not p._running()
