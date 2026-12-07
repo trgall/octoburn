@@ -5,6 +5,15 @@
 **New here? Start with the [user guide](docs/USER_GUIDE.md)**, the everyday workflows with
 screenshots. This README is the reference.
 
+| If you want to | Read |
+|---|---|
+| Install this fork, update it, connect LightBurn | [docs/INSTALL.md](docs/INSTALL.md) |
+| Get from a fresh install to a first safe burn | [docs/FIRST_SETUP.md](docs/FIRST_SETUP.md) |
+| Calibrate the camera | [docs/CALIBRATION.md](docs/CALIBRATION.md) |
+| 3D print with OctoBurn installed: bed mesh and filament | [docs/PRINTING.md](docs/PRINTING.md) |
+| Look up a message | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
+| Look up a word | [docs/GLOSSARY.md](docs/GLOSSARY.md) |
+
 OctoBurn is an OctoPrint plugin for the Snapmaker 2.0 A350's lasers, the 10W and the 2W
 infrared. LightBurn drives the machine through it, and OctoBurn handles what LightBurn cannot see.
 It finds the focus with the probe, the red dot or a height map the printer follows. It
@@ -146,28 +155,36 @@ multi-point job, probed height maps and measuring a rotary object need it.
 
 ## Install
 
+**[docs/INSTALL.md](docs/INSTALL.md) has the full instructions**: requirements, Docker, updating,
+uninstalling, what a restart does, where the data is kept, and connecting LightBurn. In short:
+
 This plugin is not on the OctoPrint plugin repository. In OctoPrint, open Settings, Plugin
-Manager, Get More, and paste this into "... from URL":
+Manager, Get More, and paste this fork's address into "... from URL":
 
 ```
-https://github.com/chrisns/octoburn/releases/download/v0.1.0/octoprint_laserheightprobe-0.1.0-py3-none-any.whl
+https://github.com/trgall/octoburn/archive/refs/heads/photogrammetry.zip
 ```
 
-Or install it into the Python that runs OctoPrint from a checkout:
+Do not install the original project's `octoprint_laserheightprobe-0.1.0-py3-none-any.whl` when
+you want what this README describes: it is a different, older build with the same version number.
+
+Or install from a checkout of this fork's `photogrammetry` branch into the Python that runs
+OctoPrint:
 
 ```bash
-git clone https://github.com/chrisns/octoburn.git
+git clone --branch photogrammetry https://github.com/trgall/octoburn.git
 ~/oprint/bin/pip install ./octoburn
 sudo service octoprint restart
 ```
 
-The close-up camera also needs `numpy` and `opencv-python-headless` in OctoPrint's Python
-(`pip install "./octoburn[closeup]"`). Everything else runs without them.
+The close-up camera, camera calibration, sheet markers and the red dot also need `numpy` and
+`opencv-python-headless` in OctoPrint's Python (`pip install "./octoburn[closeup]"`, or
+`pip install numpy opencv-python-headless`). Everything else runs without them.
 
-A build of this fork says which one it is: the foot of the OctoBurn tab reads "OctoBurn fork build
-2026.12.07.1" (the day the build was cut and a counter within that day), the status
+A build of this fork says which one it is: the foot of the OctoBurn tab reads, for example, "OctoBurn fork build
+2026.12.07.2" (the day the build was cut and a counter within that day), the status
 (`GET /api/plugin/laserheightprobe`) carries the same string as `build`, and OctoPrint's plugin
-list shows the version as `0.1.0+fork.20261207.1`. The original project's builds are a plain
+list shows the version as `0.1.0+fork.20261207.2`. The original project's builds are a plain
 `0.1.0` and have no such line.
 
 ## The setup
@@ -184,12 +201,33 @@ laser without a power cycle. So:
 2. Clip the probe head into the bay.
 3. Put the object on the bed.
 
-The plugin sends only `G0`, `G28`, `G90`, `M211 S1`, a bare `M92`, and the `M400`, `M114`
+**The probe routines** (Probe here, the automatic job, the reference touch, the rotary
+measurement) send only `G0`, `G28`, `G90`, `M211 S1`, a bare `M92`, and the `M400`, `M114`
 and `M118` that confirm each step. `G91` appears only in a blind 5 mm raise, if the position
-cannot be read at the end of a job. The one laser command is a bare `M5`, laser off, sent first
-in every Probe here, job and calibration. It never sends `M3` or `M4`, a fan command or a heater
+cannot be read at the end of a job. Their one laser command is a bare `M5`, laser off, sent first
+in every Probe here, job and calibration. They never send `M3` or `M4`, a fan command or a heater
 command. A test runs Probe here, whole jobs, a calibration and aborts, and fails if any other
 command appears.
+
+That is true of the probe routines only. Other parts of the plugin do send laser, fan and heater
+commands, each only in the case named here:
+
+- **Laser power, from LightBurn.** The LightBurn bridge passes LightBurn's burns on (`M3 S0` once,
+  then the power on each `G1`) while a mode is set, the laser is armed, the module reports it is
+  on the head and the door is shut. See [LightBurn bridge](#lightburn-bridge-live-jog-frame-start-from-lightburn).
+- **The pointer.** With the pointer switched on, the 10W's own beam at low power (`M3 S10` of 255
+  by default, or LightBurn's Fire button and framing capped at that), or the 2W IR's crosshair
+  (`M2002 T3 P1`). It needs the laser on the head, and goes off by itself after a few minutes.
+- **The red dot.** The 10W's red light is switched on for a reading and off again (`M2002 L1`,
+  `L0`). It is not the laser beam.
+- **Fans.** The air purifier's fan (`M1011`) and, with it, the enclosure fan (`M1010 S4`), when the
+  purifier runs for a laser job.
+- **The nozzle heater, for a 3D print paused for filament.** While a print waits on the Filament
+  card the nozzle is cooled to a standby temperature and reheated (`M104`, `M109`), never above
+  what the job itself had set; cancelling during the pause switches the heaters off. See
+  [3D printing: filament](#3d-printing-filament).
+
+Nothing here arms the laser or starts a burn by itself.
 
 ## Probe here (the everyday workflow)
 
@@ -206,7 +244,8 @@ OctoPrint's layout ever moves the jog panel, the panel appears in the sidebar in
 4. Press **Probe here**. The plugin:
    1. sends `M5` and reads the position (M114), so the start Z is wherever you left the head;
    2. resets the probe and proves the pin with touch mode: up (output HIGH) after the reset,
-      down (output LOW) after the deploy (the **Verify pin** setting, on by default). Then it
+      down (output LOW) after the deploy ("Check the pin before the first touch of every point"
+      under Advanced in the settings, on by default). Then it
       checks the pin came out clear. If the pin touched something on the way out, or cannot
       deploy, it resets the probe and says "raise Z a little and retry";
    3. steps down: 0.5 mm steps, then 0.1, then 0.02, re-arming the pin between stages, at most
@@ -252,6 +291,15 @@ jobs never heat, so they are unaffected.
 **Nothing fires unless the laser is on the head.** Arming, a bridge mode with the laser armed,
 and the pointer all ask M2002 S1 first and refuse unless the state is 0. Going by the public module
 source, the firmware's inline `G1 S` path may not check the state on the 10W, so the plugin does.
+
+**Nothing moves by itself with the door open.** The routines that move the head by themselves (the
+head photo, close-ups, calibration photos, the marker search, the red dot's routines, the bed
+camera's photo and the automatic home) ask the printer for the enclosure door (`M1010`) before
+they start. They refuse while it is open, and also when the printer does not answer. Opening the
+door while one of them, or a probe routine, is moving the head stops it before its next move (the
+tap test, which moves nothing, carries on). An armed laser is disarmed, and a LightBurn job in
+progress ends in an alarm. A printer that reports no enclosure door is not held back. Jogging by
+hand and LightBurn's own moves are not stopped by the door.
 
 **Deploy**, **Stow** and **Reset** drive the pin by hand. The status line shows whether the ESP
 answers, whether the latch is set, and the pin as last commanded. The ESP cannot report the pin
@@ -414,7 +462,10 @@ above the bed (worked out from the numbers, not tried). A machine never levelled
 reset has 9.0 everywhere.
 
 The **Printing** page of the tab (a page of its own with a laser fitted, shown by itself with the
-print head) deals with that. Nothing on it moves the head or heats anything.
+print head) deals with that. Nothing in its bed mesh cards moves the head or heats anything (the
+Filament card on the same page does both, during a print: see [3D printing: filament](#3d-printing-filament)).
+[docs/PRINTING.md](docs/PRINTING.md) is the step-by-step version of this section and of the
+filament one, and says which parts have been tried on a machine.
 
 - **Read the mesh** asks the printer for its mesh and what is fitted (`M420 V`, `M1006`). It is
   drawn as a heat map, back row at the top, each cell with its value, either as measured or with
@@ -818,10 +869,13 @@ from scripts, listens on 127.0.0.1 of the computer running LightBurn only.
 
 1. Pick the mode in OctoPrint: `{"command": "bridge_mode", "mode": "rotary" | "flat" | "off",
    "laser": false, "dry_run": false}`. Rotary binds the stored rotary measurement and the
-   module's focus offset; flat binds the last Probe here (under an hour old) plus the offset, and
-   the M211 soft limits less the beam offset. The work-offset guard (step counters - M114 + M206)
-   must be zero. A new probe job, a printer disconnect or another mode drops it. Flat mode
-   also takes `focus_z` (the focus height itself) or `height` (mm above the bare bed). A
+   module's focus offset. Flat binds one focus height and the M211 soft limits less the beam
+   offset. The focus comes from one of three places: `height` (mm above the bare bed, added to the
+   bed height plus the focus offset: this is what the Burn pane's "On the bed, or on material"
+   and the automatic mode send), `focus_z` (the focus height itself, as the red-dot choices send),
+   or, with neither, the last Probe here plus the offset, which must be under an hour old. The
+   work-offset guard (step counters - M114 + M206)
+   must be zero. A new probe job, a printer disconnect or another mode drops it. A
    `focus_z` is refused when it is more than 1 mm under the bare bed's own focus (the bed
    height plus the module's focus offset, or the loaded height map's base focus) or above the
    printer's Z limit; with no bed height set it must be at least `module_gap`.
@@ -1062,6 +1116,11 @@ folder). **Go back to the previous calibration** puts the newest kept one back i
 the one it replaces, so pressing it twice ends where it started. A calibration that is not lined
 up with the laser, or whose numbers no camera could have (a focal length or lens centre far
 outside the photo, or not a number), is refused.
+
+The 56 photos and 25 minutes are the A4 board's. The large board and the two Letter sheets take
+63 photos in about 10 minutes, from Z80 up. [docs/CALIBRATION.md](docs/CALIBRATION.md) walks
+through the whole calibration for a user: choosing a board, each row of the result table, every
+message the solve can give, and when to calibrate again.
 
 A calibration covers the head heights its board was photographed from, and a close-up outside
 them is refused. The **Stand-off** setting (how high the head goes above the work for a close-up,
