@@ -254,8 +254,15 @@
     <div class="lhp-card">
       <h5><i class="fas fa-camera"></i> Close-up camera</h5>
       <p class="muted lhp-small" data-bind="text: closeupText"></p>
+      <!-- ko if: closeupImage() === false -->
+      <div class="lhp-closeup-none">
+        <i class="far fa-image"></i>
+        <strong>No overview yet.</strong> Press <strong>Overview</strong> to take one: the box for a close-up is drawn on it.
+      </div>
+      <!-- /ko -->
+      <!-- ko if: closeupImage -->
       <div class="lhp-closeup laserheightprobe-closeup">
-        <img data-bind="attr: {src: closeupSrc}" alt="">
+        <img data-bind="attr: {src: closeupSrc}" alt="Photo of the bed from above">
         <svg viewBox="0 0 320 350" preserveAspectRatio="none"
              data-bind="event: {mousedown: closeupDragStart, mousemove: closeupDragMove, mouseup: closeupDragEnd, mouseleave: closeupDragEnd}">
           <!-- ko if: closeupPlanData -->
@@ -276,6 +283,7 @@
         </svg>
       </div>
       <p class="muted lhp-small">Drag a box round the work. Yellow: your box. Dashed red: where the module will go. Red: obstacles.</p>
+      <!-- /ko -->
       <div class="lhp-actions">
         <button class="btn" data-bind="click: closeupOverview, enable: canProbe() && printerReady() && !running()"
                 title="The 10W's whole-bed photo from Z290: the image the box is drawn on"><i class="fas fa-image"></i> Overview</button>

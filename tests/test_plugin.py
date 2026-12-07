@@ -2232,3 +2232,15 @@ def test_the_door_and_heater_refusals_pop_up_under_titles_that_say_what_happened
     heat = [m for m in p._plugin_manager.sent if m.get("type") == "refused"]
     assert len(heat) == 1 and heat[0]["title"] == "Heating refused: ThermalRunaway is off"
     assert all(m["title"] != "Laser fitted" for m in door + heat)
+
+
+def test_before_the_first_overview_the_preview_is_an_empty_answer_and_the_status_says_there_is_no_image(
+        module, tmp_path):
+    p = make_plugin(module, Rig(), tmp_path)
+    assert p._status_light()["closeup_image"] is False
+    assert p.closeup_preview() == ("", 204)                   # not a 404 in the browser's console
+    os.makedirs(os.path.join(str(tmp_path), "closeup"))
+    with open(os.path.join(str(tmp_path), "closeup", "closeup.jpg"), "wb") as handle:
+        handle.write(b"not really a jpeg")
+    assert p._status_light()["closeup_image"] is True
+    assert p.closeup_preview().body == b"not really a jpeg"   # no OpenCV decode of this: the saved file as it is

@@ -2287,12 +2287,14 @@ class LaserHeightProbePlugin(
 
     @octoprint.plugin.BlueprintPlugin.route("/closeup_preview.jpg", methods=["GET"])
     def closeup_preview(self):
-        """A light copy of the close-up image (1200 px wide) for the OctoPrint tab."""
+        """A light copy of the close-up image (1200 px wide) for the OctoPrint tab. Before the first
+        overview there is none: an empty answer (204), not an error in the browser's console (the tab
+        does not ask until the status says closeup_image)."""
         jpeg = self._closeup_preview
         if jpeg is None:
             full = self._closeup_bytes()                    # after a restart: from the saved image
             if full is None:
-                return flask.abort(404)
+                return flask.make_response("", 204)
             try:
                 from . import cvio
                 jpeg = self._closeup_preview = cvio.encode(cvio.shrink_to(cvio.decode(full), PREVIEW_WIDTH), 85)
@@ -2372,6 +2374,12 @@ class LaserHeightProbePlugin(
             except OSError:
                 return None
         return self._closeup_jpeg
+
+    def _closeup_exists(self):
+        """Whether there is a close-up image to show: the tab asks before it requests the preview."""
+        if self._closeup_preview is not None or self._closeup_jpeg is not None:
+            return True
+        return os.path.exists(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, CLOSEUP_FILE))
 
     def _closeup_status(self):
         if self._closeup_last is None and not self._closeup_disk_read:
@@ -4110,6 +4118,7 @@ class LaserHeightProbePlugin(
                         last_verify=dict(((self._rotary or {}).get("last_verify") or {}), points=None) or None,
                         partial=bool(getattr(self, "_rotary_partial", None)))
             if self._rotary else None,
+            closeup_image=self._closeup_exists(),
             bridge=self._bridge_status(),
             detected=self._detected,
             height_map=self._map_summary(),

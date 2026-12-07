@@ -110,3 +110,19 @@ def test_the_tab_shows_the_alarm_with_its_reason_and_the_ways_to_clear_it():
     unknown = re.search(r'<div class="lhp-bar lhp-bar-unknown"[^>]*data-bind="visible: uiStatusUnknown">(.*?)</div>',
                         source, re.S).group(1)
     assert "Status unknown" in unknown and "may be armed" in unknown
+
+
+def test_the_camera_pane_asks_for_no_image_before_there_is_one():
+    """Before the first overview the preview does not exist: no <img> (so no request), no drawing
+    area stretched over nothing, and a line saying what to press."""
+    source = _template("laserheightprobe_tab.jinja2")
+    image = source.index("attr: {src: closeupSrc}")
+    opened = source.rindex("<!-- ko if: closeupImage -->", 0, image)
+    closed = source.index("<!-- /ko -->", source.index("</svg>", image))
+    inside = source[opened:closed]
+    assert "<svg" in inside and "closeupDragStart" in inside            # the drawing area comes with the photo
+    assert inside.count("<!-- ko") == inside.count("<!-- /ko") + 1      # ... and that is the block it closes
+    assert source.count("closeupSrc") == 1 and "closeup_preview" not in source
+    empty = source[source.index("<!-- ko if: closeupImage() === false -->"):opened]
+    assert "No overview yet" in empty and "Overview" in empty and "<img" not in empty
+    assert 'alt="Photo of the bed from above"' in inside

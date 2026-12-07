@@ -144,6 +144,7 @@ $(function () {
         self.closeupStandoff = ko.observable("");
         self.closeupPlanData = ko.observable(null);
         self.closeupT = ko.observable(Date.now());
+        self.closeupImage = ko.observable(null);        // is there a photo to show? null: not known yet
         self.closeupMessage = ko.observable("");
         self.closeupCalibClear = ko.observable(false);
         self.closeupCalibMessage = ko.observable("");
@@ -826,6 +827,7 @@ $(function () {
                 autoHeightLoaded = true;
             }
             put(self.doorInfo, data.door || null);
+            self.closeupImage(data.closeup_image === undefined ? null : !!data.closeup_image);
             put(self.rotary, data.rotary || null);
             var rs = data.rotary || {};
             if (!rotaryGuessed && rs.body_from_y != null && rs.body_to_y != null) {
@@ -1156,6 +1158,7 @@ $(function () {
                 command("closeup_clear").done(function () {
                     self.closeupMessage("Overview taken.");
                     self.closeupT(Date.now());
+                    self.refreshStatus();                  // the first photo: the drawing area appears
                 }).fail(function (r) {
                     self.closeupMessage("Overview taken (" + errorText(r) + ").");
                 });
