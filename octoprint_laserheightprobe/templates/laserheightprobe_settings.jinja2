@@ -389,6 +389,16 @@
       <span class="help-block">The plugin warns when the printer's 28 mm mesh misses a probed height by more than this. Use roughly how far your laser can be out of focus before the burn changes. Allowed: 0.02 to 5 mm.</span>
     </div>
   </div>
+  <div class="control-group">
+    <div class="controls">
+      <label class="checkbox">
+        <input type="checkbox" id="lhp-set-surface_mode_enabled" data-bind="checked: settings.plugins.laserheightprobe.surface_mode_enabled">
+        Surface mode: the LightBurn bridge follows the height map
+      </label>
+      <span class="help-block text-warning">New and not yet tried on a machine. Start with a dry run, high above the object.</span>
+      <span class="help-block">With it on, "Follow this map" (Surface tab) sets the bridge's surface mode: the head's Z follows the height map on every move, with the printer's own levelling off. Burns over ground the map does not cover, or where the laser module (Module gap under its whole outline) would come within 0.5 mm of the surface, are refused with an alarm. Off: the mode is refused.</span>
+    </div>
+  </div>
 
   <h4>Probe: how each point is measured</h4>
   <div class="control-group">

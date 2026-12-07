@@ -1370,6 +1370,15 @@ $(function () {
                     " (loaded in the printer if a map was loaded; otherwise press Load into the printer).");
             }).fail(fail(self.mapMessage)).always(function () { self.dotBusy(false); });
         };
+        // Surface mode: the bridge writes the head's Z from this map on every move (#87)
+        self.surfaceLift = ko.observable("20");          // a dry run's first passes trace the job this far above
+        self.surfaceFollow = function (dry) {
+            self.mapMessage("");
+            command("bridge_mode", {mode: "surface", dry_run: !!dry, lift: dry ? (number(self.surfaceLift()) || 0) : 0}).done(function (out) {
+                self.mapMessage(out.describe || "Surface mode is set.");
+                self.refresh();
+            }).fail(fail(self.mapMessage));
+        };
         self.mapBed = function () {
             command("map_bed").done(function (r) {
                 self.heightMap(r.height_map || null);
@@ -1710,7 +1719,7 @@ $(function () {
         self.bridgePointer = function (on) {
             command("bridge_pointer", {on: on}).done(self.refresh).fail(fail(self.laserMessage));
         };
-        var BRIDGE_MODES = {flat: "Flat mode", rotary: "Rotary mode"};
+        var BRIDGE_MODES = {flat: "Flat mode", rotary: "Rotary mode", surface: "Surface mode"};
         // The mode in words. The server's line is a terse one ("flat: focus Z37.700 (bed Z31.95 + 10W
         // offset 5.75), beam offset X+5.6 Y+5.7, LightBurn X-24.6..320.4 Y-15.7..341.3"): the flat
         // one is taken apart and said in sentences, anything else is shown as it came.
@@ -1856,7 +1865,7 @@ $(function () {
         };
         self.uiFixLabel = function (fix) {
             return {detect: "Detect", ready_for_laser: "Set up for the laser", map_bed: "Back to the bed map",
-                    "tab:rotary": "Open Rotary"}[fix] || "";
+                    "tab:rotary": "Open Rotary", "tab:surface": "Open Surface"}[fix] || "";
         };
         self.uiFix = function (fix) {
             if (fix === "detect") self.detect();
@@ -1950,7 +1959,7 @@ $(function () {
         self.uiDryRun = ko.pureComputed(function () { return /DRY RUN/.test((self.bridge() || {}).describe || ""); });
         self.uiModeName = ko.pureComputed(function () {
             var m = (self.bridge() || {}).mode;
-            return m === "flat" ? "Flat" : (m === "rotary" ? "Rotary" : "");
+            return m === "flat" ? "Flat" : (m === "rotary" ? "Rotary" : (m === "surface" ? "Surface" : ""));
         });
         self.uiArmedText = ko.pureComputed(function () {
             var b = self.bridge() || {};
@@ -1995,7 +2004,8 @@ $(function () {
                  (self.uiAlarm() ? {value: "Alarm", level: "bad", title: self.uiAlarm() + " Press Stop in LightBurn, " +
                                     "reconnect it, or set the mode again to clear it."} :
                  (b.mode ? {value: self.uiModeName() + " mode, " + (self.uiDryRun() ? "dry run, " : "") + "not armed", level: "info",
-                            title: "LightBurn can move the head. Nothing burns until you arm the laser."} :
+                            title: (b.mode === "surface" ? (b.describe || "Surface mode") + ". " : "") +
+                                   "LightBurn can move the head. Nothing burns until you arm the laser."} :
                   {value: "No mode, not armed", level: "ok", title: "No mode picked: nothing LightBurn sends moves the head"})));
             if (b.enabled && self.uiPlatform()) {
                 // what is fitted on the bed raises the focus: said on the chip that says what can fire

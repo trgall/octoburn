@@ -178,6 +178,8 @@
         <button class="btn" data-bind="click: function () { bridgeMode('off'); }, enable: canProbe() && bridge().mode" title="LightBurn can no longer move the head. Nothing sets a mode by itself until you pick one again, also after OctoPrint restarts"><i class="fas fa-stop"></i> Off</button>
       </div>
       <p class="lhp-describe" data-bind="visible: bridge().mode, text: bridgeDescribeText"></p>
+      <p class="text-warning lhp-small" data-bind="visible: bridge().mode === 'surface'">Surface mode is set (Surface tab): the head's Z follows
+        the height map, not the focus above. Flat mode here replaces it.</p>
       <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: focusMessage, visible: focusMessage"></p>
       <p class="muted lhp-small">
         <i class="fas fa-shield-alt"></i> <span data-bind="text: obstaclesText"></span>
@@ -400,7 +402,15 @@
         <button class="btn" data-bind="click: restoreMap, enable: canProbe() && meshState().loaded && printerReady() && !running()" title="Put the printer's own print mesh back (before 3D printing)">Restore print mesh</button>
         <button class="btn" data-bind="click: mapBed, visible: heightMap() && heightMap().source === 'red dot', enable: canProbe() && printerReady() && !running() && !dotBusy()"
                 title="Put the last probed bed map back (loaded into the printer straight away if a map is loaded)"><i class="fas fa-undo"></i> Back to the bed map</button>
+        <button class="btn" data-bind="click: function () { surfaceFollow(false); }, enable: canProbe() && heightMap() && !meshState().loaded && printerReady() && !running()"
+                title="Surface mode: LightBurn's flat jobs burn on this map, the head's Z following it"><i class="fas fa-route"></i> Follow this map (surface mode)</button>
+        <button class="btn" data-bind="click: function () { surfaceFollow(true); }, enable: canProbe() && heightMap() && !meshState().loaded && printerReady() && !running()"
+                title="Surface mode with every burn at power 0: watch the head trace the job"><i class="fas fa-eye"></i> Dry run</button>
+        <label class="lhp-inline">raised <input type="number" min="0" max="50" step="1" class="input-mini" aria-label="How far above the surface the dry run traces the job, in mm" data-bind="value: surfaceLift"> mm</label>
       </div>
+      <p class="muted lhp-small">Follow this map: the LightBurn bridge writes the head's Z from this map on every move, with the printer's
+        levelling off (Restore print mesh first if the map is loaded). New and not yet tried on a machine: switch it on in the settings
+        (Surface mode), and start with a dry run raised high above the object, then lower.</p>
       <div class="alert alert-error" data-bind="visible: meshState().warning, text: meshState().warning"></div>
 
       <!-- ko with: heightMap -->

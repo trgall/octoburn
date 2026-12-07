@@ -1,9 +1,9 @@
 # Laser work on surfaces that are not flat
 
-Status: an offline foundation. Everything described here is pure code with tests and a
-command-line tool. Nothing here is wired into the LightBurn bridge, the plugin's tabs or the
-machine yet, and nothing here has been burned. The numbers below come from a model of the
-machine, not from the machine.
+Status: an offline foundation, and the follow strategy wired into the LightBurn bridge as
+[surface mode](#surface-mode), which is off by default and has not yet been tried on a machine.
+Nothing here has been burned. The numbers below come from a model of the machine, not from the
+machine.
 
 Today the plugin follows an uneven surface by loading a height map into the printer's own
 bed-levelling mesh. That mesh has at most 11 x 11 points over the whole bed, about 28 mm apart,
@@ -65,7 +65,8 @@ last. Bottom up would start with the closest pass. `order="up"` exists for a com
 | File | What it is |
 |---|---|
 | `octoprint_laserheightprobe/surface.py` | The height field: one object for every height source (stereo, fused stereo and points, probe or red-dot points, the stored height map), with a mask of what was measured, an upper bound where the source gives one, slope and curvature, optional smoothing, and synthetic surfaces for tests. Also the laser module's underside as a profile, and `clearance(field, x, y, z)`. |
-| `octoprint_laserheightprobe/surface_plan.py` | The two planners. `Follower` takes one move at a time and has the same methods as the bridge's existing emitters, so a later bridge mode can use it directly. `plan_bands` takes a whole job. |
+| `octoprint_laserheightprobe/surface_plan.py` | The two planners. `Follower` takes one move at a time and has the same methods as the bridge's existing emitters, so the bridge's surface mode uses it directly. `plan_bands` takes a whole job. |
+| `octoprint_laserheightprobe/surface_bridge.py` | Surface mode's emitter for the LightBurn bridge: the `Follower` with a check that the map still holds and the obstacle guard, and the stored height map as a field. See [Surface mode](#surface-mode). |
 | `octoprint_laserheightprobe/surface_sim.py` | The simulator and its report, the side-by-side comparison, the scan-direction advisor and the comparison pattern. |
 | `tools/surface_compare.py` | The command-line tool. |
 
@@ -517,11 +518,98 @@ To measure:
 
 Before any of it: measure the module's underside, and run each job dry first.
 
-## For the bridge mode that comes next
+## Surface mode
+
+The follow strategy, live: a LightBurn job from the flat device burns on the measured surface,
+the bridge writing the head's Z on every move from the height map. **New and not yet tried on a
+machine.** It is refused until "Surface mode" is switched on in the settings (Probe: heights,
+`surface_mode_enabled`).
+
+### How to use it
+
+1. Measure the object: a height map from the red dot or from the probe results (Surface tab,
+   Make a map), after the last home and with what is on the bed set as it is now.
+2. If that map is loaded into the printer (Load into the printer), press Restore print mesh:
+   surface mode writes Z itself, and the firmware's mesh must not lift the head as well.
+3. Surface tab: **Dry run** (surface mode with every burn at power 0, raised by the lift given:
+   every Z that many mm higher, 0 to 50) or **Follow this map (surface mode)**. The API is
+   `{"command": "bridge_mode", "mode": "surface", "dry_run": true, "lift": 20}`; a lift without a
+   dry run is refused.
+4. In LightBurn use the flat device (`(lhp head=10W mode=flat)`), or a copy whose marker says
+   `mode=surface`. Frame, then Start. Arm the laser as for flat mode, only after a dry run.
+
+The Burn pane and the status strip say "Surface mode: following the height map (n x m points,
+built hh:mm)", with the focus on the map's lowest point and where it came from.
+
+### What it does
+
+- The field is the map's own points (probe or red dot), flat triangles between them, in
+  LightBurn mm: heights above the map's lowest point. The focus there is that point's Z plus the
+  fitted module's focus offset, so a module fitted after the map was made focuses with its own
+  offset. The map's Z is the machine's own, so what is on the bed is already in it.
+- The `Follower` plans every move: Z at knots 1 to 2.5 mm apart along each straight run, the feed
+  for the 3D length, feed and power lowered together where Z cannot keep up, travel that goes up
+  over what it cannot clear and never comes down over unmeasured ground.
+- The module is the flat plate at Module gap (`module_gap`) under its whole outline until its
+  underside is measured. Unmeasured ground is taken as no taller than the tallest measured point;
+  anything taller beside the work belongs on the obstacle list.
+- The obstacle list (Camera tab) still applies, with the module's real height on each line: a
+  travel that would pass over an obstacle too low goes up over it, a burn or a beam-off feed that
+  would is refused. The obstacle a red-dot map recorded for its own object is the surface itself
+  and is not counted.
+- Entering the mode switches the printer's bed levelling off (`M420 S0`) and checks it. Leaving
+  the mode leaves it off, which is what flat mode without a loaded map expects; Load into the
+  printer turns it on again for the path where the printer follows the map.
+- Stop, Disarm, the door and the link guard end a surface job exactly as a flat one; after any
+  stop, or after the plugin has moved the head (a red-dot reading, a photo), the next move starts
+  with the preamble and goes up before it goes across. Dry run checks, refuses and times every
+  burn as a burn and writes it at power 0.
+
+### What is refused
+
+When the mode is set: the setting off; no height map; the map loaded into the printer's mesh; no
+home since the printer connected; a map made before the last home; a map made with something
+else on the bed (`platform_height` changed since); the rotary plugged in; a focus outside the Z
+travel; the usual flat-mode checks (work origin, module, beam offset, toolhead).
+
+During a job, each ends the job in the bridge's alarm (stop, beam off, LightBurn told why, Stop
+in LightBurn clears it): a burn over ground the map does not cover (the place is named); a burn
+where the module would come within 0.5 mm of the surface beside it; a burn too steep or too
+sharply bent to follow at a tenth of its speed; a move outside the work area; a move over an
+obstacle; and any move once the map no longer holds: replaced by a new map, the machine homed
+since it was made, the printer reconnected, or the map loaded into the printer's mesh.
+
+### First trial on the machine
+
+Attended, door shut, laser NOT armed. Motion only: the laser stays off throughout, and every
+pass is a dry run (power 0 on every line). Start high and come down in steps.
+
+1. Put the object on the bed, home (G28), then make the height map with the red dot (Surface
+   tab). Mark two or three spots on the object and read each with the red dot (Camera tab, Height
+   from the red dot); write the heights down.
+2. Set Module gap to the real gap if a nozzle is fitted (about 2 mm with an air-assist nozzle). Mark
+   anything taller than the object near it as an obstacle. If the map is loaded into the printer,
+   press Restore print mesh.
+3. Switch Surface mode on in the settings.
+4. Surface tab: Dry run, raised 20 mm. In LightBurn (flat device) Frame, then Start a small job
+   over the object: a few lines across its slope. The head must go up first, across, and come
+   down only over the object; along the lines it must rise and fall with the surface, 20 mm
+   above where it will burn. Keep a hand on Stop.
+5. The same dry run raised 5 mm, then raised 0 (Dry run with the lift at 0). At 0 the module's
+   underside passes Module gap above the surface: watch that gap all the way, and press Stop at
+   once if it closes.
+6. Read the marked spots with the red dot again: each should agree with step 1 within the red
+   dot's accuracy (about 0.3 to 0.6 mm). A difference means the object moved or Z lost steps:
+   make the map again and repeat from step 4.
+7. Only after that, a burn: on card, with the pattern of [A burned comparison](#a-burned-comparison),
+   with its own dry run at 0 first.
+
+### For the code
 
 `surface_plan.Follower(Setup(field, focus_z, profile, offset, bounds))` has `preamble()`,
 `emit(move)`, `end()`, `laser_off()`, `forget()`, `shift()`, `prev`, `armed` and `start_z`, as
-the flat and rotary emitters have, and `dry_run`. It raises a `TranslateError` (which the
-bridge already reports to LightBurn) for a burn it refuses. `surface_sim.simulate_lines()`
-scores the lines an emitter wrote, so the live mode's own output can be checked by the same
-simulator before it is ever sent.
+the flat and rotary emitters have, and `dry_run`. `surface_bridge.SurfaceEmitter` adds the
+map check and the obstacle guard; `grbl_bridge.SurfaceContext` is flat mode's context with that
+emitter; `_surface_context` in the plugin builds it. A refusal is a `TranslateError`, which the
+bridge turns into its alarm. `surface_sim.simulate_lines()` scores the lines an emitter wrote, so
+the live mode's own output can be checked by the same simulator before it is ever sent.
