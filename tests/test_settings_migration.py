@@ -42,7 +42,7 @@ def started(module, tmp_path, stored, version):
 
 def test_the_settings_version_was_raised_with_the_changed_default(module):
     p = module.LaserHeightProbePlugin()
-    assert p.get_settings_version() == 2
+    assert p.get_settings_version() == 3                      # 2: the backlash default; 3: one Module gap setting
     assert p.get_settings_defaults()["bridge_backlash_x"] == 0.0 and p.BACKLASH_X_BEFORE == 0.52
 
 
@@ -117,5 +117,5 @@ def test_a_migration_that_cannot_read_the_settings_does_not_stop_the_start(modul
     p._settings = Broken(p.get_settings_defaults())
     logged = []
     p._logger = type("Log", (), dict(exception=lambda self, text, *a: logged.append(text % a)))()
-    p.on_settings_migrate(2, 1)                               # does not raise
-    assert len(logged) == 1 and "check bridge_backlash_x" in logged[0]
+    p.on_settings_migrate(3, 1)                               # does not raise: each step fails by itself and says so
+    assert len(logged) == 2 and "check bridge_backlash_x" in logged[0] and "check the Module gap" in logged[1]

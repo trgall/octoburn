@@ -305,7 +305,9 @@ def summary(board, cross=None, z_range=None):
     (board: solve_board's, with the thickness check the plugin adds; cross: solve_tie's, None
     until the crosses are done). z_range: the head heights the candidate was fitted over.
     Returns dict(tone, verdict, rows, notes): rows are dict(label, value, tone, status), tone
-    "good", "check", "redo", "todo" or "" (a plain fact); notes are the solve's own warnings.
+    "good", "check", "redo" or "todo", and every row has its word (Good, Check, Redo, To do): a
+    row that only reports something measured and allowed for is "good", so no verdict cell is
+    left empty beside the others. notes are the solve's own warnings.
 
     Every judgement here is one of this module's limits (GOOD_MM for the held-back photos and
     the crosses, TILT_WARN, FLAT_WARN, the thickness limits) and the heights the photos were
@@ -328,7 +330,7 @@ def summary(board, cross=None, z_range=None):
         sizes = ["%s%.1f x %.1f mm (nominal %.0f x %.0f)"
                  % ("sheet %s " % p["name"] if len(parts) > 1 else "", p["size_x_mm"], p["size_y_mm"],
                     p["size_x_mm"] / p["scale_x"], p["size_y_mm"] / p["scale_y"]) for p in parts]
-        rows.append(_row("Your print", "measured %s: allowed for" % ", ".join(sizes)))
+        rows.append(_row("Your print", "measured %s: allowed for" % ", ".join(sizes), "good"))
     elif board:
         rows.append(_row("Your print", "taken as printed at true size (not measured)", "check"))
     if board.get("tilt_x_per_100") is not None:
@@ -336,12 +338,14 @@ def summary(board, cross=None, z_range=None):
         steep = max(abs(tilt[0]), abs(tilt[1])) > TILT_WARN * 100.0
         rows.append(_row("Bed slope", "%+.2f mm per 100 mm along X, %+.2f along Y%s"
                          % (tilt[0], tilt[1], ": steep, is the board lying flat?" if steep else ": allowed for"),
-                         "check" if steep else ""))
+                         "check" if steep else "good"))
     flat = board.get("flatness")
     if flat:
         uneven = flat["rms_mm"] > FLAT_WARN
         rows.append(_row("Board flatness", "its corners are %.2f mm from flat on average, %.1f mm from lowest to highest: "
-                         "allowed for" % (flat["rms_mm"], flat["peak_to_peak_mm"]), "check" if uneven else ""))
+                         "allowed for%s" % (flat["rms_mm"], flat["peak_to_peak_mm"],
+                                            ", but that is a lot: is the board taped down flat?" if uneven else ""),
+                         "check" if uneven else "good"))
     refused = bool(board.get("thickness_refused"))
     if board.get("apparent_thickness") is not None:
         off = abs(board.get("thickness_difference") or 0.0) > THICKNESS_WARN

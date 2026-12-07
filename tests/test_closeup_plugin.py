@@ -603,7 +603,7 @@ def test_red_dot_measure_two_readings_agree(module, tmp_path):
     p._save_json(os.path.join(module.CLOSEUP_DIR, module.DOT_MODEL_FILE), dm.to_dict())
 
     class Model(object):
-        def to_plane(self, head, px, h):
+        def to_plane(self, head, px, h, d_bed=0.0):
             return np.array([[head[0] - 40.0, head[1] + 1.0]])
     ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), current=(100.0, 100.0, 200.0))
     p._closeup_setup = lambda need_model=True, own_lock=False: (dict(headcam_url="http://screen"), Model(), ctx)
@@ -671,7 +671,7 @@ def _dot_map_plugin(module, tmp_path):
                   samples=[dict(x=x, y=y) for x in (60.0, 300.0) for y in (80.0, 260.0)])
     ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), current=(100.0, 100.0, 200.0))
     p._closeup_setup = lambda need_model=True, own_lock=False: (
-        dict(headcam_url="http://screen", map_tolerance=0.5, map_focus_gap=None, module_gap=10.0, laser_modules=[],
+        dict(headcam_url="http://screen", map_tolerance=0.5, module_gap=10.0, laser_modules=[],
              flat_bed_z=None), object(), ctx)
     p._closeup_settle = lambda config, c: False
     return p
@@ -755,7 +755,7 @@ def test_red_dot_readings_move_across_at_their_own_height(module, tmp_path):
     p._dot_pair = lambda config, x, y, z: (_dot_photo(col), _dot_photo(col, on=False))
 
     class Model(object):
-        def to_plane(self, head, px, h):
+        def to_plane(self, head, px, h, d_bed=0.0):
             return np.array([[head[0] - 40.0, head[1] + 1.0]])
     ctx = dict(limits=((0, 0, 0), (330, 350, 330)), current=(100.0, 100.0, 100.0))
     p._dot_read(dict(), ctx, Model(), dm, (150.0, 120.0), 100.0, 0.0)

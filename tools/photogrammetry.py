@@ -48,7 +48,7 @@ from lhp_pkg import locate  # noqa: E402
 from lhp_pkg import sheet_calib  # noqa: E402
 from lhp_pkg import stereo  # noqa: E402
 
-# Tim's A350, measured 2026-11-28 (METHODS.md): D = Z - 10.8, 9.37 x 8.82 px/mm at D 86.9, the
+# One A350 with the quick-change kit, measured 2026-11-28: D = Z - 10.8, 9.37 x 8.82 px/mm at D 86.9, the
 # fixed pixel (528, 641) looks at about head + (-6, 0.6), image rotated 1.9 degrees
 PRIOR = dict(f=814.0, aspect=8.82 / 9.37, cx=528.0, cy=641.0, e=-10.8, t=(-6.0, 0.6), rvec=(0.0, 0.0, 0.0332))
 NAME = re.compile(r"x(-?\d+(?:\.\d+)?)_y(-?\d+(?:\.\d+)?)_z(-?\d+(?:\.\d+)?)\.jpe?g$", re.I)

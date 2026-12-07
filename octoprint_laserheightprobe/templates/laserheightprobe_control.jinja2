@@ -14,14 +14,21 @@
     <div class="text-error" data-bind="visible: uiAlarm"><i class="fas fa-bell"></i> <strong>Alarm:</strong> <span data-bind="text: uiAlarm"></span>
       To clear it: Stop in LightBurn, reconnect LightBurn, or set the mode again.</div>
   </div>
-  <p class="laserheightprobe-status">
-    <span data-bind="css: {'text-success': probeStatus().reachable, 'text-error': probeStatus().reachable === false}, text: probeStatus().reachable === false ? 'ESP not reachable' : (probeStatus().reachable ? 'ESP ok' : 'ESP ?')"></span>
+  <p class="laserheightprobe-status" data-bind="visible: probeConfigured">
+    <span data-bind="css: {'text-success': probeStatus().reachable, 'text-error': probeStatus().reachable === false}, text: probeBoardText"></span>
     &middot; latched <strong data-bind="text: yesNo(probeStatus().latched)"></strong>
-    &middot; pin <strong data-bind="text: probeStatus().deployed ? 'down' : 'up'" title="As last commanded: the ESP cannot report the pin"></strong>
+    &middot; pin <strong data-bind="text: probeStatus().deployed ? 'down' : 'up'" title="As last commanded: the probe board cannot report the pin"></strong>
+    <span class="muted" data-bind="visible: probeStatus().reachable === false">No probe board? Clear its address in Settings &gt; OctoBurn &gt; Probe board, and this panel says so instead.</span>
   </p>
+  <div class="alert alert-info laserheightprobe-compact" data-bind="visible: !probeConfigured()">
+    <strong>No probe board set up.</strong> Probe here, the tap test, Deploy and Stow need the probe board (the home-made
+    probe head), so they are switched off: nothing is broken. Detect, the pointer and the laser's state work without it.
+    To burn without it, type the bed height in Settings &gt; OctoBurn &gt; Heights. If you have a probe board, put its
+    address in Settings &gt; OctoBurn &gt; Probe board.
+  </div>
   <p class="laserheightprobe-compact">
     <span data-bind="text: detectedText, css: {'text-warning': detectedWarning}"></span>
-    <button class="btn btn-mini" data-bind="click: detect, enable: canProbe() && !running() && printerReady()" title="Ask the printer what is fitted (M1006, M114, M2002 S1)">Detect</button>
+    <button class="btn btn-mini" data-bind="click: detect, enable: canProbe() && !running() && printerReady()" title="Ask the printer what is fitted (M1006, M114, the laser's safety state)">Detect</button>
   </p>
 
   <!-- ko ifnot: isLaser -->
@@ -31,7 +38,7 @@
   <!-- /ko -->
   <!-- ko if: isLaser -->
 
-  <!-- ko ifnot: sessionOk -->
+  <!-- ko if: probeConfigured() && !sessionOk() -->
   <div class="alert laserheightprobe-compact">
     Tap test needed before Probe here<span data-bind="text: sessionReason() ? ' (' + sessionReason() + ')' : ''"></span>.
   </div>
@@ -42,7 +49,7 @@
 
   <!-- ko if: pickModule -->
   <div class="laserheightprobe-row">
-    <select class="input-medium" data-bind="options: modules, optionsText: moduleLabel, optionsValue: 'name', value: selectedModule, enable: canProbe() && !running()" title="M1006 cannot name this laser: pick it"></select>
+    <select class="input-medium" aria-label="Laser module" data-bind="options: modules, optionsText: moduleLabel, optionsValue: 'name', value: selectedModule, enable: canProbe() && !running()" title="The printer cannot name this laser: pick it"></select>
   </div>
   <!-- /ko -->
   <div class="laserheightprobe-row form-inline">
@@ -53,16 +60,16 @@
     <label class="radio inline"><input type="radio" value="y" data-bind="checked: hereArea, enable: !running()"> Y line</label>
     <label class="radio inline" title="Repeatability: N fine touches over one spot, all kept"><input type="radio" value="repeat" data-bind="checked: hereArea, enable: !running()"> Repeat</label>
     <!-- ko if: hereArea() === 'repeat' -->
-    <input type="number" step="1" min="3" max="10" class="input-mini" data-bind="value: hereRepeatN, enable: !running()" title="Touches, 3 to 10"> touches
+    <input type="number" step="1" min="3" max="10" class="input-mini" aria-label="Touches, 3 to 10" data-bind="value: hereRepeatN, enable: !running()" title="Touches, 3 to 10"> touches
     <!-- /ko -->
     <!-- ko if: patternArea -->
-    <input type="number" step="0.5" min="0.5" max="50" class="input-mini" data-bind="value: hereSquareSize, enable: !running()" title="Size across, mm (0.5 to 50)"> mm,
-    <input type="number" step="1" min="2" max="9" class="input-mini" data-bind="value: hereSquareN, enable: !running()" title="Points per side (per line)"> <span data-bind="text: (hereArea() === 'x' || hereArea() === 'y') ? 'points' : 'per side'"></span>
+    <input type="number" step="0.5" min="0.5" max="50" class="input-mini" aria-label="Size across, mm (0.5 to 50)" data-bind="value: hereSquareSize, enable: !running()" title="Size across, mm (0.5 to 50)"> mm,
+    <input type="number" step="1" min="2" max="9" class="input-mini" aria-label="Points per side, or along the line (2 to 9)" data-bind="value: hereSquareN, enable: !running()" title="Points per side (per line)"> <span data-bind="text: (hereArea() === 'x' || hereArea() === 'y') ? 'points' : 'per side'"></span>
     <!-- /ko -->
   </div>
   <div class="laserheightprobe-row form-inline" data-bind="visible: hereArea() !== 'repeat'">
-    From <input type="number" step="0.1" min="0" max="300" class="input-mini" data-bind="value: hereHeight, enable: !running()" title="The object's height above the bed, mm (calipers). Empty: probe from where the head is"> mm above the bed
-    <span class="muted" data-bind="text: flatBedZ() === null ? '(no bed yet)' : '(bed Z' + Number(flatBedZ()).toFixed(3) + ')'"></span>
+    <label class="lhp-inline">From <input type="number" step="0.1" min="0" max="300" class="input-mini" data-bind="value: hereHeight, enable: !running()" title="The object's height above the bed, mm (calipers). Empty: probe from where the head is"> mm above the bed</label>
+    <span class="muted" data-bind="text: hereBedText"></span>
     <button class="btn btn-mini" data-bind="click: useHereAsBed, enable: hereLast() && !running()" title="The last Probe here result was on the bare bed: heights are measured from it">Use last result as bed</button>
   </div>
   <p class="muted laserheightprobe-compact" data-bind="visible: hereArea() !== 'repeat' && String(hereHeight() || '').trim() !== ''">
@@ -74,7 +81,7 @@
     <button class="btn btn-primary btn-large" data-bind="click: probeHere, enable: canProbeHere, text: probeButtonText">Probe here</button>
     <!-- never greyed out: a page that has not heard of the job must still be able to stop it -->
     <button class="btn btn-danger" data-bind="click: abort">Abort</button>
-    <button class="btn" data-bind="click: tapTest, enable: canProbe() && !running() && printerReady(), css: {'btn-warning': !sessionOk()}">Tap test</button>
+    <button class="btn" data-bind="click: tapTest, enable: canProbe() && !running() && printerReady() && probeConfigured(), css: {'btn-warning': probeConfigured() && !sessionOk()}">Tap test</button>
   </div>
   <p class="muted laserheightprobe-compact" data-bind="visible: hereArea() === 'point'">
     Jog the pin over the spot, a few mm above it, then Probe here. The head goes down at most
@@ -89,11 +96,11 @@
   <p class="muted laserheightprobe-compact" data-bind="visible: hereArea() === 'repeat'">
     Like Probe here, but takes <span data-bind="text: hereRepeatN"></span> fine touches over the
     same spot and keeps every one, for the probe's repeatability. For the swap figure, do one
-    repeat run, swap the head out and back in, and repeat; the tab's calibration section
-    compares them with the reference.
+    repeat run, swap the head out and back in, and repeat; the OctoBurn tab compares them with
+    the reference (Calibrate, Focus offset, step 3).
   </p>
   <p class="muted laserheightprobe-compact" data-bind="visible: repeatText, text: repeatText"></p>
-  <p class="text-error" data-bind="text: panelError, visible: panelError"></p>
+  <p class="text-error" role="alert" data-bind="text: panelError, visible: panelError"></p>
   <p class="muted" data-bind="text: message, visible: running"></p>
 
   <!-- ko if: hereLast -->
@@ -136,10 +143,11 @@
     <button class="btn btn-small" data-bind="click: clearHere, enable: canProbe() && !running()">Clear</button>
     <span class="muted" data-bind="text: hereCopyMessage"></span>
   </div>
-  <textarea readonly rows="4" id="laserheightprobe_here_text" class="input-block-level laserheightprobe-text" data-bind="value: hereText"></textarea>
+  <textarea readonly rows="4" id="laserheightprobe_here_text" class="input-block-level laserheightprobe-text" aria-label="The Probe here results as text, to copy" data-bind="value: hereText"></textarea>
   <p class="muted laserheightprobe-compact">
-    Offset = focus here minus focus at the datum; positive means this spot's focus is higher.
-    Check the sign once in LightBurn with a +1 mm test layer, beam off.
+    Offset: how much higher (a positive number) or lower this spot is than the datum.
+    Check the direction once: in LightBurn a test layer with a Z offset of +1 mm, run with the laser
+    disarmed, should raise the head 1 mm.
   </p>
   <!-- /ko -->
 
@@ -171,9 +179,9 @@
   <p class="text-error" data-bind="text: laserMessage, visible: laserMessage"></p>
 
   <div class="btn-group laserheightprobe-row">
-    <button class="btn btn-small" data-bind="click: function () { probeButton('deploy'); }, enable: canProbe() && !running()">Deploy</button>
-    <button class="btn btn-small" data-bind="click: function () { probeButton('stow'); }, enable: canProbe() && !running()">Stow</button>
-    <button class="btn btn-small" data-bind="click: function () { probeButton('reset'); }, enable: canProbe() && !running()">Reset</button>
+    <button class="btn btn-small" data-bind="click: function () { probeButton('deploy'); }, enable: canProbe() && !running() && probeConfigured()">Deploy</button>
+    <button class="btn btn-small" data-bind="click: function () { probeButton('stow'); }, enable: canProbe() && !running() && probeConfigured()">Stow</button>
+    <button class="btn btn-small" data-bind="click: function () { probeButton('reset'); }, enable: canProbe() && !running() && probeConfigured()">Reset</button>
   </div>
   <!-- /ko -->
 </div>

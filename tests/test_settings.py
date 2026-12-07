@@ -183,3 +183,32 @@ def test_the_object_height_argument_is_checked_like_a_setting():
     assert settings.number("closeup_height", "12.5") == 12.5
     with pytest.raises(SettingsError, match="closeup_height"):
         settings.number("closeup_height", 200)
+
+
+# -- one setting for the module's gap (2026-12-07) ----------------------------------------------------
+# "Laser focus gap" (map_focus_gap, the height map's warning) and "Module gap" (module_gap, close-ups
+# and the obstacle guard) asked for the same distance. On one machine the first was empty and the
+# second 2: an owner who measures the nozzle fixes one and not the other.
+
+def test_there_is_one_module_gap_setting_and_it_has_a_default():
+    assert "map_focus_gap" not in settings.DEFAULTS and "map_focus_gap" not in settings.RANGES
+    assert "map_focus_gap" not in settings.OPTIONAL
+    c = routine_config()
+    assert c["module_gap"] == 10.0 and "map_focus_gap" not in c
+    routine_config(dict(map_focus_gap="nonsense"))            # a value left in an old config.yaml is not read any more
+
+
+@pytest.mark.parametrize("module_gap,map_focus_gap,merged", [
+    (10.0, None, 10.0),         # never set: nothing changes
+    (10.0, "", 10.0),
+    (10.0, 2.0, 2.0),           # the nozzle measured into the height-map field only: it is used everywhere now
+    (2.0, None, 2.0),
+    (2.0, 15.0, 2.0),           # both set: the smaller, the careful one
+    (3.0, "2.5", 2.5),          # as the settings page saved it, text
+    (10.0, 150.0, 10.0),
+    (None, 45.0, 30.0),         # nothing below it and beyond the range: the range's end
+    (10.0, "x", 10.0),
+])
+def test_the_two_gap_settings_merge_into_the_smaller_one_that_was_set(module_gap, map_focus_gap, merged):
+    assert settings.merged_gap(module_gap, map_focus_gap) == merged
+    assert settings.number("module_gap", settings.merged_gap(module_gap, map_focus_gap)) == merged
