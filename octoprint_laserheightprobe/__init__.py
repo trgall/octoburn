@@ -45,7 +45,7 @@ from .routine import Job, TapSession
 from .settings import DEFAULTS, SettingsError, routine_config
 
 __plugin_name__ = "OctoBurn"
-__plugin_pythoncompat__ = ">=3.7,<4"
+__plugin_pythoncompat__ = ">=3.9,<4"
 
 LAST_FILE = "last_results.json"
 HERE_FILE = "here_results.json"

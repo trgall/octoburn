@@ -28,13 +28,16 @@ jobs:
 
   quick:
     # The tests that take seconds: the bridge, the interlocks, the probe, settings, every refusal.
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # 3.10 is the oldest Python the runner image still offers (setup-python has no 3.9 for Ubuntu 26.04)
-        python-version: ["3.10", "3.13"]
+        # 3.9 is what OctoPrint itself still accepts and what older OctoPi images carry. The newest runner
+        # image has no 3.9, so that job stays on the older image.
+        include:
+          - {python-version: "3.9", os: ubuntu-24.04}
+          - {python-version: "3.13", os: ubuntu-latest}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
