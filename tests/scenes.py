@@ -19,16 +19,24 @@ def camera(**changes):
     return cm.CameraModel(**values)
 
 
+_SPECKLE = {}
+
+
 def speckle(seed=1, rect=RECT, dpm=DPM):
-    """(raster, rgeom): random detail from 0.5 mm to a few mm, mid-grey, nothing clipped."""
-    rng = np.random.RandomState(seed)
-    w, h = int(round((rect[2] - rect[0]) * dpm)), int(round((rect[3] - rect[1]) * dpm))
-    img = np.zeros((h, w), np.float32)
-    for sigma_mm in (0.4, 1.0, 2.5):
-        layer = cvio.blur(rng.standard_normal((h, w)).astype(np.float32), sigma_mm * dpm)
-        img += layer / layer.std()
-    img = np.clip(128.0 + 30.0 * img, 20, 235).astype(np.uint8)
-    return img, dict(x0=rect[0], y1=rect[3], dpm=dpm)
+    """(raster, rgeom): random detail from 0.5 mm to a few mm, mid-grey, nothing clipped.
+    Made once for each set of arguments (it takes 0.7 s) and handed out read-only."""
+    key = (seed, tuple(rect), dpm)
+    if key not in _SPECKLE:
+        rng = np.random.RandomState(seed)
+        w, h = int(round((rect[2] - rect[0]) * dpm)), int(round((rect[3] - rect[1]) * dpm))
+        img = np.zeros((h, w), np.float32)
+        for sigma_mm in (0.4, 1.0, 2.5):
+            layer = cvio.blur(rng.standard_normal((h, w)).astype(np.float32), sigma_mm * dpm)
+            img += layer / layer.std()
+        img = np.clip(128.0 + 30.0 * img, 20, 235).astype(np.uint8)
+        img.setflags(write=False)
+        _SPECKLE[key] = img
+    return _SPECKLE[key], dict(x0=rect[0], y1=rect[3], dpm=dpm)
 
 
 def plain(grey=128, rect=RECT, dpm=DPM):

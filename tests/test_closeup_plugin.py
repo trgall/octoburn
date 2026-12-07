@@ -30,12 +30,25 @@ def true_model():
     return m
 
 
+_DOT_SCENE = []
+
+
+def dot_scene():
+    """(raster, rgeom) of the dot pattern on the bed: drawn once (0.2 s) and handed out read-only."""
+    if not _DOT_SCENE:
+        raster, rgeom = co.dot_raster((100.0, 110.0, 220.0, 240.0), 20.0, DOTS)
+        raster.setflags(write=False)
+        _DOT_SCENE.append((raster, rgeom))
+    raster, rgeom = _DOT_SCENE[0]
+    return raster, dict(rgeom)
+
+
 class RenderScreen(object):
     """The touchscreen: each new photo is what the camera sees from the head's position."""
 
     def __init__(self, machine, model):
         self.machine, self.model = machine, model
-        self.raster, self.rgeom = co.dot_raster((100.0, 110.0, 220.0, 240.0), 20.0, DOTS)
+        self.raster, self.rgeom = dot_scene()
         self.photo, self.requests = b"\xff\xd8old\xff\xd9", []
 
     def get(self, url, timeout):
