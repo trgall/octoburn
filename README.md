@@ -111,7 +111,7 @@ sent.
   `laserprobe_latch.h`. The printed part, wiring and build notes are in
   [`hardware/probe/`](hardware/probe/). The
   probe's white signal wire goes straight to GPIO3, with no diode or pull-up, so it must never
-  carry 5 V. If a meter shows 5 V on it, press **Set probe to open-drain** on the tab once. That
+  carry 5 V. If a meter shows 5 V on it, press **Set the probe to open-drain** (Probe pane, Probe hardware) once. That
   sets the probe's output to open drain and stores it in the probe.
 - The ESP on the same network as OctoPrint. The default address is ESPHome's mDNS name,
   `http://laserprobe.local`. Change it in the settings (**Probe board address**).
@@ -362,7 +362,7 @@ follows the surface without LightBurn knowing.
    tolerance, when the mesh dips below the lowest point just outside the probed area, and when
    the height range is bigger than the Module gap (the setting: how far the laser module's lowest point is above its focus). A lost mesh would then leave the head
    at the low focus height over the tall parts.
-3. Press **Load into printer** with the laser fitted. The plugin checks the toolhead (M1006)
+3. Press **Load into the printer** with the laser fitted. The plugin checks the toolhead (M1006)
    is a laser, keeps a copy of the current mesh, writes the map (G1029, M421),
    reads it back, then turns fade off and levelling on (M420 Z0 S1). Nothing moves.
 4. Run the job from LightBurn.
@@ -986,9 +986,9 @@ LightBurn coordinates, distortion-free, over a fresh overview, and serves one wh
 (15 px/mm) at `/plugin/laserheightprobe/closeup.mjpg`. LightBurn shows it as a camera
 ("10W close-up"), so what you draw on the crisp object is where the beam lands.
 
-**Use.** Take overview, or let the close-up take its own. Drag the box and set the height of the
+**Use.** Press **Overview**, or let the close-up take its own. Drag the box and set the height of the
 tallest thing under the dashed area, 0 for flat. Plan shows tiles, time and clearance without
-moving. Take close-up, then Update Overlay in LightBurn. LightBurn's macros: **Head photo** (M240)
+moving. Press **Take close-up**, then Update Overlay in LightBurn. LightBurn's macros: **Head photo** (M240)
 takes a new overview and rebuilds the close-up image on it. **Close-up again** (M240 P1) repeats
 the last box, only within 30 minutes and only before a new overview.
 
@@ -1004,7 +1004,7 @@ a fresh overview, the photo, the moves and the compose on the OctoPrint host.
   printed ChArUco board photographed from known head positions (stage A) and crosses burned by
   the beam (stage B). Stage B uses the left-hand crosses, because the camera cannot reach
   LightBurn X beyond about 260.
-- The X axis has about 0.4 mm of backlash, so every photo is reached from -X, -Y.
+- Every photo is reached from the same side (-X, -Y), so that any backlash is taken up the same way each time.
 - The bed is about 1.8 mm uneven: with the height map, the image follows its surface and adds the
   firmware's lift under the head.
 - In room light the head shades the right of every close-up photo, more of it the further left
@@ -1015,8 +1015,8 @@ a fresh overview, the photo, the moves and the compose on the OctoPrint host.
 - The tab says how old the close-up photos are and warns when the overview is newer. After
   LightBurn's Head photo macro the old photos sit on the new overview.
 
-**Calibrate** once, or after the camera or the module is knocked. Open **Calibrate the close-up
-camera** under the section. Print the board from its PDF at 100 % (actual size, no "fit to
+**Calibrate** once, or after the camera or the module is knocked. Open the **Calibrate** pane and
+its card **Close-up camera and red dot**. Print the board from its PDF at 100 % (actual size, no "fit to
 page"): the card links the A4 board for A4 or Letter paper, the large board for Tabloid or A3,
 and the two Letter sheets one page each (`closeup_board.pdf`, for a logged-in user). Every page
 carries a line that must measure 100 mm with a ruler. Tape the board flat in the middle of the
@@ -1114,7 +1114,7 @@ the history is kept either way.
 Setting **Close-up base** (`closeup_base`): `headcam` (the default, everything above) or `usb`.
 With `usb` the whole-bed picture under the tiles comes from the fixed USB bed camera
 (`bedcam_url`, a JPEG snapshot such as go2rtc's `frame.jpeg`) instead of the 10W's overview;
-the tiles, the compose and the LightBurn stream are unchanged. The overview (Take overview, the
+the tiles, the compose and the LightBurn stream are unchanged. The overview (the **Overview** button, the
 Head photo macro, and the fresh overview at the start of a close-up) then parks the head instead
 of flying to X232 Y178 Z290. With the beam off and LightBurn locked out, the head goes up to Z200
 or higher before any XY move, then to `bedcam_park_x/y/z` (default X0 Y300 Z200, Y reached
@@ -1197,11 +1197,11 @@ on `--apply`, stale or incomplete measurement, device not found, status unreadab
 
 - **Deploy**, **Stow** and **Reset alarm** drive the pin by hand. Reset clears a probe alarm,
   shown by the probe blinking.
-- **Test probe wiring** runs the ESP's check: with the pin up, the probe's touch mode should
+- **Test the wiring** runs the probe board's check: with the pin up, the probe's touch mode should
   make the output read HIGH. Some clones have no touch mode, so a failure on a clone is not
   proof of a wiring fault. Deploy, push the pin up with a finger, and press Read: latched
   should say "yes".
-- **Set probe to open-drain** is a one-off. Use it only if the white wire measures 5 V.
+- **Set the probe to open-drain** is a one-off. Use it only if the white wire measures 5 V.
 
 The buttons are refused while a job runs.
 

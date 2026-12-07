@@ -1605,7 +1605,7 @@ class LaserHeightProbePlugin(
         self._log_line("Red-dot height map: %d points, range %.3f mm, fit within %.3f mm (rms %.3f)%s%s." % (
                            len(points), built["range"], abs(built["worst"]["miss"]), built["rms"],
                            ("; against the old map %+.2f..%+.2f mm" % (min(compare), max(compare))) if compare else "",
-                           ", loaded into the printer" if self._mesh_loaded() else "; load it with Load map"))
+                           ", loaded into the printer" if self._mesh_loaded() else "; press Load into the printer (Surface tab) to use it"))
         return dict(ok=True, height_map=self._map_summary(), failed=failed, compare=compare,
                     points=len(dot_pts), kept_from_map=kept, seconds=[p.get("seconds") for p in dot_pts])
 
@@ -2047,9 +2047,8 @@ class LaserHeightProbePlugin(
         if mode == "rotary":
             if not self._rotary or not self._rotary.get("complete"):
                 stale = (self._rotary or {}).get("stale")
-                raise ValueError("the rotary measurement is stale (%s): run the rotary routine again"
-                                 % stale["reason"] if stale else
-                                 "there is no complete rotary measurement: run the rotary routine first")
+                raise ValueError("the rotary measurement is stale (%s): measure the object again (Rotary tab, \"Measure again\")" % stale["reason"] if stale else
+                                 "there is no complete rotary measurement: measure the object first (Rotary tab, \"Measure a new object\")")
             surface = rotary_gcode.Surface(self._rotary, offset)
             rotary_gcode.check_offset(offset)
             summary = self._rotary["summary"]
@@ -3029,7 +3028,7 @@ class LaserHeightProbePlugin(
         state = meshload.read_state(self._bridge)
         if not state["levelling"] or state["fade"]:
             raise ValueError("the printer would not keep the height map on with no fade (M420 S1 Z0): "
-                             "press Load height map again")
+                             "press Load into the printer again (Surface tab)")
 
     def _head_over_map(self):
         """Whether the head is over the height map's grid (machine X, Y)."""
@@ -4139,7 +4138,7 @@ class LaserHeightProbePlugin(
         self._keep_rotary(self._rotary)
         if self._grbl is not None and getattr(self._grbl.context, "mode", None) == "rotary":
             self._bridge_disarm("the rotary measurement is stale")
-        self._log_line("Rotary measurement marked stale: %s. Run the rotary routine again." % reason)
+        self._log_line("Rotary measurement marked stale: %s. Measure the object again (Rotary tab, \"Measure again\")." % reason)
         return dict(ok=True)
 
     def _calibration_report(self, raw):
@@ -4452,7 +4451,7 @@ class LaserHeightProbePlugin(
         diameter set to the measured one. Returned as text for the page to save."""
         from . import lbrn
         if not self._rotary:
-            raise ValueError("there is no rotary measurement: run the rotary routine first")
+            raise ValueError("there is no rotary measurement: measure the object first (Rotary tab, \"Measure a new object\")")
         y_origin = float(data["y_origin"]) if data.get("y_origin") is not None else None
         module = self._settings.get(["selected_module"])
         text, summary = lbrn.rotary_template(self._rotary, y_origin=y_origin, module=module)
@@ -4924,7 +4923,7 @@ class LaserHeightProbePlugin(
         import re
         from . import rotary_gcode
         if not self._rotary or not self._rotary.get("complete"):
-            raise ValueError("there is no complete rotary measurement: run the rotary routine first")
+            raise ValueError("there is no complete rotary measurement: measure the object first (Rotary tab, \"Measure a new object\")")
         path = str(data.get("path") or "")
         if not path:
             raise ValueError("give the path of the uploaded LightBurn file")
@@ -5002,7 +5001,7 @@ class LaserHeightProbePlugin(
         ref = last.get("reference") or {}
         if s.get("axis_x") is None or s.get("top_z") is None or ref.get("centre_x") is None:
             raise ValueError("there is no earlier complete measurement to start from: Probe here on the top of "
-                             "the object and press Measure")
+                             "the object and press \"Measure a new object\" (Rotary tab)")
         before = last.get("params") or {}
         seed = dict(axis_x=s["axis_x"], crown=s["top_z"], free_end_guess=s.get("body_from_y"),
                     chuck_end_guess=s.get("body_to_y"), ref_x=ref["centre_x"],

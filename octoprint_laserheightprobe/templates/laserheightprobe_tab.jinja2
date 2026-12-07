@@ -548,7 +548,7 @@
       <!-- ko ifnot: running -->
       <label class="checkbox" data-bind="visible: canProbe">
         <input type="checkbox" data-bind="checked: setupConfirmed">
-        The probe head is in the bay, the laser is parked beam-down on something that cannot burn, and safe Z clears the object everywhere with the pin out.
+        <strong>Ready to measure:</strong> the probe head is in the bay, the laser is parked beam-down on something that cannot burn, and Safe Z clears the object everywhere with the pin out.
       </label>
       <p class="text-error" data-bind="text: readyText, visible: readyText"></p>
       <p class="text-error" data-bind="visible: !tapTestEnabled()">
@@ -724,7 +724,7 @@
             <label>Y <input type="number" step="any" class="input-mini" data-bind="value: calibY"></label>
             <button class="btn btn-small" data-bind="click: calibrateProbe, enable: canStart">Probe the reference spot</button>
           </div>
-          <div class="muted lhp-small">Tick the setup box on the Probe tab first; this also starts with a tap test. Or Probe here over the spot in the Control tab, then
+          <div class="muted lhp-small">Tick "Ready to measure" on the Probe tab first; this also starts with a tap test. Or Probe here over the spot in the Control tab, then
             <button class="btn btn-mini" data-bind="click: useHereReference, enable: canProbe() && hereRows().length">Use the last Probe here result</button>
           </div>
           <div class="muted lhp-small" data-bind="text: calibrationText"></div>

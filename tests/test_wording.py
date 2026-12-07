@@ -168,3 +168,46 @@ def test_a_work_origin_is_named_with_what_clears_it(module):
                     "one): home the machine from OctoPrint (G28) to clear it, then try again")
     source = _read("__init__.py")
     assert source.count("raise ValueError(_work_origin(shift))") == 2 and "WorkOffsetError(_work_origin(shift), shift)" in source and "a work offset is in force (X%+.2f Y%+.2f Z%+.2f): home with G28" not in source
+
+
+# -- one name per button (#23) ---------------------------------------------------------------------------
+# What a message or the documentation called it, against what the button says. The button's label won.
+#
+#   "Use as bed"                                   -> Use last result as bed        (Control tab panel)
+#   "Load map", "Load height map", "Load into printer" -> Load into the printer     (Surface)
+#   "Test probe wiring"                            -> Test the wiring               (Probe, Probe hardware)
+#   "Set probe to open-drain"                      -> Set the probe to open-drain   (Probe, Probe hardware)
+#   "Take overview"                                -> Overview                      (Camera)
+#   "Calibrate the close-up camera" (a section)    -> the Calibrate pane's card "Close-up camera and red dot"
+#   "press Measure", "run the rotary routine"      -> Measure a new object / Measure again  (Rotary)
+#   "the setup box on the Probe tab"               -> the "Ready to measure" tick box       (Probe)
+#   "the tab's calibration section"                -> Calibrate, Focus offset, step 3
+OLD_NAMES = ("Use as bed", "Load map", "Load height map", "Load into printer**", "Test probe wiring", "Set probe to open-drain",
+             "Take overview", "Calibrate the close-up camera", "press Measure\"", "press Measure ", "the rotary routine again",
+             "the rotary routine first", "setup box", "the tab's calibration section")
+BUTTONS = ("Use last result as bed", "Load into the printer", "Test the wiring", "Set the probe to open-drain", "Overview",
+           "Measure a new object", "Measure again", "Has the rotary moved?", "Restore print mesh", "Back to the bed map",
+           "Solve the lens", "Use this calibration", "Line the camera up with the laser", "Find sheet markers")
+
+
+def test_every_button_has_one_name_in_the_page_the_messages_and_the_documents():
+    templates = "".join(_read("templates", name) for name in sorted(os.listdir(os.path.join(ROOT, "templates"))))
+    labels = set(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()
+                 for text in re.findall(r"<button\b[^>]*>(.*?)</button>", templates, re.S))
+    for button in BUTTONS:
+        assert button in labels, button
+    assert "<strong>Ready to measure:</strong>" in templates and 'Tick "Ready to measure" on the Probe tab first' in templates
+    assert "<summary><i class=\"fas fa-camera\"></i> Close-up camera and red dot" in templates
+    spoken = [templates, js()]
+    spoken += [_read(name) for name in sorted(os.listdir(ROOT)) if name.endswith(".py")]
+    for name in ("README.md", os.path.join("docs", "USER_GUIDE.md")):
+        with open(os.path.join(ROOT, os.pardir, name)) as handle:
+            spoken.append(handle.read())
+    everything = "\n".join(spoken)
+    for old in OLD_NAMES:
+        assert old not in everything, old
+    # the messages that send the owner to a button name it as the button does
+    source = _read("__init__.py")
+    assert source.count('Rotary tab, \\"Measure a new object\\"') == 3 and source.count('Rotary tab, \\"Measure again\\"') == 2
+    assert 'press \\"Measure a new object\\" (Rotary tab)' in source
+    assert source.count("Load into the printer") >= 2 and "Calibrate tab, Close-up camera and red dot, step 4" in source

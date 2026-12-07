@@ -283,7 +283,7 @@ class Job(threading.Thread):
         if not tapped:
             raise ProbeError("no tap was seen in %d s. The probe signal is not reaching the ESP: "
                              "check the white wire to GPIO3, and that the probe output is open drain "
-                             "(Set probe to open-drain) if it measured 5 V, then try again"
+                             "(Set the probe to open-drain, on the Probe tab under Probe hardware) if it measured 5 V, then try again"
                              % TAP_TIMEOUT_S)
         esp.clear()
         self._watch.check("after the tap test", force_uptime=True)
