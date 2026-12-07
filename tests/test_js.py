@@ -138,3 +138,13 @@ def test_the_bridges_alarm_is_read_from_the_status():
     alarm = _function(source, "uiAlarm")
     assert 'b.state !== "Alarm"' in alarm and "b.alarm" in alarm
     assert "self.uiAlarm()" in _function(source, "uiChips")
+
+
+def test_the_one_line_state_never_says_safe_while_the_status_is_unknown():
+    state = _function(_source(), "uiState")
+    assert state.index("self.uiStatusUnknown()") < state.index("Laser safe") and "status unknown" in state
+
+
+def test_a_disarm_that_does_not_get_through_says_so_wherever_it_was_pressed():
+    disarm = _function(_source(), "uiDisarm")
+    assert ".fail(" in disarm and "NOT disarmed" in disarm and "PNotify" in disarm

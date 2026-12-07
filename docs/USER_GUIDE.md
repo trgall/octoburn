@@ -64,7 +64,17 @@ From the top down:
   with the time left), LightBurn, the door, the surface the printer follows, the rotary, and the
   air purifier. Green is good, red needs you, grey is off.
 - **Safety bar.** Appears only when it matters: the laser is armed (with **Disarm**), a job is
-  running (with **Stop**), or something failed. It stays in view while you scroll.
+  running (with **Stop**), LightBurn's job ended in an alarm, or something failed. The armed
+  and running bars stay in view while you scroll.
+
+The strip and the bar refresh by themselves every few seconds, and the armed time counts down. If
+OctoPrint stops answering for more than 10 seconds they say **Status unknown** instead of showing
+the last answer: until it answers again, treat the laser as armed.
+
+The laser's state is also shown outside the tab, because OctoPrint often puts the OctoBurn tab
+in the overflow menu at the right of the tab bar: the **OctoBurn** entry in OctoPrint's sidebar
+and the OctoBurn panel in the **Control** tab both say "LASER ARMED" with the time left and a
+**Disarm** button, or "Laser safe", with the door's state and any alarm.
 - **Panes.** **Burn** is the one you use every day. The others depend on what is fitted:
   - flat bed: **Camera**, **Surface**, **Probe**, **Calibrate**;
   - rotary plugged in: **Rotary** and **Calibrate**.
@@ -300,6 +310,8 @@ mistakes. They do not replace you.
 - **Door open: no firing.** Opening the door disarms an armed laser and stops the purifier. A
   LightBurn job in progress is stopped and ends in an alarm, as it does when you press Disarm
   ([section 3](#3-a-flat-burn-start-to-finish), step 6).
+- **The armed state shows everywhere.** The tab's red bar, OctoPrint's sidebar and the Control
+  tab's panel all show it, with **Disarm**, and keep themselves up to date.
 - **Laser not seated: no firing.** The module reports whether it is clipped on.
 - **Obstacles.** Flat burns refuse any move at focus height whose module outline would pass over
   a known obstacle taller than the module clears.

@@ -65,6 +65,7 @@ $(function () {
         self.hereSquareN = ko.observable(3);
         var hereSquareLoaded = false;
         self.panelPlace = "";
+        self.uiPanelInSidebar = ko.observable(false);   // the panel fell back to the sidebar, under the state line
         var controlTabActive = false;
 
         self.probeStatus = ko.observable({});
@@ -573,7 +574,9 @@ $(function () {
                     self.panelPlace = "sidebar";
                 }
             }
-            if (wrapper) wrapper.style.display = self.panelPlace === "sidebar" ? "" : "none";
+            // the sidebar entry always shows: it carries the laser's state on every OctoPrint tab
+            if (wrapper) wrapper.style.display = "";
+            self.uiPanelInSidebar(self.panelPlace === "sidebar");
             panel.style.display = "";
         };
 
@@ -1575,6 +1578,22 @@ $(function () {
             var why = String(b.alarm || "no reason was given").replace(/\.\s*$/, "");
             return why.charAt(0).toUpperCase() + why.slice(1) + ".";
         });
+        // One line for the sidebar and the Control tab's panel, while the laser is not armed
+        self.uiState = ko.pureComputed(function () {
+            var b = self.bridge() || {}, d = self.detected();
+            if (self.uiStatusUnknown()) {
+                return {text: "Laser: status unknown (OctoPrint is not answering)", icon: "fas fa-question-circle", tone: "text-warning"};
+            }
+            if (!self.uiStatusKnown()) return {text: "Laser: reading the status...", icon: "fas fa-circle-notch fa-spin", tone: "muted"};
+            if (d && !d.laser) return {text: "No laser fitted", icon: "fas fa-cube", tone: "muted"};
+            if (!b.enabled) return {text: "Laser safe: the LightBurn bridge is off", icon: "fas fa-shield-alt", tone: "muted"};
+            return {text: "Laser safe: not armed" + (self.uiModeName() ? " (" + self.uiModeName() + " mode)" : ""),
+                    icon: "fas fa-shield-alt", tone: "text-success"};
+        });
+        self.uiDoorText = ko.pureComputed(function () {
+            var door = self.doorInfo();
+            return !door ? "not read yet" : (door.state === "open" ? "open" : "shut");
+        });
         self.uiDryRun = ko.pureComputed(function () { return /DRY RUN/.test((self.bridge() || {}).describe || ""); });
         self.uiModeName = ko.pureComputed(function () {
             var m = (self.bridge() || {}).mode;
@@ -1673,7 +1692,16 @@ $(function () {
             self.uiArmPending(false);
             self.bridgeLaser(true, true);
         };
-        self.uiDisarm = function () { self.uiArmPending(false); self.bridgeLaser(false); };
+        // Disarm is never greyed out, and a Disarm that did not get through must not pass unseen
+        // (it can be pressed from the sidebar, far from the tab's own message line)
+        self.uiDisarm = function () {
+            self.uiArmPending(false);
+            command("bridge_laser", {laser: false}).done(self.refresh).fail(function (response) {
+                var text = "The laser was NOT disarmed: " + errorText(response);
+                self.laserMessage(text);
+                new PNotify({title: "OctoBurn", text: text, type: "error", hide: false});
+            });
+        };
 
         // Flat mode: where the focus comes from
         // the red dot and the camera are the 10W's: the 2W IR has neither
@@ -1867,6 +1895,6 @@ $(function () {
     OCTOPRINT_VIEWMODELS.push({
         construct: LaserHeightProbeViewModel,
         dependencies: ["loginStateViewModel", "accessViewModel", "printerStateViewModel"],
-        elements: ["#laserheightprobe_tab", "#laserheightprobe_control"]
+        elements: ["#laserheightprobe_tab", "#laserheightprobe_control", "#laserheightprobe_state"]
     });
 });

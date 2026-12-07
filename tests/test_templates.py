@@ -56,7 +56,7 @@ def test_every_name_a_binding_uses_exists():
     javascript = {"function", "return", "true", "false", "null", "undefined", "typeof", "new", "this", "var",
                   "Math", "String", "Number", "parseFloat", "parseInt", "window", "document", "event"}
     bad = []
-    for name in ("laserheightprobe_tab.jinja2", "laserheightprobe_control.jinja2"):
+    for name in ("laserheightprobe_tab.jinja2", "laserheightprobe_control.jinja2", "laserheightprobe_sidebar.jinja2"):
         source = open(os.path.join(root, "templates", name)).read()
         bindings = re.findall(r'data-bind="([^"]*)"', source) + re.findall(r"<!--\s*ko\s+(.*?)-->", source)
         for binding in bindings:
@@ -80,6 +80,24 @@ def _tags(source, tag="button"):
     """(the tag's data-bind, its text) for every <tag ...>...</tag> that has a data-bind."""
     found = re.findall(r'<%s\b[^>]*?data-bind="([^"]*)"[^>]*>(.*?)</%s>' % (tag, tag), source, re.S)
     return [(bind, re.sub(r"<[^>]+>|\s+", " ", text).strip()) for bind, text in found]
+
+
+def test_the_sidebar_and_the_control_tab_panel_show_the_laser_state_with_a_disarm_button():
+    """The OctoBurn tab sits in OctoPrint's overflow menu: "is the laser armed?" must be answered
+    on every tab, in words and an icon, not by colour alone."""
+    for name in ("laserheightprobe_sidebar.jinja2", "laserheightprobe_control.jinja2"):
+        source = _template(name)
+        block = source[source.index('class="lhp-state"'):]
+        block = block[:block.index("laserheightprobe_sidebar_slot" if "sidebar" in name else "laserheightprobe-status")]
+        armed = re.search(r'<div class="lhp-state-armed"[^>]*data-bind="visible: uiArmed">(.*?)</div>', block, re.S).group(1)
+        assert "LASER ARMED" in armed and "fa-exclamation-triangle" in armed and "text: uiArmClock" in armed, name
+        assert ("click: uiDisarm", "Disarm") in [(b.split(",")[0], t) for b, t in _tags(armed)], name
+        assert "fa-power-off" in armed, name
+        for binding in ("visible: !uiArmed()", "text: uiState().text", "text: uiDoorText", "visible: uiAlarm",
+                        "text: uiAlarm", "uiStatusUnknown()"):
+            assert binding in block, (name, binding)
+    assert 'id="laserheightprobe_state"' in _template("laserheightprobe_sidebar.jinja2")
+    assert "visible: !uiPanelInSidebar()" in _template("laserheightprobe_control.jinja2")      # never twice in the sidebar
 
 
 def test_the_tab_shows_the_alarm_with_its_reason_and_the_ways_to_clear_it():

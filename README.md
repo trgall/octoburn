@@ -50,9 +50,14 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
 
 - **Status strip** (top, every pane): what is fitted, whether the laser is safe or armed (with
   the time left), LightBurn's connection, the enclosure door, which surface map the printer follows, the rotary
-  measurement and the air purifier.
+  measurement and the air purifier. It refreshes by itself every few seconds while it can be seen,
+  the armed time counts down, and it says "Status unknown" once OctoPrint has not answered for 10 s.
 - **Safety bar**: appears only while the laser is armed (with Disarm), a job runs (with Stop), a
-  tap is needed, or something failed. It stays in view while you scroll.
+  tap is needed, LightBurn's job ended in an alarm (with the reason and how to clear it), or
+  something failed. The armed and running bars stay in view while you scroll.
+- **Sidebar and Control tab**: the OctoBurn entry in OctoPrint's sidebar and the panel in the
+  Control tab show the same state on every OctoPrint tab: "LASER ARMED" with the time left and a
+  Disarm button, or "Laser safe", the door, and any alarm.
 - **Burn**: pick the focus, on the bed or on material of a given thickness, from Probe here, the
   last LightBurn Frame or the red dot. The mode sets itself (setting `auto_mode`): flat with no
   rotary, rotary when the rotary is plugged in and its measurement is current. Setting

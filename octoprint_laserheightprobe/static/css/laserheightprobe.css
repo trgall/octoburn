@@ -231,6 +231,17 @@
     .lhp-bar { top: 0; }
 }
 
+/* the laser's state, in the sidebar and in the Control tab panel: red block, words and icon when armed */
+.lhp-state { font-size: 13px; line-height: 20px; margin: 0 0 8px; }
+.lhp-state > div { margin-bottom: 3px; }
+.lhp-state i { width: 16px; text-align: center; }
+.lhp-state-armed {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+    padding: 6px 8px; border-radius: 5px; background: #c62828; color: #fff;
+}
+.lhp-state-armed .btn-danger { margin-left: auto; background: #fff; color: #b71c1c; text-shadow: none; border-color: #fff; font-weight: 600; }
+.lhp-state-link { font-size: 12px; }
+
 /* the Control tab panel */
 .lhp-panel { border-top: 1px solid rgba(128, 128, 128, 0.2); margin-top: 10px; }
 .lhp-panel h4 { display: flex; align-items: baseline; gap: 8px; }
