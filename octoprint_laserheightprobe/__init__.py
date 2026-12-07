@@ -81,6 +81,7 @@ BEDCAM_SETTLE_S = 1.0                        # after the park move, before the s
 BEDCAM_Y_TOLERANCE = 0.05                    # mm: the bed must be where the calibration was made
 CLOSEUP_NAME = "10W close-up"
 PREVIEW_WIDTH = 1200                   # the tab's copy of the close-up image
+HEADCAM_STREAMS_MAX = 8                # camera streams open at once (they need no login): more are refused
 AIR_TAG = "laserheightprobe-air"        # purifier lines: kept out of the bridge's count
 AIR_STEP_S = 2.0
 AIR_STATS_FILE = "purifier_stats.json"   # the purifier fan's running time, kept across restarts
@@ -92,6 +93,10 @@ CALIB_PAPER_MAX = 10.0       # card or foam board; nothing thicker lies flat eno
 CAMERA_MODEL_KEPT = re.compile(r"^camera_model\.replaced-(\d{8}-\d{6})\.json$")
 CAMERA_MODELS_KEPT = 5
 DOT_MODEL_FILE = "dot_model.json"       # the red autofocus dot's calibration (redot.py)
+# A calibration or marker session's folder name, as the plugin makes them (20261207-153012): digits,
+# "-" and "_" only, the whole name (fullmatch: "$" would also take a trailing new line), so a name
+# from a request can never leave its folder.
+SESSION_NAME = re.compile(r"[0-9][0-9_-]{0,31}")
 DOT_Z_HIGH = 170.0                      # the first red-dot reading: high enough for 60 mm objects
 DOT_STANDOFF = 100.0                    # the second: this far above the first reading's surface
 DOT_AGREE_MM = 0.5                      # the two readings must agree this well
@@ -2518,7 +2523,10 @@ class LaserHeightProbePlugin(
     def closeup_preview(self):
         """A light copy of the close-up image (1200 px wide) for the OctoPrint tab. Before the first
         overview there is none: an empty answer (204), not an error in the browser's console (the tab
-        does not ask until the status says closeup_image)."""
+        does not ask until the status says closeup_image). Needs the VIEW permission: the tab is
+        its only reader (LightBurn reads closeup.jpg and closeup.mjpg)."""
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
         jpeg = self._closeup_preview
         if jpeg is None:
             full = self._closeup_bytes()                    # after a restart: from the saved image
@@ -2540,8 +2548,10 @@ class LaserHeightProbePlugin(
             interval = float(self._settings.get(["closeup_stream_s"]))
         except Exception:                                    # noqa: BLE001
             interval = DEFAULTS["closeup_stream_s"]
-        return [(r"/headcam.mjpg", HeadcamStream, dict(frames=self._headcam_bytes)),
-                (r"/closeup.mjpg", HeadcamStream, dict(frames=self._closeup_bytes, interval=interval))]
+        # one count for both: LightBurn holds one of each open
+        streams = dict(open=0, most=HEADCAM_STREAMS_MAX)
+        return [(r"/headcam.mjpg", HeadcamStream, dict(frames=self._headcam_bytes, streams=streams)),
+                (r"/closeup.mjpg", HeadcamStream, dict(frames=self._closeup_bytes, interval=interval, streams=streams))]
 
     # -- close-up camera ------------------------------------------------------
 
@@ -3130,8 +3140,12 @@ class LaserHeightProbePlugin(
         """The ChArUco board to print at 100 % for the close-up camera calibration: the A4 one,
         or ?board=large (260 x 340 mm on Tabloid / 11 x 17 in), or one sheet of the two of
         ?board=split with &sheet=a or b (Letter card, landscape; sheet B's page is 144.1 mm
-        high: cut it there, so the pair fits the bed)."""
+        high: cut it there, so the pair fits the bed). Needs the VIEW permission, like the PDF:
+        each one is drawn when asked for, a third of a second of the processor that also streams
+        the burn."""
         from . import calib_solve, cvio
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
         name = flask.request.args.get("board") or "a4"
         if name not in calib_solve.BOARDS:
             return flask.abort(404)
@@ -3197,15 +3211,30 @@ class LaserHeightProbePlugin(
 
     @octoprint.plugin.BlueprintPlugin.route("/closeup_calib/<session>/<int:n>.jpg", methods=["GET"])
     def closeup_calib_photo(self, session, n):
-        path = self._calib_path(session, "%03d.jpg" % n)
-        if not os.path.exists(path):
+        """One photo of a calibration session. Needs the VIEW permission. A name that is not a
+        session's, or a photo that is not there, is a 404."""
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
+        try:
+            n = int(n)
+            if not 0 <= n <= 999:
+                raise ValueError("no such photo")
+            path = self._calib_path(session, "%03d.jpg" % n)
+            with open(path, "rb") as handle:
+                jpeg = handle.read()
+        except (ValueError, TypeError, OSError):
             return flask.abort(404)
-        with open(path, "rb") as handle:
-            return flask.Response(handle.read(), mimetype="image/jpeg")
+        return flask.Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @staticmethod
+    def _session_name(session, what):
+        """session, if it is a session's name and nothing else (checked before any path is built)."""
+        if not isinstance(session, str) or not SESSION_NAME.fullmatch(session):
+            raise ValueError("%r is not a %s session" % (session, what))
+        return session
 
     def _calib_path(self, session, name=""):
-        if not re.match(r"^[0-9_-]+$", str(session)):
-            raise ValueError("bad calibration session %r" % session)
+        self._session_name(session, "calibration")
         return os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, "calib", session, name)
 
     def _calib_session(self, data, stage):
@@ -3228,7 +3257,7 @@ class LaserHeightProbePlugin(
         except OSError:
             return found
         for name in names:
-            if not re.match(r"^[0-9_-]+$", name):
+            if not SESSION_NAME.fullmatch(name):
                 continue
             info = self._read_json(os.path.join(CLOSEUP_DIR, "calib", name, "poses.json"))
             stage = (info or {}).get("stage")
@@ -3558,8 +3587,7 @@ class LaserHeightProbePlugin(
 
     # -- printed markers on the bed (markers.py, markers_job.py) ---------------------------------
     def _markers_path(self, session, name=""):
-        if not re.match(r"^[0-9_-]+$", str(session)):
-            raise ValueError("bad marker session %r" % session)
+        self._session_name(session, "marker")
         return os.path.join(CLOSEUP_DIR, "markers", session, name)
 
     def _markers_newest(self):
@@ -3569,7 +3597,7 @@ class LaserHeightProbePlugin(
         except OSError:
             return None
         for name in names:
-            report = self._read_json(self._markers_path(name, "report.json")) if re.match(r"^[0-9_-]+$", name) else None
+            report = self._read_json(self._markers_path(name, "report.json")) if SESSION_NAME.fullmatch(name) else None
             if report:
                 return report
         return None
@@ -3758,7 +3786,7 @@ class LaserHeightProbePlugin(
     def _api_closeup_calib_mark(self, data):
         """Move one cross mark by hand (a click on the photo), refined to the cross."""
         from . import cvio
-        session = str((data or {}).get("session") or "")
+        session = self._calib_session(data, "cross")
         n = _number(data, "photo", 0, 999, whole=True, unit="")
         marks = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json")) or []
         mark = [m for m in marks if m["photo"] == n]
@@ -3853,8 +3881,26 @@ class LaserHeightProbePlugin(
         # the stand-off setting may now be outside what the camera covers: said, never changed here
         return dict(ok=True, model=model.to_dict(), kept=kept, standoff=self._standoff_status(model))
 
+    # Every route the plugin serves and what it asks for. OctoPrint's own login check is off for
+    # the blueprint (is_blueprint_protected) because LightBurn's network camera cannot log in or
+    # send an API key, so each route that is not LightBurn's checks the VIEW permission itself.
+    # None: open, by design (SECURITY.md lists them). A route missing from here fails a test.
+    ROUTE_PERMISSIONS = {
+        "/headcam.jpg": None,                                # LightBurn's camera: the last overview photo
+        "/closeup.jpg": None,                                # LightBurn's camera: the last close-up image
+        "/headcam.mjpg": None,                               # the same two as streams (route_hook)
+        "/closeup.mjpg": None,
+        "/closeup_preview.jpg": "VIEW",
+        "/closeup_board.png": "VIEW",
+        "/closeup_board.pdf": "VIEW",
+        "/closeup_crosses.svg": "VIEW",
+        "/closeup_calib/<session>/<int:n>.jpg": "VIEW",
+        "/markers/<session>/seen.json": "VIEW",
+        "/burns/<burn_id>.jpg": "VIEW",
+    }
+
     def is_blueprint_protected(self):
-        return False                      # the blueprint is only the head photo (see above)
+        return False                      # LightBurn's camera routes are open; the rest check VIEW (ROUTE_PERMISSIONS)
 
     def is_blueprint_csrf_protected(self):
         return True
@@ -4500,8 +4546,10 @@ class LaserHeightProbePlugin(
 
     @octoprint.plugin.BlueprintPlugin.route("/burns/<burn_id>.jpg", methods=["GET"])
     def burn_image(self, burn_id):
-        """/plugin/laserheightprobe/burns/<id>.jpg: a burn's close-up crop (Recent burns). Open
-        like closeup.jpg; only ids in the history are served."""
+        """/plugin/laserheightprobe/burns/<id>.jpg: a burn's close-up crop (Recent burns). Needs
+        the VIEW permission (the tab is its only reader); only ids in the history are served."""
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
         path = self._burns().image_path(burn_id)
         if path is None:
             return flask.abort(404)

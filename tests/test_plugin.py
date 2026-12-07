@@ -1319,6 +1319,9 @@ def _fake_tornado():
         def set_header(self, name, value):
             self.headers[name] = value
 
+        def set_status(self, code):
+            self.status = code
+
         def write(self, chunk):
             self.written.append(chunk)
 

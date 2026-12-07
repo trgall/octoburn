@@ -687,9 +687,12 @@ motion is locked until a keyed job has arrived. That would refuse Frame before t
 The key would also travel in plain text. Encryption needs a tunnel (stunnel or SSH) between the
 two computers.
 
-The close-up camera images (`/plugin/laserheightprobe/closeup.mjpg`, `closeup.jpg`,
-`headcam.jpg`) are served **without an API key**, because LightBurn's network camera cannot send
-OctoPrint's key header: anyone on the LAN can view them. The plugin's commands
+The camera images LightBurn reads (`/plugin/laserheightprobe/closeup.mjpg`, `headcam.mjpg`,
+`closeup.jpg`, `headcam.jpg`) are served **without an API key**, because LightBurn's network
+camera cannot send OctoPrint's key header: anyone on the LAN can view them. At most 8 of the
+streams are open at once. The plugin's other files (the tab's preview of the close-up, the
+calibration board and photos, the marker positions, the burn close-ups) need a login or an API
+key with the View permission. The plugin's commands
 (`/api/plugin/laserheightprobe`) do need OctoPrint's API key or a logged-in session plus the
 plugin permissions below. Every number a command takes is checked before anything moves: one
 that is not a finite number (JSON's `NaN` and `Infinity` included) or is outside its range is
@@ -1003,8 +1006,8 @@ close-up's path, and so on). Nothing fails loudly.
 The history keeps the last 50 jobs in `burns.json` in the plugin's data folder, each with its
 time, duration, mode, burned bounds (LightBurn mm), dose in joules, maximum power, focus Z and
 close-up status; the crops are `burns/<id>.jpg`, served at
-`/plugin/laserheightprobe/burns/<id>.jpg`. They are open like `closeup.jpg`, and only ids in the
-history are served.
+`/plugin/laserheightprobe/burns/<id>.jpg`. They need the View permission (a login or an API
+key), and only ids in the history are served.
 **Clear the list** (API command `burns_clear`, PROBE permission) wipes the history and its photos.
 Turn the automatic close-up off with **Take a close-up of the burned area after each LightBurn
 burn** (`burn_closeup_after`, on by default) in the settings, under Head camera and close-ups;
