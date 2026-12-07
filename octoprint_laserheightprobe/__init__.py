@@ -36,7 +36,7 @@ from octoprint.events import Events
 
 from . import checks, linkguard
 from . import calibration, gcode, grbl_bridge, headcam, heightmap, meshload, results, settings as config_module
-from . import bedcam, camera_model, closeup_plan, lightburn_camera
+from . import bedcam, camera_model, closeup_plan, lightburn_camera, statefile
 from . import air as air_mod, purifier as purifier_mod, redot
 from .closeup_job import CloseupJob
 from .closeup_libs import CloseupError, versions as closeup_versions
@@ -2728,21 +2728,31 @@ class LaserHeightProbePlugin(
 
     # -- close-up camera ------------------------------------------------------
 
-    def _save_json(self, name, data, must=False):
-        """A JSON file in the data folder (folders made as needed), written whole (.part then
-        replace). Best effort, unless must: then a file that could not be written is a ValueError."""
+    def _save_json(self, name, data, must=False, sync=True):
+        """Every JSON state file the plugin writes goes through here: a file in the data folder
+        (folders made as needed), written whole or not at all (statefile.write_json: a temporary
+        file, flushed to the disk, renamed over the old one). True when it was written.
+
+        A file that could not be written is never passed over in silence: it is logged, said in
+        the activity log, and named in the status' "damaged" list (the tab shows it) until a
+        later write of it succeeds. With must it is also a ValueError, for the callers whose next
+        step is only safe once the file is on disk."""
         path = os.path.join(self.get_plugin_data_folder(), name)
         try:
-            folder = os.path.dirname(path)
-            if not os.path.isdir(folder):
-                os.makedirs(folder)
-            with open(path + ".part", "w") as handle:
-                json.dump(data, handle, indent=1)
-            os.replace(path + ".part", path)
+            statefile.write_json(path, data, sync=sync)
         except Exception as exception:                       # noqa: BLE001
             self._logger.exception("could not write %s", path)
+            why = ("it could not be saved (%s): what is on disk is older than what is in use, and a restart of "
+                   "OctoPrint would bring that back" % exception)
+            if self._damaged.get(name) != why:
+                self._damaged[name] = why
+                self._log_line("Could not save %s: %s." % (name, exception))
             if must:
                 raise ValueError("could not write %s (%s)" % (os.path.basename(path), exception))
+            return False
+        if str(self._damaged.get(name, "")).startswith("it could not be saved"):
+            del self._damaged[name]
+        return True
 
     def _write_bytes(self, name, data):
         """A file in the data folder, best effort: a reader holding it open on Windows makes the
@@ -4346,8 +4356,10 @@ class LaserHeightProbePlugin(
         if not force and now - self._b_frame_saved < 2.0:
             return
         self._b_frame_saved = now
-        self._write_json(B_FRAME_FILE, dict(last_b=self._b_frame.get("last_b", 0.0),
-                                            shift=self._b_frame.get("shift", 0.0), at=now))
+        # every two seconds of a rotary burn, on the serial reader's thread: no wait for the disk
+        # (sync) there; the forced saves (a disconnect, a new measurement) do wait
+        self._save_json(B_FRAME_FILE, dict(last_b=self._b_frame.get("last_b", 0.0),
+                                           shift=self._b_frame.get("shift", 0.0), at=now), sync=force)
 
     HEATERS = ("M104", "M109", "M140", "M190")
 
@@ -4747,6 +4759,12 @@ class LaserHeightProbePlugin(
     def _burns_status(self):
         from . import burns
         entries = self._burns().entries()
+        unsaved = self._burns().save_error
+        if unsaved:
+            self._damage("burns.json", "it could not be saved (%s): the list of burns on disk is older than this one"
+                         % unsaved)
+        elif str(self._damaged.get("burns.json", "")).startswith("it could not be saved"):
+            del self._damaged["burns.json"]
         shown = entries[-burns.SHOW:][::-1]
         for e in shown:
             e["image_url"] = "plugin/laserheightprobe/burns/%s.jpg" % e["id"] if e.get("image") else None
@@ -5514,8 +5532,11 @@ class LaserHeightProbePlugin(
         def keep(copy):
             # On disk before the first write, so a failure half way still leaves the guards on.
             if not self._mesh:
-                self._mesh = dict(backup=copy, loaded_at=None)
-                self._write_json(MESH_FILE, self._mesh)
+                mesh = dict(backup=copy, loaded_at=None)
+                # must: the copy is the only way back to the print mesh, so nothing is written to
+                # the printer until it is on disk
+                self._write_json(MESH_FILE, mesh, must=True)
+                self._mesh = mesh
 
         self._hold(True)
         try:
@@ -5616,12 +5637,8 @@ class LaserHeightProbePlugin(
         finally:
             self._hold(False)
 
-    def _write_json(self, name, value):
-        try:
-            with open(os.path.join(self.get_plugin_data_folder(), name), "w") as handle:
-                json.dump(value, handle, indent=1)
-        except Exception:                                    # noqa: BLE001
-            self._logger.exception("could not write %s", name)
+    def _write_json(self, name, value, must=False):
+        return self._save_json(name, value, must=must)
 
     # -- the probe by hand ---------------------------------------------------
 
@@ -5854,25 +5871,13 @@ class LaserHeightProbePlugin(
         self._plugin_manager.send_plugin_message(self._identifier, payload)
 
     def _keep_here(self):
-        try:
-            with open(os.path.join(self.get_plugin_data_folder(), HERE_FILE), "w") as handle:
-                json.dump(self._here, handle, indent=1)
-        except Exception:                                    # noqa: BLE001
-            self._logger.exception("could not write the Probe here results")
+        return self._save_json(HERE_FILE, self._here)
 
     def _keep_rotary(self, result):
-        try:
-            with open(os.path.join(self.get_plugin_data_folder(), ROTARY_FILE), "w") as handle:
-                json.dump(result, handle, indent=1)
-        except Exception:                                    # noqa: BLE001
-            self._logger.exception("could not write the rotary results")
+        return self._save_json(ROTARY_FILE, result)
 
     def _keep(self, result):
-        try:
-            with open(os.path.join(self.get_plugin_data_folder(), LAST_FILE), "w") as handle:
-                json.dump(result, handle, indent=1)
-        except Exception:                                    # noqa: BLE001
-            self._logger.exception("could not write the results")
+        return self._save_json(LAST_FILE, result)
 
     def _read_json(self, name):
         path = os.path.join(self.get_plugin_data_folder(), name)

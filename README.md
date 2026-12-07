@@ -1147,7 +1147,13 @@ The buttons are refused while a job runs.
 | `link_power_s` | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |
 | `emergency_power_switch` | empty | Link guard: a Home Assistant switch on the printer's mains, like `switch.laser_printer`. Uses the purifier's Home Assistant URL and token. Empty: no power cut |
 
-The last results are saved as `last_results.json` in the plugin's data folder.
+The last results are saved as `last_results.json` in the plugin's data folder. Every file the
+plugin keeps there (results, the height map, the print mesh copy, the rotary measurement, the
+calibrations) is written whole or not at all: to a temporary file, flushed to the disk, then
+renamed over the old one, so a power cut leaves the old file. A file that cannot be written or
+read is named in a red line at the top of the tab ("Something stored could not be read or saved") and
+in the activity log. A height map is not loaded into the printer unless the copy of the print
+mesh is on disk first.
 
 ## Development
 

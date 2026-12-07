@@ -17,6 +17,8 @@ import re
 import threading
 import time
 
+from . import statefile
+
 KEEP = 50                      # entries kept in burns.json
 SHOW = 8                       # entries the tab shows
 IDLE_S = 10.0                  # the bridge idle this long after a burn: the job has finished
@@ -164,6 +166,7 @@ class BurnHistory(object):
         self.folder = folder
         self.keep = keep
         self.log = logger
+        self.save_error = None                    # why the last write of the history failed, or None
         self.lock = threading.RLock()
         self._entries = None
 
@@ -186,15 +189,15 @@ class BurnHistory(object):
         return self._entries
 
     def _save(self):
+        """Whole or not at all (statefile). A failure is logged and kept in save_error, which the
+        plugin's status reports; the history in memory stays in use."""
         try:
-            if not os.path.isdir(self.folder):
-                os.makedirs(self.folder)
-            with open(self.path + ".part", "w") as handle:
-                json.dump(self._entries, handle, indent=1)
-            os.replace(self.path + ".part", self.path)
-        except OSError as exception:
+            statefile.write_json(self.path, self._entries)
+            self.save_error = None
+        except Exception as exception:                       # noqa: BLE001
+            self.save_error = str(exception)
             if self.log:
-                self.log.warning("could not write %s: %s", self.path, exception)
+                self.log.error("could not write %s: %s", self.path, exception)
 
     def _remove_image(self, burn_id):
         try:
