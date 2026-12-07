@@ -79,3 +79,28 @@ def test_going_back_to_the_previous_calibration_is_a_button_that_asks_first():
     buttons = dict((text, bind) for bind, text in _tags(_card("laserheightprobe-calib")))
     assert "click: closeupCalibRestore" in buttons["Go back to the previous calibration"]
     assert "closeupCalibInfo().previous" in buttons["Go back to the previous calibration"]
+
+
+# -- options and files that had no control (2026-12-07) -------------------------------------------
+# The corners' heights and the ruler fit could only be asked for through the API; the board links
+# were PNG pages ("or their two PDFs", which did not exist), and there was no file of the crosses.
+def test_every_way_of_solving_has_a_box_and_all_of_them_are_sent_the_same_way():
+    source = _source()
+    assert ("var calibOptions = {refine: self.closeupCalibRefine, heights: self.closeupCalibHeights, "
+            "ruler: self.closeupCalibRuler};") in source
+    card = _card("laserheightprobe-calib")
+    for box, words in (("closeupCalibRefine", "uneven or stretched"), ("closeupCalibHeights", "does not lie flat"),
+                       ("closeupCalibRuler", "the head's own moves")):
+        label = re.search(r'<label class="checkbox"><input type="checkbox" data-bind="checked: %s,[^>]*>(.*?)</label>'
+                          % box, card, re.S)
+        assert label and words in label.group(1), box
+
+
+def test_the_boards_and_the_crosses_are_files_to_download():
+    card = _card("laserheightprobe-calib")
+    links = re.findall(r'href="plugin/laserheightprobe/([^"]+)"', card)
+    assert links == ["closeup_board.pdf", "closeup_board.pdf?paper=letter", "closeup_board.pdf?board=large",
+                     "closeup_board.pdf?board=large&amp;paper=a3", "closeup_board.pdf?board=split&amp;sheet=a",
+                     "closeup_board.pdf?board=split&amp;sheet=b", "closeup_crosses.svg"]
+    assert "or their two PDFs" not in card and "600 dpi" not in card
+    assert "OctoBurn never burns them for you" in card               # the crosses are burned from LightBurn

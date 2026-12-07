@@ -745,14 +745,19 @@
             <option value="large">Large: 13 x 17 squares of 20 mm, 260 x 340 mm (Z80 to Z330)</option>
             <option value="split">Two Letter sheets: 13 x 10 and 13 x 6 squares of 20 mm, side by side (Z80 to Z330)</option>
           </select>
-          <a href="plugin/laserheightprobe/closeup_board.png" target="_blank" data-bind="visible: closeupCalibBoard() === 'a4'">Print the board</a>
-          <a href="plugin/laserheightprobe/closeup_board.png?board=large" target="_blank" data-bind="visible: closeupCalibBoard() === 'large'">Print the board</a>
-          <span data-bind="visible: closeupCalibBoard() === 'split'">Print
-            <a href="plugin/laserheightprobe/closeup_board.png?board=split&amp;sheet=a" target="_blank">sheet A</a> and
-            <a href="plugin/laserheightprobe/closeup_board.png?board=split&amp;sheet=b" target="_blank">sheet B</a>
-            (or their two PDFs) on Letter card, landscape, 600 dpi; cut sheet B's page to 144 mm so the pair fits the bed,</span>
-          <span data-bind="visible: closeupCalibBoard() === 'a4'">on A4</span><span data-bind="visible: closeupCalibBoard() === 'large'">on Tabloid (11 x 17 in), 600 dpi,</span>
-          at 100 % (no scaling) and tape it flat in the middle of the bare bed. It need not print true to size: the head's own moves measure it.
+          <span data-bind="visible: closeupCalibBoard() === 'a4'">Print it from its PDF, for
+            <a href="plugin/laserheightprobe/closeup_board.pdf" target="_blank">A4 paper</a> or for
+            <a href="plugin/laserheightprobe/closeup_board.pdf?paper=letter" target="_blank">Letter paper</a>,</span>
+          <span data-bind="visible: closeupCalibBoard() === 'large'">Print it from its PDF, for
+            <a href="plugin/laserheightprobe/closeup_board.pdf?board=large" target="_blank">Tabloid (11 x 17 in) paper</a> or for
+            <a href="plugin/laserheightprobe/closeup_board.pdf?board=large&amp;paper=a3" target="_blank">A3 paper</a>
+            (it needs a printer that takes paper that big: with any other, pick the A4 board or the two Letter sheets),</span>
+          <span data-bind="visible: closeupCalibBoard() === 'split'">Print the PDFs of
+            <a href="plugin/laserheightprobe/closeup_board.pdf?board=split&amp;sheet=a" target="_blank">sheet A</a> and
+            <a href="plugin/laserheightprobe/closeup_board.pdf?board=split&amp;sheet=b" target="_blank">sheet B</a>
+            on Letter card, landscape, and cut sheet B along its dashed line so the pair fits the bed; print</span>
+          at 100 % (actual size, no "fit to page"): each page has a line that must measure 100 mm with a ruler.
+          Tape it flat in the middle of the bare bed. A print a little off true size is fine: the head's own moves measure it.
           <span data-bind="visible: closeupCalibBoard() === 'split'">Lay the two sheets next to each other, long edges together, not overlapping,
             the pair in the middle of the bed. How exactly they lie to each other does not matter: each sheet is measured on its own.</span>
           <span data-bind="visible: closeupCalibLarge">This board is photographed from Z80 up, so close-ups afterwards need a Stand-off of 80 mm or more
@@ -763,10 +768,22 @@
           <span data-bind="text: closeupCalibLarge() ? 'Z80 for the large board or the two sheets' : 'Z40'"></span>.</label>
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('board'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the board (<span data-bind="text: closeupCalibLarge() ? '63 photos, about 10 min' : 'about 25 min'"></span>)</button>
           <button class="btn btn-small" data-bind="click: closeupCalibSolve, enable: canProbe() && !running() && closeupCalibInfo().board">Solve the lens</button>
-          <label class="checkbox inline"><input type="checkbox" data-bind="checked: closeupCalibRefine, enable: !running()"> The print does not lie flat or looks stretched (slower, more careful fit)</label>
-          <div class="muted lhp-small" data-bind="text: closeupCalibPhotosText"></div></li>
-        <li>Take the board off. Burn the four alignment crosses (16 mm, at LightBurn (60, 100), (200, 100), (60, 250), (200, 250)) on
-          fresh paper, and photograph them before anything moves:
+          <div class="muted lhp-small" data-bind="text: closeupCalibPhotosText"></div>
+          <details class="lhp-small lhp-calib-options">
+            <summary>How the photos are solved (the boxes start the way this board is normally solved)</summary>
+            <label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibRefine, enable: !running()">
+              The print looks uneven or stretched: work out where every printed corner really is from the photos (slower, more careful fit)</label>
+            <label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibHeights, enable: !running() && closeupCalibRefine()">
+              The board does not lie flat: also work out how high each corner stands (only with the box above; thin paper that ripples needs it, card does not)</label>
+            <label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibRuler, enable: !running()">
+              Measure the print's real size and the bed's slope from the head's own moves (normally on; off takes the print as exactly true size and the bed as level)</label>
+          </details></li>
+        <li>Take the board off and tape fresh paper flat on the bed. Burn the four alignment crosses from LightBurn:
+          <a href="plugin/laserheightprobe/closeup_crosses.svg" download="octoburn-crosses.svg"><i class="fas fa-download"></i> download the crosses (SVG)</a>
+          and import the file. Its blue outline is the bed (320 x 350 mm): it must lie exactly on LightBurn's work area, and its layer's
+          output must be switched off so that only the crosses burn. Each cross is 16 mm across; their centres are at LightBurn
+          (60, 100), (200, 100), (60, 250) and (200, 250): check one before you burn. Burn them as thin lines, just dark enough to see.
+          OctoBurn never burns them for you. Then photograph them before anything moves:
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('cross'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the crosses (about 7 min)</button>
           <button class="btn btn-small" data-bind="click: closeupCalibTie, enable: canProbe() && !running() && closeupCalibInfo().cross && closeupCalibInfo().candidate">Line the camera up with the laser</button></li>
         <li>For the red dot: draw a box on flat paper on the Camera tab with nothing tall to its right (the dot's light comes in from

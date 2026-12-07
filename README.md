@@ -880,11 +880,20 @@ a fresh overview, the photo, the moves and the compose on the OctoPrint host.
   LightBurn's Head photo macro the old photos sit on the new overview.
 
 **Calibrate** once, or after the camera or the module is knocked. Open **Calibrate the close-up
-camera** under the section. Print the board (A4 at 100 %), tape it flat in the middle of the bare
-bed, tick that the bed holds nothing else, **Photograph the board** (56 photos, about 25 min),
-**Solve the lens**. Take the board off, burn the four crosses (16 mm, LightBurn (60, 100),
-(200, 100), (60, 250), (200, 250)) on paper taped to the bed, **Photograph the crosses** (about
-7 min), **Line the camera up with the laser**. The card's title says which calibration is in use
+camera** under the section. Print the board from its PDF at 100 % (actual size, no "fit to
+page"): the card links the A4 board for A4 or Letter paper, the large board for Tabloid or A3,
+and the two Letter sheets one page each (`closeup_board.pdf`, for a logged-in user). Every page
+carries a line that must measure 100 mm with a ruler. Tape the board flat in the middle of the
+bare bed, tick that the bed holds nothing else, **Photograph the board** (56 photos, about
+25 min), **Solve the lens**. Under the button, **How the photos are solved** has three boxes
+(place every printed corner from the photos; also work out each corner's height, for a board that
+does not lie flat; measure the print's size and the bed's slope from the head's moves): they
+start the way that board is normally solved. Take the board off and burn the four crosses (16 mm
+across, centred at LightBurn (60, 100), (200, 100), (60, 250), (200, 250)) on paper taped to the
+bed: the card has them as an SVG to import into LightBurn (`closeup_crosses.svg`). Its blue
+outline is the bed and must lie on LightBurn's work area, with that layer's output switched off;
+OctoBurn never burns them itself. **Photograph the crosses** (about 7 min), **Line the camera up
+with the laser**. The card's title says which calibration is in use
 and whether a new one is waiting. The new one is shown as a short table (camera fit, your print's
 measured size, bed slope, camera to laser) with a verdict for each row and one for the whole;
 good is 0.3 mm or less for the held-back photos and for the crosses, and the full numbers are

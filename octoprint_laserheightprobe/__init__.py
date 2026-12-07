@@ -2927,6 +2927,55 @@ class LaserHeightProbePlugin(
         return flask.Response(cvio.board_page(sheets[names.index(which)], name="Sheet %s. " % which.upper()),
                               mimetype="image/png")
 
+    # The paper a one-sheet board's PDF can be asked for on (portrait, mm): ?paper=letter
+    BOARD_PAPERS = dict(a4=(210.0, 297.0), letter=(215.9, 279.4), tabloid=(279.4, 431.8), a3=(297.0, 420.0))
+
+    @octoprint.plugin.BlueprintPlugin.route("/closeup_board.pdf", methods=["GET"])
+    def closeup_board_pdf(self):
+        """The calibration board as a true-size page to print (cvio.board_pdf): ?board=a4 (the
+        default), large or split, with &sheet=a or b for split (sheet B's page is cut to
+        144.1 mm after printing: its dashed line), and for a one-sheet board &paper=a4, letter,
+        tabloid or a3 instead of its own paper. Needs the VIEW permission."""
+        from . import calib_solve, cvio
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
+        name = (flask.request.args.get("board") or "a4").lower()
+        if name not in calib_solve.BOARDS:
+            return flask.abort(404)
+        sheets = calib_solve.sheets_of(calib_solve.BOARDS[name])
+        spec, label, page, keep = sheets[0], "", None, None
+        if len(sheets) > 1:
+            names = [calib_solve.sheet_name(k).lower() for k in range(len(sheets))]
+            which = (flask.request.args.get("sheet") or "").lower()
+            if which not in names:
+                return flask.make_response("This board is %d sheets, each printed on its own page: ask for sheet=%s."
+                                           % (len(sheets), " or sheet=".join(names)), 400)
+            spec, label, page = sheets[names.index(which)], "Sheet %s" % which.upper(), sheets[0]["page"]
+            keep = spec["page"][1] if spec["page"][1] < page[1] - 0.05 else None    # printed whole, then cut
+            name = "%s-%s" % (name, which)
+        elif flask.request.args.get("paper"):
+            paper = flask.request.args.get("paper").lower()
+            if paper not in self.BOARD_PAPERS:
+                return flask.make_response("paper must be one of: %s." % ", ".join(sorted(self.BOARD_PAPERS)), 400)
+            page, name = self.BOARD_PAPERS[paper], "%s-on-%s" % (name, paper)
+        try:
+            pdf = cvio.board_pdf(spec, name=label, page_mm=page, keep_mm=keep)
+        except CloseupError as exception:                    # it does not fit that paper, or no OpenCV here
+            text = str(exception)
+            return flask.make_response(text[:1].upper() + text[1:] + ".", 400)
+        return flask.Response(pdf, mimetype="application/pdf",
+                              headers={"Content-Disposition": "inline; filename=octoburn-board-%s.pdf" % name})
+
+    @octoprint.plugin.BlueprintPlugin.route("/closeup_crosses.svg", methods=["GET"])
+    def closeup_crosses(self):
+        """The four alignment crosses, where the cross photos expect them (CROSSES_LB), as a file
+        to import into LightBurn and burn from there (closeup_plan.crosses_svg). The plugin never
+        burns them. Needs the VIEW permission."""
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
+        return flask.Response(closeup_plan.crosses_svg(self.CROSSES_LB), mimetype="image/svg+xml",
+                              headers={"Content-Disposition": "attachment; filename=octoburn-crosses.svg"})
+
     @octoprint.plugin.BlueprintPlugin.route("/closeup_calib/<session>/<int:n>.jpg", methods=["GET"])
     def closeup_calib_photo(self, session, n):
         path = self._calib_path(session, "%03d.jpg" % n)

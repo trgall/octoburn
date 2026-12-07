@@ -230,6 +230,27 @@ def plan(box_lb, h, standoff, ctx, model):
                 seconds=seconds, o=(ox, oy), clearance=clearance)
 
 
+CROSS_ARM = 8.0               # mm from a calibration cross's centre to the end of each arm (16 mm across)
+
+
+def crosses_svg(crosses, arm=CROSS_ARM):
+    """The calibration crosses as an SVG to import into LightBurn and burn from there: crosses
+    at LightBurn (x, y) mm, each two lines 2 * arm long. The page is the bed (BED_W x BED_H mm,
+    its bottom left LightBurn's origin; SVG y runs down, so y is turned over), outlined in blue
+    so the import's place can be checked against the work area before anything is burned: the
+    outline is its own colour, so LightBurn gives it its own layer to switch off."""
+    lines = ['<svg xmlns="http://www.w3.org/2000/svg" width="%gmm" height="%gmm" viewBox="0 0 %g %g">'
+             % (BED_W, BED_H, BED_W, BED_H),
+             '<rect x="0" y="0" width="%g" height="%g" fill="none" stroke="#0000FF" stroke-width="0.1"/>' % (BED_W, BED_H)]
+    for x, y in crosses:
+        x, y = float(x), BED_H - float(y)
+        if not (arm <= x <= BED_W - arm and arm <= y <= BED_H - arm):
+            raise ValueError("a cross at LightBurn (%g, %g) does not fit the bed" % (x, BED_H - y))
+        lines.append('<line x1="%g" y1="%g" x2="%g" y2="%g" stroke="#000000" stroke-width="0.1"/>' % (x - arm, y, x + arm, y))
+        lines.append('<line x1="%g" y1="%g" x2="%g" y2="%g" stroke="#000000" stroke-width="0.1"/>' % (x, y - arm, x, y + arm))
+    return "\n".join(lines + ["</svg>", ""])
+
+
 def calib_poses(stage, target, model, board="a4", lift=0.0):
     """Head positions for calibration photos. stage "board": target is the board's middle in the
     B frame; board "a4" picks the plan, or "large" or "split" (two sheets about as big together:

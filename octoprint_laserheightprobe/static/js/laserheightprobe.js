@@ -153,6 +153,8 @@ $(function () {
         // How the newest board photos are solved. Filled from the status (calibSeed): the server's
         // way for that board, or what the last solve of those photos used.
         self.closeupCalibRefine = ko.observable(false);    // an uneven or stretched print: place every corner from the photos
+        self.closeupCalibHeights = ko.observable(true);    // with it: each corner's height too (a board that does not lie flat)
+        self.closeupCalibRuler = ko.observable(true);      // the head's moves measure the print's size and the bed's slope
         self.closeupCalibLarge = ko.pureComputed(function () { return self.closeupCalibBoard() !== "a4"; });   // photographed from Z80 to Z330
         self.markersMessage = ko.observable("");
         var closeupDrag = null;
@@ -1487,7 +1489,7 @@ $(function () {
         // has typed since. (A reloaded page used to show A4, 0.1 mm and an empty box, and Solve the
         // lens sent those instead of what the photos were taken with.)
         var calibSeeded = null;
-        var calibOptions = {refine: self.closeupCalibRefine};
+        var calibOptions = {refine: self.closeupCalibRefine, heights: self.closeupCalibHeights, ruler: self.closeupCalibRuler};
         function calibSeed(calib) {
             var p = calib && calib.photos;
             if (!p || p.session === calibSeeded) return;

@@ -196,7 +196,9 @@
 .lhp-calib-result { width: auto; margin-bottom: 6px; }
 .lhp-calib-result th { white-space: nowrap; font-weight: 600; }
 .lhp-calib-new details { margin-bottom: 8px; }
-.lhp-calib-new details > summary { cursor: pointer; }
+.lhp-calib-new details > summary, .lhp-calib-options > summary { cursor: pointer; }
+.lhp-calib-options { margin: 4px 0; }
+.lhp-calib-options label.checkbox { font-size: 12px; line-height: 17px; margin-bottom: 2px; }
 
 /* rows of controls */
 .lhp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 8px; }
