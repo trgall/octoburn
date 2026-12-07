@@ -980,18 +980,26 @@ class Controller(object):
 
     def _ended(self, event, hold):
         """The job ended while it was held here. Heaters off (OctoPrint's own cancel script does
-        the same; this covers a script the user emptied), and no move: the head stays parked."""
+        the same; this covers a script the user emptied), and no move: the head stays parked.
+        A job that ended before the pause had moved anything (cancelled by the bed mesh guard or
+        by hand in that moment) gets the heater lines and a line in the log, and no message of its
+        own: whoever ended the print has said why, and there is no parked head to tell about."""
         where = hold.expected()
-        text = "The print was %s while paused for a filament change. " % (
-            "cancelled" if event in ("PrintCancelled", "PrintFailed") else "ended (%s)" % event)
+        how = "cancelled" if event in ("PrintCancelled", "PrintFailed") else "ended (%s)" % event
+        if where is None:
+            text = "The print was %s before the filament change began: nothing was moved. " % how
+        else:
+            text = "The print was %s while paused for a filament change. " % how
         if event not in ("Disconnected", "Error"):
             try:
                 self._send(["M104 S0", "M140 S0"])
                 text += "Heaters are off. "
             except Exception as exception:                   # noqa: BLE001
                 text += "The heater-off lines could not be sent (%s). " % exception
-        text += "The head was not moved%s." % (
-            ": it stays at X%s Y%s Z%s" % (_n(where["x"]), _n(where["y"]), _n(where["z"])) if where else "")
+        if where is None:
+            self._say(text.strip())
+            return
+        text += "The head was not moved: it stays at X%s Y%s Z%s." % (_n(where["x"]), _n(where["y"]), _n(where["z"]))
         self._say(text)
         self._notify("notice", "Filament pause ended", text)
 
@@ -1140,13 +1148,20 @@ class Controller(object):
         try:
             self._pause(hold, reason)
         except Exception as exception:                       # noqa: BLE001
+            # asked before the lock is taken: is there still a job that is printing, pausing or paused
+            over = not (self.printing() or self._is("is_pausing") or self.paused())
             with self._lock:
                 mine = self.hold is hold
                 if mine and hold.origin is None:
                     self.hold = None                         # nothing moved: a plain OctoPrint pause
                 elif mine:
                     hold.phase, hold.error = "parked", str(exception)
-            if mine:
+            if mine and over and hold.origin is None:
+                # cancelled, failed or finished in the moment the pause was asked for (the bed mesh
+                # guard's cancel, say): there is no paused print to send anyone to look at
+                self._say("The print ended before it could be paused for the filament change (%s): nothing was "
+                          "moved." % exception)
+            elif mine:
                 self.error = "The pause did not go as planned: %s" % exception
                 self._say(self.error)
                 self._notify("error", "Filament pause: check the printer", "%s. The print is paused in OctoPrint%s."
@@ -1203,9 +1218,14 @@ class Controller(object):
         hold.hot = hot_enough(cfg, actual) is None
         hold.notes = self._cross_check(position, job)
         plan = pause_plan(position, limits, cfg, hold.hot)
+        still_paused = self.paused()                         # asked before the lock is taken
         with self._lock:
             if self.hold is not hold:
                 return                                       # resumed before anything moved
+            if not still_paused:
+                # cancelled while the limits were read: OctoPrint changes the print's state at once
+                # and tells plugins a moment later (its event queue), so the hold is still in place
+                raise FilamentError("the print is no longer paused")
             hold.origin, hold.job, hold.limits = position, job, limits
             hold.lift_z, hold.park, hold.retracted = plan["lift_z"], plan["park"], plan["retracted"]
             hold.notes += plan["notes"]

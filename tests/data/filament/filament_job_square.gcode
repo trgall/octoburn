@@ -1,9 +1,11 @@
-; a short print for the filament run-out tests: heat, then twelve laps of a 50 mm square,
-; 2.5 mm of filament per side (120 mm in all). Absolute positions, absolute extrusion.
+; a short print for the filament run-out tests: heat, home (the firmware turns bed levelling on
+; there, which the bed mesh guard waits for), then twelve laps of a 50 mm square, 2.5 mm of
+; filament per side (120 mm in all). Absolute positions, absolute extrusion.
 M140 S60
 M104 S210
 M190 S60
 M109 S210
+G28
 G90
 M82
 G92 E0

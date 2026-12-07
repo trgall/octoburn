@@ -493,7 +493,14 @@ If you press OctoPrint's own Resume instead, the head still goes back the safe w
 print continues, but the sensor and the position are not checked first. If the sensor still reads
 "empty", the print pauses again a few seconds later.
 
-If you cancel during the pause, the heaters go off and the head stays parked.
+If you cancel during the pause, the heaters go off and the head stays parked. If the print ends in
+the moment the pause is asked for, before the head has moved (your own Cancel, or the bed mesh
+guard stopping the print after its home), nothing is moved: the heaters go off, the log has a line
+about it, and the only message is the one that says why the print ended.
+
+The bed mesh guard (section 7) and the filament monitor run in the same print. The guard holds
+the job twice for a moment, before its first line and straight after its `G28`; the sensor is
+polled through both. A pause for filament and the way back are not a new print for the guard.
 
 ### The touchscreen during the pause
 
