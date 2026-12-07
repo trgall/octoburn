@@ -97,6 +97,16 @@ and the OctoBurn panel in the **Control** tab both say "LASER ARMED" with the ti
 The **Ready to burn** card at the top of Burn is a checklist. Each line says what is fine, or what
 stops a burn and what to do about it. When every line is green, you can burn.
 
+The **Setup** pane is the guided setup, in three levels: **Minimum** (a safe first burn on flat
+material), **Medium** (placing designs with the camera, and the red dot) and **Fine** (the wide
+calibration, backlash and sheet markers), plus the 3D printing steps if you tick "I also 3D print".
+Each step says whether it is done, what OctoBurn knows now and why it matters, and has a **Go there**
+button that opens the right pane or setting. What OctoBurn cannot see for itself (goggles, the
+LightBurn device, that arming is yours) you tick. The pane is first while a first burn still needs a
+step, and a line under the status strip says how many are left. It only shows where to go: it never
+moves the head, sets a mode or arms the laser. [FIRST_SETUP.md](FIRST_SETUP.md) walks through the
+same steps in prose.
+
 ## 3. A flat burn, start to finish
 
 ![The Burn pane on the flat bed](img/ui_burn_flat.png)

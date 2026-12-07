@@ -397,3 +397,22 @@
 @media (max-width: 600px) {
     .lhp-fil-row .text-warning, .lhp-fil-options { margin-left: 0; }
 }
+
+/* the Setup page (the guided setup) and its line under the status strip */
+.lhp-guide-line { margin: -4px 0 10px; font-size: 13px; }
+.lhp-guide-next { margin: 6px 0; }
+.lhp-guide-steps { list-style: none; margin: 0 0 6px; padding: 0; }
+.lhp-guide-steps > li { padding: 8px 0 4px; border-top: 1px solid rgba(128, 128, 128, 0.18); }
+.lhp-guide-steps > li:first-child { border-top: 0; }
+.lhp-guide-steps p { margin: 2px 0 2px 22px; }
+.lhp-guide-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.lhp-guide-head i { width: 14px; text-align: center; }
+.lhp-guide-head .btn { margin-left: auto; }
+.lhp-guide-word { font-size: 12px; padding: 0 6px; border-radius: 9px; border: 1px solid rgba(128, 128, 128, 0.45); }
+.lhp-guide-done .lhp-guide-word { border-color: rgba(60, 154, 74, 0.7); }
+.lhp-guide-attention .lhp-guide-word { border-color: rgba(192, 128, 0, 0.8); font-weight: bold; }
+.lhp-guide-optional, .lhp-guide-not_applicable { opacity: 0.85; }
+.lhp-guide-tick { margin: 4px 0 2px 22px; }
+.lhp-guide-tick input { margin-right: 4px; }
+/* where "Go there" landed: marked for a moment, without motion */
+.lhp-go-here { outline: 3px solid #1565c0; outline-offset: 2px; }

@@ -203,6 +203,10 @@ DEFAULTS = dict(
     mesh_temp_window=10.0,
     mesh_restore_save=False,
     block_harmful_gcode=True,
+    # The Setup page's manual ticks (setup_guide.TICKS): what OctoBurn cannot see for itself, as step
+    # id -> the date it was ticked (YYYY-MM-DD). Set only by the Setup page's tick boxes (setup_tick);
+    # a settings-page save leaves it alone.
+    setup_ticks={},
 )
 
 # Settings with no field on the settings page, on purpose, and where each is set instead. Every

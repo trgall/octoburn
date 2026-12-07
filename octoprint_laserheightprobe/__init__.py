@@ -43,6 +43,7 @@ from . import bedcam, camera_model, closeup_plan, lightburn_camera, statefile
 from . import bedmesh
 from . import air as air_mod, purifier as purifier_mod, redot
 from . import filament as filament_mod
+from . import setup_guide
 from ._build import BUILD
 from .closeup_job import CloseupJob
 from .closeup_libs import CloseupError, versions as closeup_versions
@@ -306,6 +307,7 @@ class LaserHeightProbePlugin(
         self._door_none = None                # when M1010 last answered with no door at all (no enclosure), this connection
         self._moving = None                   # dict(what, stop, why) while a routine moves the head inside its request
         self._damaged = {}                    # what could not be read or shown -> why (a damaged stored file), for the status
+        self._setup_seen = {}                 # the Setup page's facts read from files, kept from the last full status
         self._screen_photo = None             # the last photo fetched from the touchscreen, whoever asked for it
         self._pin = "up"                      # as last commanded by hand; the ESP cannot say
         self._map = None                      # the last heightmap.build() result
@@ -451,6 +453,8 @@ class LaserHeightProbePlugin(
         "mesh_delete": "PROBE",
         "mesh_restore": "PROBE",
         "mesh_allow": "PROBE",
+        # the Setup page's manual ticks: a setting, saved like the tab's other switches
+        "setup_tick": "PROBE",
     }
 
     @staticmethod
@@ -540,8 +544,11 @@ class LaserHeightProbePlugin(
         nothing of the plugin's settings, and says so in the page: OctoPrint itself only logs the
         exception and answers the save as if it had worked (its settings API catches whatever a
         plugin's on_settings_save raises), so the dialog would close without a word."""
+        # the Setup page's ticks are set by its own tick boxes only: a settings dialog opened before a tick
+        # would otherwise save its older copy over it
+        data = dict((k, v) for k, v in (data or {}).items() if k != "setup_ticks")
         merged = self._config()
-        merged.update(dict((k, v) for k, v in (data or {}).items() if k in DEFAULTS))
+        merged.update(dict((k, v) for k, v in data.items() if k in DEFAULTS))
         try:
             # safe_z and z_floor may still be unset here; every job requires them.
             routine_config(merged, require_heights=False)
@@ -5303,6 +5310,8 @@ class LaserHeightProbePlugin(
                 loaded=bool(self._mesh), at=(self._mesh or {}).get("loaded_at"),
                 toolhead=((self._mesh or {}).get("backup") or {}).get("toolhead"),
                 warning=self._mesh_warning), default=dict(loaded=bool(self._mesh), warning=self._mesh_warning)),
+            # the Setup page's Minimum steps not done (setup_guide.py): before "damaged", which then names a failure
+            setup_left=self._part("setup_left", lambda: setup_guide.left(setup_guide.steps(self._setup_facts()))),
             damaged=[dict(what=what, why=why) for what, why in sorted(self._damaged.items())],
             bed_mesh=self._bed_status_light(),
             filament=self._filament_quietly("status"),       # filament: the Filament card
@@ -5341,6 +5350,9 @@ class LaserHeightProbePlugin(
             closeup=part("closeup", self._closeup_status),
             burns=part("burns", self._burns_status),
         )
+        printing = self._bed_status()
+        # last: it reads what the parts above found (and keeps it for the polled status' setup_left)
+        parts["setup"] = part("setup", lambda: self._setup_status(parts, printing))
         return dict(
             self._status_light(),
             log=list(self._log),
@@ -5367,13 +5379,121 @@ class LaserHeightProbePlugin(
             headcam=parts["headcam"],
             closeup=parts["closeup"],
             burns=parts["burns"],
-            printing=self._bed_status(),
+            printing=printing,
+            setup=parts["setup"],
             here_square_size=raw.get("here_square_size"),
             here_square_n=raw.get("here_square_n"),
             esp_url=raw.get("esp_url"),
             # settings and fixed sizes the page's sentences quote, so the page never states a number of its own
             quoted=self._quoted(),
         )
+
+    # -- the Setup page (setup_guide.py) ---------------------------------------------------
+
+    def _setup_facts(self):
+        """What the guided setup is worked out from: settings and what the plugin holds in memory, plus
+        the facts read from files (the camera calibration, the red dot, burns, markers, stored meshes),
+        kept from the last full status in _setup_seen. No file, no serial line: the polled status uses it."""
+        s = self._settings
+        d = self._detected
+        b = self._grbl
+        ctx = getattr(b, "context", None) if b is not None else None
+        try:
+            modules = config_module.parse_modules(s.get(["laser_modules"]))
+        except (SettingsError, ValueError, TypeError):
+            modules = []
+        name = (d or {}).get("module") or s.get(["selected_module"])
+        module = config_module.find_module(modules, name) if modules else None
+
+        def number(key):
+            try:
+                value = s.get([key])
+                return None if value is None or value == "" else float(value)
+            except (TypeError, ValueError):
+                return None
+        door = self._door[1] if self._door else None
+        seen = self._setup_seen or {}
+        return dict(
+            ticks=s.get(["setup_ticks"]),
+            detected=None if d is None else dict(laser=bool(d.get("laser")), module=d.get("module"),
+                                                 toolhead=d.get("toolhead"),
+                                                 security=(d.get("security") or {}).get("state", 0)),
+            door=None if door is None else ("open" if door == "open" else "shut"),
+            no_door=self._door_none is not None,
+            thermal=self._thermal_state(),
+            homed=bool(self._homed),
+            auto_home=bool(s.get_boolean(["auto_home"])),
+            bridge=b is not None,
+            bridge_setting=bool(s.get_boolean(["bridge_enabled"])),
+            bridge_port=self._setting_number("bridge_port"),
+            lightburn_connected=bool(self._grbl_client) if b is not None else False,
+            mode=getattr(ctx, "mode", None),
+            focus_z=getattr(ctx, "focus_z", None),
+            flat_bed_z=number("flat_bed_z"),
+            focus_offset=(module or {}).get("focus_offset"),
+            module_name=(module or {}).get("name") or name,
+            probe=bool(str(s.get(["esp_url"]) or "").strip()),
+            platform_height=self._platform_now(),
+            module_gap=number("module_gap"),
+            module_gap_default=DEFAULTS["module_gap"],
+            beam_offset=(number("bridge_offset_x"), number("bridge_offset_y")),
+            beam_offset_default=(DEFAULTS["bridge_offset_x"], DEFAULTS["bridge_offset_y"]),
+            backlash_x=number("bridge_backlash_x"),
+            purifier=dict(enabled=bool(s.get_boolean(["purifier_enabled"])),
+                          linked=bool(str(s.get(["purifier_ha_url"]) or "").strip()
+                                      and str(s.get(["purifier_switch"]) or "").strip()),
+                          sensor=bool(str(s.get(["purifier_pm25"]) or "").strip())),
+            has_camera=None if not (d and d.get("laser") and d.get("toolhead")) else bool(
+                config_module.has_camera(d.get("toolhead"))),
+            touchscreen=bool(str(s.get(["headcam_url"]) or "").strip()),
+            height_map=bool(self._map),
+            filament=dict((key, bool(s.get(["filament_" + name]))) for key, name in (  # filament: the Setup page's run-out step
+                ("monitor", "monitor"), ("lengths", "lengths_set"), ("polarity", "polarity_learned"), ("timed", "poll_timed"))),
+            # from files: as the last full status found them (None: not read yet)
+            camera_libs=seen.get("camera_libs"), overview=seen.get("overview"), camera_model=seen.get("camera_model"),
+            standoff=seen.get("standoff"), dot_calibrated=seen.get("dot_calibrated"), burns=seen.get("burns"),
+            markers=seen.get("markers"), meshes=seen.get("meshes"),
+        )
+
+    def _setup_status(self, parts, printing):
+        """The Setup page, for the full status: the facts the status' parts read from files are kept
+        (a part that could not be made leaves its facts unknown), then the steps are worked out."""
+        def made(name):                                      # None from a part that failed is not "none"
+            return parts.get(name) is not None or "status: " + name not in self._damaged
+        closeup = parts.get("closeup")
+        seen = {}
+        if closeup is not None:
+            model = closeup.get("model")
+            seen.update(camera_libs=bool(closeup.get("available")), standoff=closeup.get("standoff"))
+            if model is not None:
+                kept = self._camera_model                    # what the status' part just read
+                since = model.get("since")
+                seen["camera_model"] = dict(
+                    z_range=model.get("z_range"), bed_plane=getattr(kept, "bed_plane", None) is not None,
+                    since=time.strftime("%Y-%m-%d", time.localtime(since)) if since else None)
+            else:
+                seen["camera_model"] = None
+            m = closeup.get("markers")
+            seen["markers"] = None if not m else dict(ok=bool(m.get("ok")), found=len(m.get("ids") or []),
+                                                      rms=m.get("rms"), message=m.get("message"))
+        if parts.get("dot") is not None:
+            seen["dot_calibrated"] = bool(parts["dot"].get("calibrated"))
+        if parts.get("burns") is not None:
+            seen["burns"] = int(parts["burns"].get("total") or 0)
+        if made("headcam"):
+            seen["overview"] = parts.get("headcam") is not None
+        if printing is not None:
+            seen["meshes"] = len(printing.get("stored") or [])
+        self._setup_seen = seen
+        return setup_guide.summary(self._setup_facts())
+
+    def _api_setup_tick(self, data):
+        """A manual tick on the Setup page (id, done true/false), dated today. Saved as a setting; nothing moves."""
+        data = data or {}
+        ticks = setup_guide.tick(self._settings.get(["setup_ticks"]), data.get("id"), data.get("done"),
+                                 time.strftime("%Y-%m-%d"))
+        self._store(dict(setup_ticks=ticks))
+        return dict(ok=True, id=data.get("id"), done=data.get("done"), setup=setup_guide.summary(self._setup_facts()))
 
     def _quoted(self):
         from . import rotary_gcode

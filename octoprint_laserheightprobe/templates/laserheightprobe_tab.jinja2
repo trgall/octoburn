@@ -21,6 +21,9 @@
     <button class="btn btn-mini lhp-detect" data-bind="click: detect, enable: canProbe() && !running() && printerReady()"
             title="Ask the printer what is fitted (M1006, M114, the laser's safety state)"><i class="fas fa-sync-alt"></i> Detect</button>
   </div>
+  <p class="lhp-guide-line" data-bind="visible: guideLineText">
+    <i class="fas fa-list-ol" aria-hidden="true"></i> <a href="#" data-bind="click: guideOpen, text: guideLineText"></a>
+  </p>
 
   <!-- the safety bar: status unknown, armed, alarm, running, waiting for a tap, failed -->
   <div class="lhp-bar lhp-bar-unknown" role="alert" data-bind="visible: uiStatusUnknown">
@@ -106,21 +109,68 @@
   </ul>
   <!-- /ko -->
 
+  <!-- ===================================================================== SETUP (the guided setup) -->
+  <div class="lhp-pane" data-bind="visible: uiShow('guide')">
+    <div class="lhp-card lhp-guide">
+      <h5><i class="fas fa-list-ol"></i> Setup <span class="lhp-ready-sum" data-bind="text: guideSummary"></span></h5>
+      <p class="muted lhp-small">What OctoBurn needs for a first safe burn, then for placing designs with the camera, then for
+        the finest work. Each step says what OctoBurn knows now. This page only shows where to go: it never moves the
+        machine, sets a mode or arms the laser.</p>
+      <p class="muted" data-bind="visible: !guideInfo()">Reading what OctoBurn knows...</p>
+      <p class="lhp-guide-next" data-bind="visible: guideInfo">
+        <strong data-bind="text: guideNextText"></strong>
+        <button class="btn btn-mini btn-primary" data-bind="visible: guideNextStep() && guideNextStep().hasGo, click: guideGoNext">Go there</button>
+      </p>
+      <p class="lhp-msg text-error" role="status" aria-live="polite" data-bind="text: guideMessage, visible: guideMessage"></p>
+    </div>
+    <!-- ko foreach: guideLevels -->
+    <div class="lhp-card lhp-guide-level">
+      <h5><span data-bind="text: name"></span>: <span class="lhp-ready-sum" data-bind="text: progress"></span></h5>
+      <p class="muted lhp-small" data-bind="text: what"></p>
+      <ol class="lhp-guide-steps" data-bind="foreach: steps">
+        <li data-bind="css: 'lhp-guide-' + state, attr: {id: 'lhp-step-' + id}">
+          <div class="lhp-guide-head">
+            <i aria-hidden="true" data-bind="css: icon"></i>
+            <strong data-bind="text: title"></strong>
+            <span class="lhp-guide-word" data-bind="text: word"></span>
+            <button class="btn btn-mini" data-bind="visible: hasGo, click: $root.guideGo, attr: {title: where, 'aria-label': 'Go there: ' + where}">Go there</button>
+          </div>
+          <p class="lhp-small lhp-guide-detail" data-bind="text: detail"></p>
+          <p class="muted lhp-small" data-bind="text: why"></p>
+          <p class="muted lhp-small" data-bind="text: needsText, visible: needsText"></p>
+          <label class="checkbox lhp-small lhp-guide-tick" data-bind="visible: tickId">
+            <input type="checkbox" data-bind="checked: tickDone, click: $root.guideTick, enable: $root.canProbe()">
+            <span data-bind="text: tickLabel"></span> <span class="muted" data-bind="text: tickDate"></span>
+          </label>
+        </li>
+      </ol>
+    </div>
+    <!-- /ko -->
+    <div class="lhp-card" data-bind="visible: guideInfo">
+      <label class="checkbox lhp-small lhp-guide-tick">
+        <input type="checkbox" data-bind="checked: guidePrinting().done, click: guidePrintingTick, enable: canProbe()">
+        <span data-bind="text: guidePrinting().label"></span> <span class="muted" data-bind="text: guidePrintingDate"></span>
+        <span class="muted">Shows the 3D printing steps: the bed mesh and the filament run-out monitor.</span>
+      </label>
+    </div>
+  </div>
+
   <!-- ===================================================================== BURN -->
   <div class="lhp-pane" data-bind="visible: uiShow('burn')">
 
-    <div class="lhp-card lhp-ready" data-bind="visible: uiReady().length, css: {'lhp-card-ok': uiReadyBad() === 0, 'lhp-card-danger': uiReadyBad() > 0}">
+    <div class="lhp-card lhp-ready" id="lhp-go-ready" data-bind="visible: uiReady().length, css: {'lhp-card-ok': uiReadyBad() === 0, 'lhp-card-danger': uiReadyBad() > 0}">
       <h5><i class="fas fa-clipboard-check"></i> Ready to burn <span class="lhp-ready-sum" data-bind="text: uiReadySummary"></span></h5>
       <ul class="lhp-checks" data-bind="foreach: uiReady">
         <li data-bind="css: 'lhp-check-' + level">
           <i data-bind="css: $parent.uiCheckIcon(level)"></i>
           <span data-bind="text: text"></span>
           <button class="btn btn-mini" data-bind="visible: fix && $parent.uiFixLabel(fix), click: function () { $parent.uiFix(fix); }, text: $parent.uiFixLabel(fix)"></button>
+          <button class="btn btn-mini" title="Open this step on the Setup page" data-bind="visible: $parent.guideReadyStep(key), click: function () { $parent.guideOpenStep($parent.guideReadyStep(key)); }">Setup</button>
         </li>
       </ul>
     </div>
 
-    <div class="lhp-card">
+    <div class="lhp-card" id="lhp-go-lightburn">
       <h5><i class="fas fa-link"></i> LightBurn</h5>
       <p class="lhp-lead" data-bind="text: bridgeText"></p>
       <p class="muted lhp-small" data-bind="visible: bridge().enabled, text: bridgeHowText"></p>
@@ -128,7 +178,7 @@
 
     <!-- flat bed -->
     <!-- ko ifnot: rotaryOn -->
-    <div class="lhp-card" data-bind="visible: bridge().enabled">
+    <div class="lhp-card" id="lhp-go-focus" data-bind="visible: bridge().enabled">
       <h5><span class="lhp-step">1</span> Focus</h5>
       <fieldset class="lhp-platform">
         <legend>What is on the bed</legend>
@@ -212,7 +262,7 @@
     </div>
     <!-- /ko -->
 
-    <div class="lhp-card" data-bind="visible: bridge().enabled, css: {'lhp-card-danger': uiArmed}">
+    <div class="lhp-card" id="lhp-go-laser" data-bind="visible: bridge().enabled, css: {'lhp-card-danger': uiArmed}">
       <h5><span class="lhp-step">3</span> Laser</h5>
       <div class="lhp-actions">
         <!-- ko ifnot: uiArmed -->
@@ -232,7 +282,7 @@
       <p class="lhp-msg text-error" role="status" aria-live="polite" data-bind="text: laserMessage, visible: laserMessage"></p>
     </div>
 
-    <div class="lhp-card">
+    <div class="lhp-card" id="lhp-go-purifier">
       <h5><i class="fas fa-wind"></i> Air purifier</h5>
       <p data-bind="text: purifierText"></p>
       <div class="lhp-actions">
@@ -271,7 +321,7 @@
 
   <!-- ===================================================================== CAMERA -->
   <div class="lhp-pane" data-bind="visible: uiShow('camera')">
-    <div class="lhp-card">
+    <div class="lhp-card" id="lhp-go-camera">
       <h5><i class="fas fa-camera"></i> Close-up camera</h5>
       <p class="muted lhp-small" data-bind="text: closeupText"></p>
       <!-- ko if: closeupImage() === false -->
@@ -338,7 +388,7 @@
       <p class="lhp-msg text-error" role="status" aria-live="polite" data-bind="text: obstacleMessage, visible: obstacleMessage"></p>
     </div>
 
-    <div class="lhp-card">
+    <div class="lhp-card" id="lhp-go-markers">
       <h5><i class="fas fa-qrcode"></i> Sheet markers</h5>
       <p class="muted lhp-small">Finds the printed registration markers (small black squares with a pattern, ArUco 4x4) on a flat sheet,
         so that a cut or a burn can be lined up with what is printed on it. The head takes one photo from high up to find them,
@@ -385,7 +435,7 @@
 
   <!-- ===================================================================== SURFACE -->
   <div class="lhp-pane" data-bind="visible: uiShow('surface')">
-    <div class="lhp-card">
+    <div class="lhp-card" id="lhp-go-heightmap">
       <h5><i class="fas fa-mountain"></i> Height map</h5>
       <p class="muted lhp-small">
         A loaded map goes into the printer's own bed mesh, so every move, including LightBurn's, follows the surface.
@@ -768,7 +818,7 @@
     </details>
 
     <!-- ko ifnot: rotaryOn -->
-    <details class="lhp-card lhp-details laserheightprobe-calib" data-bind="visible: uiHasCamera">
+    <details class="lhp-card lhp-details laserheightprobe-calib" id="lhp-go-calib" data-bind="visible: uiHasCamera">
       <summary><i class="fas fa-camera"></i> Close-up camera and red dot <span class="muted" data-bind="text: closeupCalibState"></span></summary>
       <p class="lhp-small" data-bind="text: closeupCalibInUse"></p>
       <p class="text-warning lhp-small" data-bind="visible: closeupStandoffBad">
@@ -941,7 +991,7 @@
       <p class="muted lhp-small" data-bind="text: bedNumbers, visible: bedNumbers"></p>
     </div>
 
-    <div class="lhp-card">
+    <div class="lhp-card" id="lhp-go-bedmesh">
       <h5><i class="fas fa-layer-group"></i> Stored meshes</h5>
       <p class="muted lhp-small">Kept in OctoPrint, outside the printer: fitting a laser or CNC head erases the printer's own mesh, and the printer keeps
         only one. Save one for each plate and bed temperature you print at.</p>
@@ -995,7 +1045,7 @@
     </div>
 
     <!-- filament card (filament.py): begin -->
-    <div class="lhp-card lhp-fil" data-bind="css: {'lhp-card-danger': filHeld}">
+    <div class="lhp-card lhp-fil" id="lhp-go-filament" data-bind="css: {'lhp-card-danger': filHeld}">
       <h5><i class="fas fa-grip-lines-vertical"></i> Filament <span class="lhp-auto-note" data-bind="text: filMonitorText"></span></h5>
       <p class="lhp-lead">
         <strong data-bind="text: filSensorText, css: {'text-error': filSensorBad}"></strong>

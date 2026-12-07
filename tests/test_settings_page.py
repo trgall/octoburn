@@ -62,6 +62,16 @@ PRINTING_PANE_BUTTONS = dict(                 # the setting: what on the Filamen
 )
 
 
+# The Setup page's manual ticks: set by its tick boxes (and the API command setup_tick), never on the settings page.
+SETUP_PANE_BUTTONS = dict(setup_ticks="click: $root.guideTick")
+
+
+def setup_pane():
+    tab = open(os.path.join(os.path.dirname(PAGE), "laserheightprobe_tab.jinja2")).read()
+    start = tab.index("SETUP (the guided setup) -->")
+    return tab[start:tab.index("BURN -->", start)]
+
+
 def filament_card():
     tab = open(os.path.join(os.path.dirname(PAGE), "laserheightprobe_tab.jinja2")).read()
     start = tab.index('<div class="lhp-card lhp-fil"')
@@ -73,7 +83,7 @@ def test_every_setting_has_a_field_on_the_settings_page_or_is_listed_as_internal
     assert sorted(set(on_page)) == sorted(on_page)                         # no setting has two fields
     assert set(on_page) <= set(settings.DEFAULTS)                          # and no field is for a setting that is gone
     assert not set(on_page) & set(settings.INTERNAL)
-    elsewhere = set(PRINTING_PANE) | set(PRINTING_PANE_BUTTONS)
+    elsewhere = set(PRINTING_PANE) | set(PRINTING_PANE_BUTTONS) | set(SETUP_PANE_BUTTONS)
     assert not elsewhere & (set(on_page) | set(settings.INTERNAL))
     missing = sorted(set(settings.DEFAULTS) - set(on_page) - set(settings.INTERNAL) - elsewhere)
     assert missing == [], ("no field on the settings page, not in settings.INTERNAL and not on the Printing pane: %s"
@@ -195,3 +205,10 @@ def test_the_settings_page_says_what_the_plugin_never_does_without_claiming_too_
     assert "It never sends laser, fan or heater commands" not in words     # it runs the purifier's fan and fires through the bridge
     assert "The probe routines never switch the laser on." in words
     assert "Burns come only from LightBurn, through the bridge, while the laser is armed." in words
+
+
+
+def test_the_setup_ticks_are_set_by_the_setup_pages_tick_boxes_and_have_no_field_here():
+    for key, binding in SETUP_PANE_BUTTONS.items():
+        assert binding in setup_pane(), key
+        assert key not in page(), key
