@@ -2929,11 +2929,27 @@ class LaserHeightProbePlugin(
                 break
         return found
 
+    def _calib_photos(self, session):
+        """What the tab shows of the newest board photos, and fills its form from after a reload:
+        which board they are of, the thickness given for it, when they were taken, and how that
+        board is solved unless asked otherwise. None with no board photos."""
+        from . import calib_solve
+        info = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "poses.json")) if session else None
+        if not info:
+            return None
+        board = info.get("board") or "a4"
+        try:
+            taken = time.mktime(time.strptime(session, "%Y%m%d-%H%M%S"))
+        except ValueError:
+            taken = None
+        return dict(session=session, board=board, paper_h=info.get("paper_h", 0.0), time=taken,
+                    photos=len(info.get("poses") or []), defaults=calib_solve.solve_defaults(board))
+
     def _calib_status(self):
         found = self._calib_sessions()
         candidate = self._read_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate.json"))
         reports = self._read_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate_report.json")) or {}
-        return dict(board=found.get("board"), cross=found.get("cross"),
+        return dict(board=found.get("board"), cross=found.get("cross"), photos=self._calib_photos(found.get("board")),
                     candidate=dict(reports, t=candidate.get("t")) if candidate else None)
 
     def _calib_report(self, stage, report):
@@ -2942,6 +2958,8 @@ class LaserHeightProbePlugin(
         keep = dict((k, v) for k, v in report.items() if isinstance(v, (int, float, str, type(None))))
         if report.get("sheets"):
             keep["sheets"] = report["sheets"]                # each sheet's size and place
+        if report.get("options"):
+            keep["options"] = report["options"]              # how it was solved, for the tab's boxes
         if report.get("flatness"):
             keep["flatness"] = report["flatness"]            # the corners' heights, for the tab to show
         elif stage == "board" and "flatness" in report:
@@ -3266,12 +3284,18 @@ class LaserHeightProbePlugin(
             raise ValueError("no board photos in session %r" % session)
         guess = camera_model.CameraModel.from_dict(info["guess"])
         board = info.get("board") or "a4"
-        paper_h = self._calib_paper((data or {}).get("paper_h", info.get("paper_h", 0.0)))
-        refine = (data or {}).get("refine")
+        # what the request leaves out is the session's own: the thickness given when its photos
+        # were taken, and that board's way of solving (a page that was reloaded knows neither)
+        paper_h = (data or {}).get("paper_h")
+        paper_h = self._calib_paper(info.get("paper_h", 0.0) if paper_h in (None, "") else paper_h)
+        options = calib_solve.solve_defaults(board)
+        for key in options:
+            if isinstance((data or {}).get(key), bool):
+                options[key] = data[key]
         model, pose, report = calib_solve.solve_board(
-            obs, guess, board=board, paper_h=paper_h, refine=board != "a4" if refine is None else refine is True,
-            heights=(data or {}).get("heights", board != "split") is not False,
-            ruler_fit=False if (data or {}).get("ruler") is False else None)
+            obs, guess, board=board, paper_h=paper_h, refine=options["refine"], heights=options["heights"],
+            ruler_fit=None if options["ruler"] else False)
+        report["options"] = options
         tilt = report["bed"]["tilt"]             # kept in the model (bed_plane) by the solve
         model.bed_ref = info["flat_bed_z"]
         # the camera has not moved on the head since the calibration in use: its height says how

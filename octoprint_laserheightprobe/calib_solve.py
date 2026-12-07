@@ -112,6 +112,15 @@ def board_spec(name=None):
     return BOARDS[name]
 
 
+def solve_defaults(name):
+    """What a solve of the board called name does unless it is asked otherwise: refine (every
+    printed corner placed from the photos: the large board's thin sheet ripples, and the two
+    sheets are measured the same way; the A4 board is taken as printed), heights (the corners'
+    heights fitted too, with refine: not for the two sheets, whose card lies flat and whose
+    own planes are fitted anyway) and ruler (the head's moves measure the print)."""
+    return dict(refine=name != "a4", heights=name != "split", ruler=True)
+
+
 def sheets_of(board):
     """The board's sheets: its own, or the one sheet it is."""
     return list(board.get("sheets") or (board,))

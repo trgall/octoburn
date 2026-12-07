@@ -6,6 +6,7 @@ motion (test_closeup_plugin's rig and camera).
 """
 import json
 import os
+import time
 
 import numpy as np
 import pytest
@@ -181,7 +182,7 @@ def test_the_board_page_can_be_asked_for_by_name():
 
 
 # -- the board's thickness against the calibration in use --------------------------------------
-def board_session(tmp_path, thick, name="20261205-120000"):
+def board_session(tmp_path, thick, name="20261205-120000", stated=PAPER):
     """A large-board session as the capture leaves it, the board really thick mm thick (stated: paper)."""
     import test_calib_ruler as ruler
     folder = os.path.join(str(tmp_path), "closeup", "calib", name)
@@ -190,8 +191,57 @@ def board_session(tmp_path, thick, name="20261205-120000"):
         json.dump(ruler.photos(paper=thick), handle)
     with open(os.path.join(folder, "poses.json"), "w") as handle:
         json.dump(dict(stage="board", o=[4.0, -2.5], flat_bed_z=13.6, poses=[], guess=ruler.guess().to_dict(),
-                       mesh=False, board="large", paper_h=PAPER), handle)
+                       mesh=False, board="large", paper_h=stated), handle)
     return ruler
+
+
+# -- after a page reload (2026-12-07) ------------------------------------------------------------
+# The page's board list, thickness and "uneven print" box lived only in the browser. A reload put
+# them back to A4, 0.1 mm and unticked, and Solve the lens sent those: card photographed as
+# 0.25 mm was solved as 0.1 mm paper, without the corner fit the large board gets.
+def solves_asked(monkeypatch):
+    """What each solve is asked for, as a list that grows. The fit itself is always the quick one
+    (no corner by corner fit: the large board's takes 15 s, and these tests are about what is asked)."""
+    asked, real = [], cs.solve_board
+
+    def solve(obs, guess, **how):
+        asked.append(how)
+        return real(obs, guess, **dict(how, refine=False))
+
+    monkeypatch.setattr(cs, "solve_board", solve)
+    return asked
+
+
+@pytest.mark.slow
+def test_a_solve_that_says_nothing_uses_the_board_and_thickness_its_photos_were_taken_with(module, tmp_path, monkeypatch):
+    p, rig, screen = ready(module, tmp_path, model=False)
+    board_session(tmp_path, 0.25, stated=0.25)
+    asked = solves_asked(monkeypatch)
+    rep = p._api_closeup_calib_solve({})["report"]
+    assert asked[-1] == dict(board="large", paper_h=0.25, refine=True, heights=True, ruler_fit=None)
+    assert rep["board_name"] == "large" and rep["paper_h"] == 0.25
+    assert rep["options"] == dict(refine=True, heights=True, ruler=True)
+    # a field the page has nothing in is not a thickness of nothing
+    p._api_closeup_calib_solve(dict(paper_h="", refine=None))
+    assert asked[-1] == asked[0]
+    # what the user did change wins, and the status says how the photos were solved
+    p._api_closeup_calib_solve(dict(paper_h=0.4, refine=False, ruler=False))
+    assert asked[-1] == dict(board="large", paper_h=0.4, refine=False, heights=True, ruler_fit=False)
+    shown = p._status()["closeup"]["calib"]["candidate"]["board"]
+    assert shown["options"] == dict(refine=False, heights=True, ruler=False)
+    assert shown["paper_h"] == 0.4 and shown["session"] == "20261205-120000"
+
+
+def test_the_status_says_which_board_and_thickness_the_newest_photos_are_of(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path, model=False)
+    assert p._status()["closeup"]["calib"]["photos"] is None
+    board_session(tmp_path, 0.25, stated=0.25)
+    shown = p._status()["closeup"]["calib"]["photos"]
+    assert shown["session"] == "20261205-120000" and shown["board"] == "large" and shown["paper_h"] == 0.25
+    assert time.localtime(shown["time"])[:5] == (2026, 12, 5, 12, 0)
+    assert shown["defaults"] == dict(refine=True, heights=True, ruler=True)
+    assert cs.solve_defaults("a4") == dict(refine=False, heights=True, ruler=True)
+    assert cs.solve_defaults("split") == dict(refine=True, heights=False, ruler=True)
 
 
 def in_use(tmp_path, model):

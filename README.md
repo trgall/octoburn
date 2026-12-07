@@ -887,6 +887,8 @@ bed, tick that the bed holds nothing else, **Photograph the board** (56 photos, 
 7 min), **Tie to the beam**, and if both numbers are under about 0.3 mm, **Use this calibration**.
 Nothing changes until that last button. The same steps are API commands: `closeup_calib_capture`
 with `clear: true`, `closeup_calib_solve`, `closeup_calib_tie`, `closeup_calib_accept`.
+The photos keep which board they are of and the thickness you gave for it: **Solve the lens**
+uses those, also after the page is reloaded, unless you change the thickness or a box first.
 
 **The bed must not move** relative to the crosses the camera was tied to: on 2026-11-21 every
 cross read about 0.7 mm out in Y although each repeated within 0.04 mm and a G28 within

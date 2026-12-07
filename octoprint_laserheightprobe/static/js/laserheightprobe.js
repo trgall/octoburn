@@ -150,8 +150,9 @@ $(function () {
         self.closeupCalibMessage = ko.observable("");
         self.closeupCalibBoard = ko.observable("a4");      // or "large": 13 x 17 squares of 20 mm, fills the bed; or "split": two Letter sheets
         self.closeupCalibPaper = ko.observable(0.1);       // mm: the board's thickness
-        self.closeupCalibRefine = ko.observable(false);    // an uneven or rippled print: free every corner, and its height
-        self.closeupCalibBoard.subscribe(function (board) { self.closeupCalibRefine(board !== "a4"); });   // thin Tabloid paper ripples
+        // How the newest board photos are solved. Filled from the status (calibSeed): the server's
+        // way for that board, or what the last solve of those photos used.
+        self.closeupCalibRefine = ko.observable(false);    // an uneven or stretched print: place every corner from the photos
         self.closeupCalibLarge = ko.pureComputed(function () { return self.closeupCalibBoard() !== "a4"; });   // photographed from Z80 to Z330
         self.markersMessage = ko.observable("");
         var closeupDrag = null;
@@ -887,6 +888,7 @@ $(function () {
                     self.last(data.last || null);
                     var before = (self.closeupInfo().last || {}).time;
                     self.closeupInfo(data.closeup || {});
+                    calibSeed((data.closeup || {}).calib);
                     self.dotInfo(data.dot || {});
                     self.obstacles(data.obstacles || []);
                     self.burnHistory(data.burns || {});
@@ -1418,6 +1420,29 @@ $(function () {
             if (c.board && c.cross) t += "Good if both are under about 0.3 mm.";
             return t;
         });
+        // The form shows the newest board photos' own board and thickness, and how they are solved:
+        // filled in when the page loads and again when new photos arrive, never over what the user
+        // has typed since. (A reloaded page used to show A4, 0.1 mm and an empty box, and Solve the
+        // lens sent those instead of what the photos were taken with.)
+        var calibSeeded = null;
+        var calibOptions = {refine: self.closeupCalibRefine};
+        function calibSeed(calib) {
+            var p = calib && calib.photos;
+            if (!p || p.session === calibSeeded) return;
+            calibSeeded = p.session;
+            var solved = calib.candidate && calib.candidate.board, same = solved && solved.session === p.session;
+            var options = $.extend({}, p.defaults, same ? solved.options : {});
+            self.closeupCalibBoard(p.board);
+            self.closeupCalibPaper(same && solved.paper_h !== undefined ? solved.paper_h : p.paper_h);
+            $.each(calibOptions, function (name, box) { box(!!options[name]); });
+        }
+        var CALIB_BOARDS = {a4: "the A4 board", large: "the large board", split: "the two Letter sheets"};
+        self.closeupCalibPhotosText = ko.pureComputed(function () {
+            var p = self.closeupCalibInfo().photos;
+            if (!p) return "No board photos yet.";
+            return "Photos to solve: " + (CALIB_BOARDS[p.board] || p.board) + ", given as " + p.paper_h + " mm thick, " +
+                p.photos + " photos" + (p.time ? " taken " + new Date(p.time * 1000).toLocaleString() : "") + ".";
+        });
         self.closeupCalibCapture = function (stage) {
             self.closeupCalibMessage("");
             var ask = {stage: stage, clear: true};
@@ -1432,7 +1457,15 @@ $(function () {
         };
         self.closeupCalibSolve = function () {
             self.closeupCalibMessage("Solving...");
-            command("closeup_calib_solve", {paper_h: number(self.closeupCalibPaper()), refine: self.closeupCalibRefine()}).done(function () {
+            // only what the user changed is sent: the server solves the photos with the thickness
+            // they were taken with and that board's own way unless told otherwise
+            var p = self.closeupCalibInfo().photos || {}, defaults = p.defaults || {}, ask = {};
+            var paper = number(self.closeupCalibPaper());
+            if (paper !== null && paper !== p.paper_h) ask.paper_h = paper;
+            $.each(calibOptions, function (name, box) {
+                if (!!box() !== !!defaults[name]) ask[name] = !!box();
+            });
+            command("closeup_calib_solve", ask).done(function () {
                 self.closeupCalibMessage("Lens solved: now the crosses.");
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));
