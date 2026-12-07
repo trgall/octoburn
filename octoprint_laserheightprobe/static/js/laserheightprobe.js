@@ -8,6 +8,19 @@ $(function () {
         return (response && response.statusText) || "failed";
     }
 
+    // Pop-ups show their title and text as HTML, and both can carry text that came from the
+    // printer, a G-code file or the server (a refused line is quoted in full). Every pop-up goes
+    // through notify(), which escapes them: nothing in a message is ever markup.
+    function escapeHtml(text) {
+        return String(text === null || text === undefined ? "" : text)
+            .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+
+    function notify(title, text, type, hide) {
+        return new PNotify({title: escapeHtml(title || "OctoBurn"), text: escapeHtml(text), type: type, hide: !!hide});
+    }
+
     function stamp(text) {
         var now = new Date();
         function two(v) { return (v < 10 ? "0" : "") + v; }
@@ -467,7 +480,7 @@ $(function () {
             command("abort").fail(function (response) {
                 var text = "Stop did not get through: " + errorText(response);
                 self.error(text);
-                new PNotify({title: "OctoBurn", text: text, type: "error", hide: false});
+                notify("OctoBurn", text, "error", false);
             });
         };
 
@@ -1427,7 +1440,7 @@ $(function () {
         });
         self.markersSeenUrl = ko.pureComputed(function () {
             var m = self.markersInfo();
-            return m && m.seen && m.session ? "plugin/laserheightprobe/markers/" + m.session + "/seen.json" : "";
+            return m && m.seen && m.session ? "plugin/laserheightprobe/markers/" + encodeURIComponent(m.session) + "/seen.json" : "";
         });
         self.markersSeenName = ko.pureComputed(function () {
             var m = self.markersInfo();
@@ -1897,7 +1910,7 @@ $(function () {
             command("bridge_laser", {laser: false}).done(self.refresh).fail(function (response) {
                 var text = "The laser was NOT disarmed: " + errorText(response);
                 self.laserMessage(text);
-                new PNotify({title: "OctoBurn", text: text, type: "error", hide: false});
+                notify("OctoBurn", text, "error", false);
             });
         };
 
@@ -2030,7 +2043,7 @@ $(function () {
             }
             if (data.type === "refused") {
                 // the door opening, or a heater command refused: the server says which
-                new PNotify({title: data.title || "OctoBurn", text: data.message, type: "error", hide: false});
+                notify(data.title, data.message, "error", false);
                 self.append(stamp(data.message));
                 self.refreshStatus();                              // the door opening disarms
                 return;
@@ -2048,8 +2061,7 @@ $(function () {
                 self.message(data.message);
                 if (data.waiting_for_tap !== undefined) self.waitingForTap(!!data.waiting_for_tap);
                 if (data.waiting_for_tap) {
-                    new PNotify({title: "OctoBurn", text: "Tap the probe pin with a finger now.",
-                                 type: "info", hide: true});
+                    notify("OctoBurn", "Tap the probe pin with a finger now.", "info", true);
                 }
                 if (data.total) {
                     self.done(data.done);
@@ -2066,10 +2078,9 @@ $(function () {
                 if (data.type === "failed") self.error("Failed: " + data.message);
                 self.append(stamp(data.type === "done" ? "Done." : (data.type === "failed"
                     ? "Failed: " + data.message : data.message)));
-                new PNotify({title: "OctoBurn",
-                             text: data.type === "done" ? "Done." : data.message,
-                             type: data.type === "done" ? "success" : (data.type === "failed" ? "error" : "notice"),
-                             hide: data.type !== "failed"});
+                notify("OctoBurn", data.type === "done" ? "Done." : data.message,
+                       data.type === "done" ? "success" : (data.type === "failed" ? "error" : "notice"),
+                       data.type !== "failed");
                 self.refresh();
             }
         };
