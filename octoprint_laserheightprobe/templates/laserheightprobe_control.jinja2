@@ -62,7 +62,7 @@
   </div>
   <div class="laserheightprobe-row form-inline" data-bind="visible: hereArea() !== 'repeat'">
     From <input type="number" step="0.1" min="0" max="300" class="input-mini" data-bind="value: hereHeight, enable: !running()" title="The object's height above the bed, mm (calipers). Empty: probe from where the head is"> mm above the bed
-    <span class="muted" data-bind="text: flatBedZ() === null ? '(no bed yet)' : '(bed Z' + Number(flatBedZ()).toFixed(3) + ')'"></span>
+    <span class="muted" data-bind="text: hereBedText"></span>
     <button class="btn btn-mini" data-bind="click: useHereAsBed, enable: hereLast() && !running()" title="The last Probe here result was on the bare bed: heights are measured from it">Use last result as bed</button>
   </div>
   <p class="muted laserheightprobe-compact" data-bind="visible: hereArea() !== 'repeat' && String(hereHeight() || '').trim() !== ''">

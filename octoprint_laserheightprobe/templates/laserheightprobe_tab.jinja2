@@ -127,6 +127,23 @@
     <!-- ko ifnot: rotaryOn -->
     <div class="lhp-card" data-bind="visible: bridge().enabled">
       <h5><span class="lhp-step">1</span> Focus</h5>
+      <fieldset class="lhp-platform">
+        <legend>What is on the bed</legend>
+        <label class="radio lhp-choice">
+          <input type="radio" name="lhp_platform" value="bare" data-bind="checked: uiPlatformMode, enable: canProbe() && !running()">
+          The bare laser platform
+        </label>
+        <label class="radio lhp-choice">
+          <input type="radio" name="lhp_platform" value="fitted" data-bind="checked: uiPlatformMode, enable: canProbe() && !running()">
+          Something
+          <input type="number" step="0.1" min="0" max="150" class="input-mini" aria-label="How tall the thing fitted on the bed is, in mm"
+                 data-bind="value: uiPlatformHeight, valueUpdate: 'input', enable: canProbe() && !running() && uiPlatformMode() === 'fitted'">
+          mm tall fitted (print bed, spoil board, jig)
+        </label>
+        <button class="btn btn-small btn-primary" data-bind="click: uiPlatformSave, visible: uiPlatformChanged, enable: canProbe() && !running()">Save what is on the bed</button>
+        <p class="lhp-small" data-bind="text: uiPlatformText"></p>
+        <p class="lhp-msg" data-bind="text: uiPlatformMessage, visible: uiPlatformMessage"></p>
+      </fieldset>
       <label class="radio lhp-choice">
         <input type="radio" name="lhp_focus" value="bed" data-bind="checked: uiFocusMode">
         On the bed, or on material

@@ -58,7 +58,9 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
 - **Sidebar and Control tab**: the OctoBurn entry in OctoPrint's sidebar and the panel in the
   Control tab show the same state on every OctoPrint tab: "LASER ARMED" with the time left and a
   Disarm button, or "Laser safe", the door, and any alarm.
-- **Burn**: pick the focus, on the bed or on material of a given thickness, from Probe here, the
+- **Burn**: say what is on the bed (the bare laser platform, or something of a given height fitted
+  on it: the print bed, a spoil board, a jig; the focus and every clearance are then counted from
+  its top), then pick the focus, on the bed or on material of a given thickness, from Probe here, the
   last LightBurn Frame or the red dot. The mode sets itself (setting `auto_mode`): flat with no
   rotary, rotary when the rotary is plugged in and its measurement is current. Setting
   `auto_mode` to Off pauses this until a mode is picked. With `auto_home` on (off by default) the head also homes by
@@ -1208,6 +1210,7 @@ The buttons are refused while a job runs.
 | Tap test | on | A finger tap before every automatic job and calibration. Off only behind a warning. Probe here always needs one per session |
 | Laser modules | `10W = , 0, 0` and `2W IR =` | `name = focus offset, dx, dy`, blank until measured |
 | Flip LightBurn sign | off | See above |
+| What is on the bed (`platform_height`) | 0 mm | How tall the thing fitted on the bare laser platform is (print bed, spoil board, jig; 0-150). Added to flat mode's focus and to the heights the close-ups, the marker search and the red dot work at. Also on the Burn pane. Not used with the rotary plugged in |
 | `rotary_max_b_feed` | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
 | `link_ok_s` | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |
 | `link_power_s` | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |

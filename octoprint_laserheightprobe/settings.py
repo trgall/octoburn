@@ -76,6 +76,12 @@ DEFAULTS = dict(
     # Flat bed: a Probe here trigger Z on the bare bed ("Use as bed"), so a Probe here can start
     # from an object's height above it, like the rotary's known diameter.
     flat_bed_z=None,
+    # What is fitted on the bare laser platform, in mm above it: 0 for the bare platform, else the
+    # height of the 3D-printing bed, spoil board or jig that stays on it. flat_bed_z is the BARE
+    # platform's height, so with something fitted the working surface is this much higher: flat
+    # mode's focus, the close-up, marker and red-dot heights, and the hood's clearance all rise
+    # by it. It only ever raises a height (never below 0).
+    platform_height=0.0,
     # Height map: how far the firmware mesh may miss a probed height before the plugin warns,
     # and the selected laser's gap between its lowest part and its focus (unset: unknown).
     map_tolerance=0.5,
@@ -228,6 +234,7 @@ RANGES = dict(
     rotary_ref_housing_z=(0.0, 400.0),
     rotary_head_y_limit=(100.0, 330.0),
     flat_bed_z=(0.0, 400.0),
+    platform_height=(0.0, 150.0),
     headcam_x=(0.0, 330.0),
     headcam_y=(0.0, 350.0),
     # Above the rotary's chuck and any object in it (its top is about Z145), below the Z home.

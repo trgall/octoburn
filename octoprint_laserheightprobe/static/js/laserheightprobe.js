@@ -61,6 +61,11 @@ $(function () {
         // known diameter). Empty: probe from where the head was jogged.
         self.hereHeight = ko.observable("");
         self.flatBedZ = ko.observable(null);
+        self.hereBedText = ko.pureComputed(function () {
+            if (self.flatBedZ() === null) return "(no bed yet)";
+            var p = self.uiPlatform();
+            return "(bed Z" + (Number(self.flatBedZ()) + p).toFixed(3) + (p ? ", the top of the " + p + " mm fitted on it" : "") + ")";
+        });
         self.hereSquareSize = ko.observable(3);
         self.hereSquareN = ko.observable(3);
         var hereSquareLoaded = false;
@@ -832,6 +837,7 @@ $(function () {
             put(self.purifierInfo, data.purifier || {});
             put(self.headSwapInfo, data.swap || {});
             put(self.flatFocus, data.flat_focus || {});
+            platformSeen(data.platform_height);
             put(self.uiReady, data.ready || []);
             self.uiAutoFrame(!!data.focus_after_frame);
             put(self.uiAutoMode, data.auto_mode || {});
@@ -1686,6 +1692,57 @@ $(function () {
         var autoHeightLoaded = false;                   // the material thickness the automatic mode uses, once
         self.uiFocusMode = ko.observable("bed");        // bed (+ height), here, dot
         self.uiFocusHeight = ko.observable("0");
+        // What is on the bed (the platform_height setting): the bare laser platform, or something
+        // fitted on it whose top is the working surface. The server adds its height to the focus and
+        // to every clearance. Saved with its own button, never while typing; the fields follow the
+        // saved value only when that changes, so a poll never overwrites what is being typed.
+        self.uiPlatform = ko.observable(0);             // as saved, mm
+        self.uiPlatformMode = ko.observable("bare");    // bare, fitted
+        self.uiPlatformHeight = ko.observable("");
+        self.uiPlatformMessage = ko.observable("");
+        var platformShown = null;
+        var PLATFORM_MAX = 150;                         // the server's limit (settings.RANGES.platform_height)
+        function platformSeen(value) {
+            var saved = number(value) || 0;
+            if (saved === platformShown) return;
+            platformShown = saved;
+            self.uiPlatform(saved);
+            self.uiPlatformMode(saved ? "fitted" : "bare");
+            if (saved) self.uiPlatformHeight(String(saved));
+        }
+        self.uiPlatformWanted = ko.pureComputed(function () {
+            return self.uiPlatformMode() === "bare" ? 0 : number(self.uiPlatformHeight());
+        });
+        self.uiPlatformChanged = ko.pureComputed(function () {
+            var want = self.uiPlatformWanted();
+            return want === null || Math.abs(want - self.uiPlatform()) > 1e-9;
+        });
+        self.uiPlatformText = ko.pureComputed(function () {
+            var p = self.uiPlatform();
+            return p ? "Saved: something " + p + " mm tall is fitted. The focus and every clearance are measured from its top."
+                     : "Saved: the bare laser platform.";
+        });
+        self.uiPlatformSave = function () {
+            var want = self.uiPlatformWanted(), had = self.uiPlatform();
+            if (want === null || want < 0 || want > PLATFORM_MAX) {
+                self.uiPlatformMessage("Type how tall it is: 0 to " + PLATFORM_MAX + " mm.");
+                return;
+            }
+            // lower is the dangerous way: the head will work that much nearer the bed
+            if (want < had && !window.confirm("The focus and every clearance will be worked out " + (had - want).toFixed(1) +
+                    " mm lower than now. Has what was on the bed really been taken off or made lower?")) return;
+            self.uiPlatformMessage("");
+            command("set_platform", {height: want}).done(function (out) {
+                platformSeen(out.platform_height);
+                self.uiPlatformMessage("Saved. The mode was withdrawn, so that the focus is worked out again: press Flat mode " +
+                    "(the automatic mode does it by itself).");
+                self.refresh();
+            }).fail(fail(self.uiPlatformMessage));
+        };
+        function platformNote() {
+            var p = self.uiPlatform();
+            return p ? " \u00b7 bed +" + p + " mm" : "";
+        }
         self.uiArmPending = ko.observable(false);
         self.uiCopied = ko.observable("");
         self.uiRotaryCheck = ko.observable("");
@@ -1831,6 +1888,12 @@ $(function () {
                                     "reconnect it, or set the mode again to clear it."} :
                  (b.mode ? {value: self.uiModeName() + (self.uiDryRun() ? ", dry run" : ", safe"), level: "info"} :
                   {value: "Safe", level: "ok", title: "No mode picked: nothing LightBurn sends moves the head"})));
+            if (b.enabled && self.uiPlatform()) {
+                // what is fitted on the bed raises the focus: said on the chip that says what can fire
+                if (!b.laser_seconds_left) laser.value += platformNote();
+                laser.title = (laser.title ? laser.title + " " : "") + "Something " + self.uiPlatform() +
+                    " mm tall is set as fitted on the bed (Burn tab, What is on the bed).";
+            }
             chips.push($.extend({label: "Laser", icon: "fas fa-bolt"}, laser));
             chips.push({label: "LightBurn", icon: "fas fa-link", value: b.client ? "Connected" : "Not connected",
                         level: b.client ? "ok" : "off", title: b.client ? "From " + b.client : "No LightBurn connection"});
@@ -1859,7 +1922,7 @@ $(function () {
         });
         // The strip is worked out again at every answer: draw it again only when it has changed
         self.uiChips.equalityComparer = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
-        self.uiArmedChip = ko.pureComputed(function () { return "ARMED " + self.uiArmClock(); });
+        self.uiArmedChip = ko.pureComputed(function () { return "ARMED " + self.uiArmClock() + platformNote(); });
         // the probe board answers: the probe head is (probably) in the bay
         self.uiProbeOnline = ko.pureComputed(function () {
             var p = self.probeStatus() || {};

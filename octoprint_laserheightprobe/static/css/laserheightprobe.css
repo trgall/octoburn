@@ -207,6 +207,9 @@
 .lhp-fields label, .lhp-inline { margin: 0; display: inline-flex; align-items: center; gap: 5px; }
 .lhp-fields input, .lhp-inline input, .lhp-choice input[type=number] { margin: 0; }
 .lhp-choice { margin-bottom: 6px; }
+/* "What is on the bed": a small group, not Bootstrap's page-wide fieldset */
+.lhp-platform { border: 0; margin: 0 0 10px; padding: 0 0 6px; border-bottom: 1px solid rgba(128, 128, 128, 0.25); }
+.lhp-platform legend { width: auto; margin: 0 0 4px; border: 0; font-size: 13px; font-weight: 600; line-height: 20px; color: inherit; }
 .lhp-choice input[type=number] { width: 52px; padding: 2px 4px; height: auto; margin: -3px 2px 0; }
 .lhp-preview {
     font-size: 12px; padding: 6px 9px; margin: 4px 0 8px; border-radius: 4px;

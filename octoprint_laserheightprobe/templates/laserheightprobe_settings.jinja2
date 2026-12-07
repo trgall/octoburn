@@ -66,6 +66,16 @@
     </div>
   </div>
   <div class="control-group">
+    <label class="control-label" for="lhp-set-platform_height">What is on the bed</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-platform_height" min="0" max="150" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.platform_height">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">How tall the thing fitted on the bare laser platform is: the 3D-printing bed, a spoil board, a jig. 0 for the bare platform. The bed height is the bare platform's, so flat mode's focus and the heights the camera and the red dot work at are all raised by this much (0 to 150 mm). The same value is on the Burn tab under "What is on the bed". Not used with the rotary plugged in.</span>
+    </div>
+  </div>
+  <div class="control-group">
     <label class="control-label">Height map tolerance</label>
     <div class="controls">
       <input type="number" step="0.05" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.map_tolerance"> mm
