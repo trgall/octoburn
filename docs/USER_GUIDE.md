@@ -301,7 +301,7 @@ mistakes. They do not replace you.
 - **A printer that stops answering.** If the printer stops acknowledging burn lines mid-job,
   the link guard first covers one lost reply, then stops the burn and turns the laser off. If
   you have set an emergency power switch in Home Assistant, it cuts the printer's power when the
-  printer still does not answer.
+  printer still does not answer, and keeps trying if the switch cannot be reached.
 - **Rotary speed.** Rotary moves never turn faster than 1500 deg/min by default. Faster burn
   moves are slowed with their power scaled down to match, so the burn depth stays the same.
 - **Air purifier.** It starts with the burn, picks its gear from the smoke the air sensor sees,

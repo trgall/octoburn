@@ -29,6 +29,10 @@ class Hooked(object):
             self.inner.commands([c], tags=tags)
             self.plugin.gcode_sent(None, "sent", c, None, c.split()[0], tags=set(tags or ()))
 
+    def fake_ack(self):
+        self.log.append(("<fake ok>", set(), False))
+        self.inner.fake_ack()
+
     def lines(self, since=0):
         return [c for c, tags, force in self.log[since:]]
 
@@ -191,3 +195,47 @@ def test_a_shutdown_does_not_wait_long_for_a_printer_that_does_not_answer(module
     p.on_shutdown()
     assert time.time() - started < 3.0
     assert "M410" in printer.lines(mark) and "M5" in printer.lines(mark)
+
+
+# -- the link guard's stop (E04) -----------------------------------------------------------------
+
+def test_the_link_guards_stop_does_not_wait_for_a_printer_that_has_stopped_answering(module, tmp_path):
+    # Its stop used to read the position (up to 15 s) on the guard's own thread, for a printer the
+    # guard had just found silent: the plain M5 and the power-cut timer both waited behind that.
+    import threading
+    import time
+    p, rig, printer = flat_bridge(module, tmp_path, armed=True)
+    assert send(p, "G90", "M4", "G0 X10 Y10", "G1 X60 S200 F600") == ["ok"] * 4
+    release, asked = threading.Event(), threading.Event()
+
+    def silent(commands, timeout=60.0):                        # M114 never answered
+        asked.set()
+        release.wait(10.0)
+        raise RuntimeError("the printer did not answer")
+    p._bridge.run = silent
+    mark = len(printer.log)
+    started = time.time()
+    p._link_stop()
+    took = time.time() - started
+    try:
+        assert took < 0.5
+        after = printer.log[mark:]
+        assert after[0][0] == "M5"                             # beam off first, before anything else
+        assert ("M410", True) in [(c, force) for c, tags, force in after]
+        # OctoPrint's queue is released last: by then the bridge's queued lines are stale
+        assert after[-1][0] == "<fake ok>" and [c for c, tags, force in after].count("<fake ok>") == 1
+        assert p._grbl.state() == "Alarm" and not p._grbl.context.laser_armed()[0]
+        assert asked.wait(2.0)                                 # the position is still read, elsewhere
+    finally:
+        release.set()
+
+
+def test_the_link_guards_stop_still_sends_m5_and_frees_the_queue_when_the_bridge_stop_fails(module, tmp_path):
+    p, rig, printer = flat_bridge(module, tmp_path, armed=True)
+
+    def broken(message, **kw):
+        raise RuntimeError("boom")
+    p._grbl.fault = broken
+    mark = len(printer.log)
+    p._link_stop()                                             # no exception out of the guard's stop
+    assert [c for c, tags, force in printer.log[mark:]] == ["M5", "<fake ok>"]

@@ -787,7 +787,10 @@ The link guard watches every line sent and received:
    queue is dropped, then M410 (quick stop) and M5. The LightBurn bridge raises an alarm, so
    LightBurn's job ends. LightBurn's Stop or Disarm clears it.
 3. If no real `ok` follows within `link_power_s`, the guard turns off `emergency_power_switch`,
-   when one is set.
+   when one is set. The stop does not wait for the printer (it used to wait up to 15 s for a
+   position report first), so the power cut comes `link_power_s` after the stop. If the switch
+   cannot be reached the guard tries again every 5 s, and after six tries every minute, until it
+   works or the printer answers.
 
 The tests replay the real stalls from the serial log (`tests/data/serial/`), and the slow queues
 that once made the guard stop a healthy burn.

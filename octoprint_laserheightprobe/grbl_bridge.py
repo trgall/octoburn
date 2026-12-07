@@ -600,16 +600,22 @@ class Bridge(object):
         self.emitter.laser_off()                               # the preamble's M5: a burn after it re-arms (M3 S0)
         return self.emitter.preamble()
 
-    def fault(self, message, resync=True):
+    def fault(self, message, resync=True, wait=True):
         """Stop and hold an alarm from outside the stream (the link guard): LightBurn's next line
         gets an error and its job ends; a reset (LightBurn's Stop, or disarming in OctoPrint) clears it.
-        resync=False: nothing will follow (OctoPrint is shutting down), so the position is not read."""
+        resync=False: nothing will follow (OctoPrint is shutting down), so the position is not read.
+        wait=False: the position is read on another thread, for a caller that must not wait for a
+        printer which may not answer (the link guard, whose power-cut timer runs on the same thread)."""
         with self.cond:
             self._pointer_off_locked()
             self._alarm(message)
             self.cond.notify_all()
-        if resync:
+        if not resync:
+            return
+        if wait:
             self._resync()
+        else:
+            threading.Thread(target=self._resync, name="grbl-bridge-resync", daemon=True).start()
 
     def disarmed(self, message, wait=True):
         """The laser was disarmed in OctoPrint, or the door opened (wait=False: the caller is the serial

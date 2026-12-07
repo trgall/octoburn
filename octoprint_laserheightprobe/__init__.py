@@ -1179,19 +1179,31 @@ class LaserHeightProbePlugin(
                 self._logger.exception("link guard")
 
     def _link_stop(self):
-        """A burn whose oks have stopped: unstick OctoPrint's queue, drop the bridge's, quickstop, beam off."""
+        """A burn whose oks have stopped: beam off, drop the bridge's queue, quickstop, then unstick
+        OctoPrint's queue so those lines go out. Runs on the guard's own thread and must return at
+        once: the guard's power-cut timer cannot run while this waits, and the printer it would wait
+        for is the one that has stopped answering. Each step runs whatever the one before did."""
         try:
+            self._printer.commands(["M5"])                   # first, and whatever the bridge's stop does
+        except Exception:                                    # noqa: BLE001
+            self._logger.exception("link guard: M5")
+        try:
+            if self._grbl is not None:
+                if self._grbl.context is not None:
+                    self._grbl.context.laser_until = None
+                # an alarm, not a quiet reset: LightBurn's next line is refused and its job ends instead of
+                # waiting for ever; disarming (or LightBurn's Stop) clears it. wait=False: no position read
+                # on this thread (it took up to 15 s before the power cut could even be considered)
+                self._grbl.fault("the printer stopped answering mid-burn: the link guard stopped it, beam off. "
+                                 "Disarm in OctoPrint (or press Stop) to clear", wait=False)
+        except Exception:                                    # noqa: BLE001
+            self._logger.exception("link guard: stopping the LightBurn bridge")
+        try:
+            # last: the bridge's lines still in OctoPrint's queue are stale by now and are dropped
+            # unsent, so the next lines out are M410 and M5, not one more burn line
             self._printer.fake_ack()
         except Exception:                                    # noqa: BLE001
             self._logger.exception("link guard: fake_ack")
-        if self._grbl is not None:
-            if self._grbl.context is not None:
-                self._grbl.context.laser_until = None
-            # an alarm, not a quiet reset: LightBurn's next line is refused and its job ends instead of
-            # waiting for ever; disarming (or LightBurn's Stop) clears it
-            self._grbl.fault("the printer stopped answering mid-burn: the link guard stopped it, beam off. "
-                             "Disarm in OctoPrint (or press Stop) to clear")
-        self._printer.commands(["M5"])
 
     def _link_power_off(self):
         cfg = getattr(self, "_link_cfg", None) or {}

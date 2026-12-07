@@ -171,3 +171,97 @@ def test_the_queue_estimate_counts_only_the_moves_the_firmware_can_hold():
     for k in range(200):                      # 200 x 0.4 s of moves sent in a burst
         g.sent("G1 X%.1f S10 F1500" % (10.0 * (k + 1)))
     assert g.busy_until - clock.t <= linkguard.PLANNER_MOVES * 0.4 + 1e-6
+
+
+# -- the power cut is retried (E04) --------------------------------------------------------------
+
+def silent_stop(power_off, **kw):
+    """A guard that has just stopped a burn on a silent printer (at t = 2.5)."""
+    clock = Clock()
+    acts = []
+    g = linkguard.LinkGuard(fake_ack=lambda: acts.append("fake_ack"), stop=lambda: acts.append("stop"),
+                            power_off=power_off, clock=clock, **kw)
+    g.sent("G1 X1 B10 S46 F2000")
+    for t in (1.0, 2.5):
+        clock.t = t
+        g.step()
+    assert acts == ["stop"] and g.stopped_at == 2.5
+    return g, clock
+
+
+def test_a_power_cut_that_fails_is_tried_again_until_it_works():
+    calls = []
+
+    def power_off():
+        calls.append(len(calls))
+        if len(calls) < 3:
+            raise IOError("the switch did not answer")
+    g, clock = silent_stop(power_off)
+    clock.t = 6.0
+    g.step()
+    assert len(calls) == 1 and not g.powered_off               # failed: not marked as done
+    clock.t = 8.0
+    g.step()
+    assert len(calls) == 1                                     # not hammered: every few seconds
+    clock.t = 6.0 + linkguard.POWER_RETRY_S + 0.1
+    g.step()
+    assert len(calls) == 2 and not g.powered_off
+    clock.t += linkguard.POWER_RETRY_S + 0.1
+    g.step()
+    assert len(calls) == 3 and g.powered_off                   # worked
+    clock.t += 600.0
+    g.step()
+    assert len(calls) == 3                                     # and is not repeated
+
+
+def test_a_real_ok_ends_the_power_cut_retries():
+    calls = []
+
+    def power_off():
+        calls.append(1)
+        raise IOError("the switch did not answer")
+    g, clock = silent_stop(power_off)
+    clock.t = 6.0
+    g.step()
+    assert len(calls) == 1
+    g.received("ok")                                           # the printer answers again
+    clock.t = 60.0
+    g.step()
+    assert len(calls) == 1
+
+
+def test_a_power_cut_that_keeps_failing_is_retried_more_slowly_but_never_given_up():
+    calls = []
+
+    def power_off():
+        calls.append(1)
+        raise IOError("the switch did not answer")
+    g, clock = silent_stop(power_off)
+    for _ in range(3000):                                      # ten minutes of the guard's steps
+        clock.t += 0.2
+        g.step()
+    quick = linkguard.POWER_QUICK_TRIES
+    assert quick + 5 <= len(calls) <= quick + 12 and not g.powered_off
+
+
+def test_each_stop_gets_its_own_power_cut():
+    calls = []
+    g, clock = silent_stop(lambda: calls.append(1))
+    clock.t = 6.0
+    g.step()
+    assert calls == [1] and g.powered_off
+    g.received("ok")                                           # switched back on, burning again
+    g.sent("G1 X2 B11 S46 F2000")
+    since = clock.t
+    for dt in (1.0, 2.5, 6.0):
+        clock.t = since + dt
+        g.step()
+    assert calls == [1, 1]
+
+
+def test_with_no_power_switch_the_cut_is_noted_once():
+    g, clock = silent_stop(None)
+    for t in (6.0, 12.0, 60.0):
+        clock.t = t
+        g.step()
+    assert [k for _, k in g.events] == ["stop", "power"]
