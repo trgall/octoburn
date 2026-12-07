@@ -61,6 +61,10 @@ def test_a_waiting_calibration_can_be_discarded_and_the_one_in_use_stays(module,
     assert p._status()["closeup"]["calib"]["candidate"] is None
     assert p._closeup_model().t == true_model().t
     assert p._api_closeup_calib_discard({}) == dict(ok=True, discarded=False)
+    # a candidate that cannot be read as a camera can still be thrown away, and does not break the status
+    candidate(tmp_path, f="not a number", z_range=[80.0])
+    assert p._status()["closeup"]["calib"]["candidate"]["summary"] is None
+    assert p._api_closeup_calib_discard({}) == dict(ok=True, discarded=True)
     assert module.LaserHeightProbePlugin.COMMAND_PERMISSIONS["closeup_calib_discard"] == "PROBE"
 
 

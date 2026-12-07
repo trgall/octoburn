@@ -3045,11 +3045,15 @@ class LaserHeightProbePlugin(
             return None
         reports = self._read_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate_report.json")) or {}
         z_range = candidate.get("z_range")
-        summary = calib_solve.summary(reports.get("board"), reports.get("cross"), z_range)
+        try:
+            summary = calib_solve.summary(reports.get("board"), reports.get("cross"), z_range)
+        except Exception:                                    # noqa: BLE001 - a report from another version: the
+            self._logger.exception("the candidate calibration's report could not be put in words")   # status still answers
+            summary = None
         # crosses photographed before the board: lined up with the laser as it was then
         sessions = [(reports.get(stage) or {}).get("session") for stage in ("board", "cross")]
         older = bool(sessions[0] and sessions[1] and sessions[1] < sessions[0])
-        if older:
+        if older and summary:
             summary["notes"].append("The crosses were photographed before the board. If the camera or the laser "
                                     "module was moved in between, photograph fresh crosses and line the camera up "
                                     "again.")
@@ -3589,8 +3593,8 @@ class LaserHeightProbePlugin(
 
     def _api_closeup_calib_discard(self, data):
         """Throw the candidate away (the calibration in use, and the photos, stay as they are)."""
-        had = self._read_candidate() is not None
-        self._calib_forget()
+        had = os.path.exists(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, "camera_model_candidate.json"))
+        self._calib_forget()                                 # whatever is in it: a damaged one can be thrown away too
         if had:
             self._log_line("Close-up calibration: the new attempt was discarded.")
         return dict(ok=True, discarded=had)
