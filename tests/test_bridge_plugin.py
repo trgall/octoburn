@@ -462,3 +462,46 @@ def test_a_lightburn_that_is_only_quiet_is_never_dropped(module, tmp_path):
     assert until(lambda: conn.closed)
     assert any(w.startswith("<Idle|") for w in conn.wrote)     # still served after two minutes of nothing
     assert "M410" in printer.lines(mark)                       # and then it closed: stop, laser off
+
+
+# -- the arm ends with LightBurn's connection (E12) -----------------------------------------------
+
+def test_the_laser_does_not_stay_armed_after_lightburn_disconnects(module, tmp_path):
+    # Armed for up to bridge_arm_minutes, the laser used to stay armed after LightBurn had gone:
+    # whatever connected next from an allowed address found it ready to fire.
+    p, rig, printer, port = listening(module, tmp_path)
+    try:
+        first = Client(port)
+        assert first.banner()
+        flat_mode(p, armed=True)
+        assert p._grbl.context.laser_armed()[0]
+        first.close()
+        assert until(lambda: p._grbl_client is None)
+        assert not p._grbl.context.laser_armed()[0]
+        assert p._grbl.context.laser_until is None             # withdrawn, not merely held back
+        assert any("laser disarmed" in line for line in p._status()["log"])
+        second = Client(port)
+        assert second.banner()
+        replies = second.ask(b"G90\nM4\nG0 X10 Y10\n", 3)
+        assert replies == ["ok"] * 3                           # moving is as before
+        refusal = second.ask(b"G1 X60 S200 F600\n", 2)
+        assert "not armed" in refusal[0] and refusal[1] == "error:9"
+        assert not any(c.startswith("G1") and words(c).get("S", 0) > 0 for c in printer.lines())
+        second.close()
+    finally:
+        p._bridge_stop()
+
+
+def test_a_connection_that_takes_over_does_not_inherit_the_arm(module, tmp_path):
+    p, rig, printer, port = listening(module, tmp_path)
+    try:
+        old = Client(port)
+        assert old.banner()
+        flat_mode(p, armed=True)
+        new = Client(port)
+        assert new.banner()
+        assert not p._grbl.context.laser_armed()[0]
+        new.close()
+        old.close()
+    finally:
+        p._bridge_stop()

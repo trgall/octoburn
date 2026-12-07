@@ -661,7 +661,14 @@ setting to send credentials. What protects it:
   If the LightBurn computer's address changes, update the rule and `bridge_allow`.
 - **Arming**: nothing moves until a mode is picked in OctoPrint, and nothing burns until the
   laser is armed there (for `bridge_arm_minutes`), the module reports it is on the head and the
-  enclosure door is shut.
+  enclosure door is shut. The arm ends when LightBurn's connection ends: after a disconnect or a
+  reconnect, arm again.
+
+The port listens on every network interface of the OctoPrint host, whatever `bridge_allow`
+holds; the allow-list and the firewall are what restrict it. When OctoPrint runs in a container
+whose port is published through a user-space proxy, every connection arrives with the gateway's
+address, so `bridge_allow` can then only admit everyone or no one: restrict the port with the
+host's firewall instead.
 
 This does not stop anything that can send from an allowed address, or spoof one on the LAN,
 from moving the head while a mode is picked, and anyone on the LAN can read the stream. For
@@ -688,7 +695,8 @@ from scripts, listens on 127.0.0.1 of the computer running LightBurn only.
    the M211 soft limits less the beam offset. The work-offset guard (step counters - M114 + M206)
    must be zero. A new probe job, a printer disconnect or another mode drops it.
 2. Arm the laser for `bridge_arm_minutes`: `{"command": "bridge_laser", "laser": true}`. Unarmed,
-   only S0 motion runs (Frame, jog); a burn is refused. `dry_run` sends every burn at S0.
+   only S0 motion runs (Frame, jog); a burn is refused. `dry_run` sends every burn at S0. A
+   LightBurn disconnect disarms it (the mode stays).
 3. Use LightBurn as normal, from the device for the laser that is fitted.
 
 One LightBurn device per laser module and mode. Each is a copy of the same GRBL TCP device: Z

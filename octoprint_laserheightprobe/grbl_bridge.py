@@ -152,7 +152,7 @@ class GrblSession(object):
             self.gen += 1
             self.lines.clear()
             self.cond.notify_all()
-        self.backend.disconnect()
+        return self.backend.disconnect()
 
     # -- bytes in ------------------------------------------------------------
 
@@ -771,7 +771,16 @@ class Bridge(object):
                 self.reader.u = self.reader.v = None
 
     def disconnect(self):
+        """LightBurn's connection has ended: stop, laser off, and the arm is withdrawn. The arm was
+        given for the job about to be sent on that connection; whatever connects next must not find
+        the laser already armed (it used to stay armed for the rest of its time, up to hours).
+        Returns whether an arm was withdrawn."""
+        with self.cond:
+            armed = self.context is not None and self.context.laser_until is not None
+            if armed:
+                self.context.laser_until = None
         self.reset()
+        return armed
 
     def _camera_macro(self, variant=0):
         """LightBurn's camera macro (M240): the plugin moves the head to the photo spot and asks

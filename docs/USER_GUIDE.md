@@ -105,7 +105,8 @@ stops a burn and what to do about it. When every line is green, you can burn.
 
    ![Armed: the red safety bar with Disarm](img/ui_burn_armed.png)
 
-   Arming lasts 30 minutes at most. Opening the door disarms it at once.
+   Arming lasts 30 minutes at most. Opening the door disarms it at once, and so does LightBurn
+   disconnecting: if LightBurn drops its connection or you switch its device, arm again.
 6. **Press Start in LightBurn.** Watch it in LightBurn or OctoPrint. Disarm when you are done,
    or let it time out. Disarming mid-job stops the beam at once: OctoBurn drops the queued burn
    lines, sends a quick stop (M410) and turns the laser off (M5). Shutting OctoPrint down or

@@ -1769,15 +1769,17 @@ class LaserHeightProbePlugin(
         except (OSError, socket.error) as exception:           # a reset, or keepalive found the peer dead
             self._logger.info("LightBurn bridge connection: %s", exception)
         finally:
+            disarmed = False
             try:
-                session.close()                                # stop and laser off
+                disarmed = session.close()                     # stop, laser off, and the arm withdrawn
             except Exception:                                  # noqa: BLE001
                 self._logger.exception("LightBurn bridge: closing the session of %s", who)
             self._bridge_close(conn)
             with self._grbl_lock:
                 if self._grbl_session is entry:
                     self._grbl_session = self._grbl_client = None
-            self._log_line("LightBurn disconnected (%s): stopped, laser off." % who)
+            self._log_line("LightBurn disconnected (%s): stopped, laser off%s." % (
+                who, ", and the laser disarmed: arm it again when LightBurn is back" if disarmed else ""))
 
     def _bridge_disarm(self, why):
         if self._grbl is not None and self._grbl.context is not None:

@@ -1099,3 +1099,32 @@ def test_a_line_taken_before_a_disconnect_or_stop_is_not_queued_after_it():
         with pytest.raises(gb.Reset):
             call()
     assert not bridge.queue and sender.lines[mark:] == []
+
+
+# -- the arm ends with the connection (E12) -------------------------------------------------------
+
+def test_a_disconnect_withdraws_the_arm_and_the_next_session_cannot_burn_until_armed_again():
+    ctx, clock = flat(armed=True)
+    clock, sender, bridge, session, written = rig(ctx)
+    replies = feed(session, bridge, clock, [b"G90\nM4\nG0 X10 Y10\nG1 X20 S200 F600\n"])
+    assert all(r == "ok" for t, r in replies)
+    assert session.close() is True                            # says an arm was withdrawn
+    assert ctx.laser_until is None and not ctx.laser_armed()[0]
+    assert "M410" in sender.urgent_lines and sender.lines[-1] == ("M5", False)
+    again = gb.GrblSession(bridge, written.append)
+    mark = len(sender.lines)
+    replies = feed(again, bridge, clock, [b"G90\nM4\nG0 X10 Y10\nG1 X20 S200 F600\n"])
+    assert "not armed" in replies[-1][1] and "error:9" in replies[-1][1]
+    assert not any(l.startswith("G1") and axis_words(l).get("S", 0) > 0 for l in sent_since(sender, mark))
+    ctx.laser_until = clock.t + 900                           # armed again in OctoPrint
+    bridge.reset()
+    replies = feed(again, bridge, clock, [b"G90\nM4\nG0 X10 Y10\nG1 X20 S200 F600\n"])
+    assert all(r == "ok" for t, r in replies)
+
+
+def test_a_disconnect_with_no_arm_or_no_mode_changes_nothing_else():
+    clock, sender, bridge, session, written = rig()
+    assert session.close() is False                           # no mode: nothing to withdraw
+    ctx, clock = flat(armed=False)
+    clock, sender, bridge, session, written = rig(ctx)
+    assert session.close() is False and bridge.context is ctx  # the mode stays
