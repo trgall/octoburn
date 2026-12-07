@@ -3380,7 +3380,7 @@ class LaserHeightProbePlugin(
         if seen is None:
             return flask.abort(404)
         return flask.Response(json.dumps(seen), mimetype="application/json",
-                              headers={"Content-Disposition": "attachment; filename=seen.json"})
+                              headers={"Content-Disposition": "attachment; filename=marker-positions-%s.json" % session})
 
     def _api_markers_find(self, data):
         """Find the printed ArUco markers on the bed (in the background): a high photo to locate

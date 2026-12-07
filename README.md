@@ -933,6 +933,19 @@ since the printer connected, with a work offset, without the bed height and the 
 offset, and when the hood would come within 10 mm of the stated height. LightBurn is locked out
 while the head moves; the head always ends at the travel height.
 
+### Sheet markers: lining a cut or a burn up with a print
+
+The **Sheet markers** card on the Camera pane finds printed registration markers (ArUco 4x4
+squares) on a flat sheet. Enter the markers' printed size and the paper's thickness (16 mm and
+0.1 mm unless you change them; the photo height, Z150, is the advanced field) and press **Find
+sheet markers**. It asks first and says how tall things on the bed may be: the head takes one
+photo from high up, then one over each marker, with the laser off (about a minute and a half for
+four markers). The card then shows each marker's centre in LightBurn millimetres and its measured
+side, and says in words whether the result is usable: a marker more than 2 % from the size you
+entered, or a sheet more than 0.3 mm from the layout it was compared with, is refused. **Download
+marker positions (JSON)** is the file a print-and-cut tool reads: every marker's four corners.
+The API commands are `markers_find` and `markers_last`.
+
 ### Recent burns: a close-up after every burn
 
 When a flat LightBurn job through the bridge has moved with the beam on at a power above 0, and

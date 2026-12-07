@@ -167,6 +167,17 @@ On the photo, yellow is your box, dashed red is where the module will go and red
 obstacles. Close-ups cannot reach the strip about 60 mm wide down the right of the bed, because the camera
 sits to the left of the beam.
 
+A close-up is taken with the head a set height above the work, the **Stand-off**. It must be a
+height the camera calibration covers. The pane shows that range beside the Stand-off field, and
+when the setting is outside it the pane says so and offers a button that sets it to the nearest
+height that works.
+
+**Sheet markers** finds printed registration markers on a flat sheet, so that a cut or a burn can
+be lined up with a print. Enter the markers' size and the paper's thickness, press **Find sheet
+markers**, and read the table: each marker's centre in LightBurn millimetres and its measured
+side, with the result in words above it. **Download marker positions (JSON)** is the file a
+print-and-cut tool reads.
+
 ## 5. Uneven surfaces: height maps and the red dot
 
 ![The Surface pane](img/ui_surface.png)
@@ -295,6 +306,11 @@ The tab knows which head is fitted and changes with it.
 
 - **Calibrate.** The laser module's focus offset and probe XY offset, and the close-up camera and
   red dot calibrations. You rarely need it. Redo the focus offset after a module or head change.
+  The camera card's title says which calibration is in use. Its steps give you the board to print
+  (a true-size PDF with a 100 mm line to check) and the crosses to burn from LightBurn (an SVG).
+  A new calibration is shown as a short table with a verdict and is not used until you press
+  **Use this calibration**, which asks first and keeps the one it replaces. **Go back to the
+  previous calibration** undoes it.
 
   ![The Calibrate pane](img/ui_calibrate.png)
 

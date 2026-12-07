@@ -319,12 +319,32 @@
 
     <div class="lhp-card">
       <h5><i class="fas fa-qrcode"></i> Sheet markers</h5>
+      <p class="muted lhp-small">Finds the printed registration markers (small black squares with a pattern, ArUco 4x4) on a flat sheet,
+        so that a cut or a burn can be lined up with what is printed on it. The head takes one photo from high up to find them,
+        then one over each marker. The laser stays off.</p>
+      <div class="lhp-fields">
+        <label>Marker size <input type="number" step="0.1" min="1" max="200" class="input-mini" data-bind="value: markersSize, enable: !running()"> mm</label>
+        <label>Paper thickness <input type="number" step="0.05" min="0" max="10" class="input-mini" data-bind="value: markersPaper, enable: !running()"> mm</label>
+        <label class="muted" title="How high the head is for the photo over each marker: 110 to 200, normally 150. Higher leaves more room over things on the bed.">Advanced: photo height Z <input type="number" step="1" min="110" max="200" class="input-mini" data-bind="value: markersZ, enable: !running()"></label>
+      </div>
       <div class="lhp-actions">
         <button class="btn" data-bind="click: markersFind, enable: canProbe() && printerReady() && !running() && closeupInfo().model"
-                title="Printed ArUco markers (4x4, 16 mm) on a flat sheet: one photo from high up to find them, then one over each from Z150; their corners in LightBurn mm (laser off)"><i class="fas fa-search"></i> Find sheet markers</button>
-        <a class="btn" data-bind="attr: {href: markersSeenUrl}, visible: markersSeenUrl" download="seen.json"><i class="fas fa-download"></i> seen.json</a>
+                title="One photo from high up to find the markers, then one over each from the photo height; it asks first and says how tall things on the bed may be (laser off)"><i class="fas fa-search"></i> Find sheet markers</button>
+        <a class="btn" data-bind="attr: {href: markersSeenUrl, download: markersSeenName}, visible: markersSeenUrl"
+           title="Every marker's four corners in LightBurn millimetres: the file a print-and-cut tool reads"><i class="fas fa-download"></i> Download marker positions (JSON)</a>
       </div>
-      <p class="muted lhp-small" data-bind="text: markersText"></p>
+      <p class="lhp-small" data-bind="text: markersText, css: {'text-error': markersBad, muted: !markersBad()}"></p>
+      <table class="table table-condensed lhp-small lhp-calib-result" data-bind="visible: markersRows().length">
+        <thead>
+          <tr><th>Marker</th><th>Centre X (mm)</th><th>Centre Y (mm)</th><th>Side as measured (mm)</th>
+            <th data-bind="visible: markersHasFit">Off its place in the layout (mm)</th></tr>
+        </thead>
+        <tbody data-bind="foreach: markersRows">
+          <tr><td data-bind="text: id"></td><td data-bind="text: x"></td><td data-bind="text: y"></td><td data-bind="text: value"></td>
+            <td data-bind="text: detail, visible: $parent.markersHasFit"></td></tr>
+        </tbody>
+      </table>
+      <p class="muted lhp-small" data-bind="visible: markersRows().length">Positions are in LightBurn millimetres. A marker's side should measure the size you entered.</p>
       <p class="lhp-msg" data-bind="text: markersMessage, visible: markersMessage"></p>
     </div>
 

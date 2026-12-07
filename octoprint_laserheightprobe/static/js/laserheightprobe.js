@@ -157,6 +157,9 @@ $(function () {
         self.closeupCalibRuler = ko.observable(true);      // the head's moves measure the print's size and the bed's slope
         self.closeupCalibLarge = ko.pureComputed(function () { return self.closeupCalibBoard() !== "a4"; });   // photographed from Z80 to Z330
         self.markersMessage = ko.observable("");
+        self.markersSize = ko.observable(16);              // mm: the printed markers' side
+        self.markersPaper = ko.observable(0.1);            // mm: the sheet's thickness
+        self.markersZ = ko.observable(150);                // head Z for the photo over each marker
         var closeupDrag = null;
         self.rotary = ko.observable(null);
         self.handPointer = ko.observable(null);
@@ -1401,21 +1404,44 @@ $(function () {
         self.markersInfo = ko.pureComputed(function () {
             return (self.closeupInfo() || {}).markers || null;
         });
+        // The last search in plain words (the server's: markers_job.quality), and when it was.
         self.markersText = ko.pureComputed(function () {
             var m = self.markersInfo();
             if (!m) return "No search yet.";
-            return (m.time ? new Date(m.time * 1000).toLocaleString() + ". " : "") + (m.message || "");
+            return (m.time ? new Date(m.time * 1000).toLocaleString() + ". " : "") + ((m.quality || {}).text || m.message || "");
+        });
+        self.markersBad = ko.pureComputed(function () {
+            var m = self.markersInfo();
+            return !!m && !m.ok;
+        });
+        self.markersHasFit = ko.pureComputed(function () {
+            var m = self.markersInfo();
+            return !!m && m.rms !== null && m.rms !== undefined;
+        });
+        self.markersRows = ko.pureComputed(function () {
+            var m = self.markersInfo();
+            return ((m && m.rows) || []).map(function (r) {
+                return {id: r.id, x: r.x.toFixed(2), y: r.y.toFixed(2), value: r.side.toFixed(2),
+                        detail: r.miss === null || r.miss === undefined ? "" : r.miss.toFixed(2)};
+            });
         });
         self.markersSeenUrl = ko.pureComputed(function () {
             var m = self.markersInfo();
             return m && m.seen && m.session ? "plugin/laserheightprobe/markers/" + m.session + "/seen.json" : "";
         });
+        self.markersSeenName = ko.pureComputed(function () {
+            var m = self.markersInfo();
+            return "marker-positions-" + ((m && m.session) || "") + ".json";
+        });
         self.markersFind = function () {
             self.markersMessage("");
-            var ask = {z: 150, paper_h: 0.1, size: 16};
+            // an empty field is left out: the server then uses 16 mm markers, 0.1 mm paper, Z150
+            var ask = {}, typed = {size: self.markersSize(), paper_h: self.markersPaper(), z: self.markersZ()};
+            $.each(typed, function (name, value) { if (number(value) !== null) ask[name] = number(value); });
             command("markers_find", $.extend({dry: true}, ask)).done(function (plan) {
                 if (!window.confirm("Find the sheet's markers? The head takes a photo from Z" + plan.overview[2].toFixed(0) +
                                     ", then crosses the bed at Z" + plan.z.toFixed(0) + " for a photo over each marker (laser off). " +
+                                    "It takes about a minute and a half for four markers and longer for more. " +
                                     "Is the bed clear, with nothing on it more than " + plan.clear_height + " mm high?")) return;
                 command("markers_find", $.extend({clear: true}, ask)).done(function () {
                     self.markersMessage("Started; the head comes back up at the end.");
