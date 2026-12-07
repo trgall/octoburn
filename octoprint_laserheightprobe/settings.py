@@ -104,6 +104,9 @@ DEFAULTS = dict(
     # search's clearance, the obstacle guard, and the height map's "a lost mesh would put the head
     # into the object" warning. Until settings version 3 the last had its own, map_focus_gap.
     module_gap=10.0,
+    # The LightBurn bridge's surface mode (the head's Z follows the height map): new and not yet
+    # tried on a machine, so it is refused until this is switched on.
+    surface_mode_enabled=False,
     focus_after_frame=False,
     auto_mode=True,             # set flat or rotary mode by itself, from whether the rotary is plugged in
     auto_home=False,            # home by itself after a connect and to clear a work origin (the head moves unasked)
@@ -313,7 +316,7 @@ INTEGERS = ("samples", "max_samples", "probe_feed", "z_feed", "xy_feed", "here_s
             "closeup_max_tiles", "closeup_jpeg_quality", "closeup_repeat_minutes")
 BOOLEANS = ("home_first", "focus_after_frame", "auto_mode", "auto_home", "auto_mode_paused", "lightburn_invert", "tap_test", "bridge_enabled", "verify_pin", "closeup_fresh_overview",
             "purifier_enabled", "purifier_enclosure_fan", "burn_closeup_after",
-            "mesh_restore_save", "block_harmful_gcode")
+            "mesh_restore_save", "block_harmful_gcode", "surface_mode_enabled")
 
 def merged_gap(module_gap, map_focus_gap):
     """The one module gap that replaces the two settings that asked for the same distance: the

@@ -867,9 +867,12 @@ that is not a finite number (JSON's `NaN` and `Infinity` included) or is outside
 refused with a message that says the range. LightBurn's own UDP control port, 19840, which loads and starts files
 from scripts, listens on 127.0.0.1 of the computer running LightBurn only.
 
-1. Pick the mode in OctoPrint: `{"command": "bridge_mode", "mode": "rotary" | "flat" | "off",
+1. Pick the mode in OctoPrint: `{"command": "bridge_mode", "mode": "rotary" | "flat" | "surface" | "off",
    "laser": false, "dry_run": false}`. Rotary binds the stored rotary measurement and the
-   module's focus offset. Flat binds one focus height and the M211 soft limits less the beam
+   module's focus offset. Surface (new, not yet tried on a machine, off until
+   `surface_mode_enabled` is on) follows the stored height map: the bridge writes the head's Z on
+   every move, with the printer's levelling off; see
+   [Surface mode](docs/SURFACE_FOLLOWING.md#surface-mode). Flat binds one focus height and the M211 soft limits less the beam
    offset. The focus comes from one of three places: `height` (mm above the bare bed, added to the
    bed height plus the focus offset: this is what the Burn pane's "On the bed, or on material"
    and the automatic mode send), `focus_z` (the focus height itself, as the red-dot choices send),
@@ -1518,6 +1521,7 @@ since the default changed (`auto_home`), is left as it is.
 | Laser modules | `10W = , 0, 0` and `2W IR =` | `name = focus offset, dx, dy`, blank until measured |
 | Flip the sign of the LightBurn Z offset column (`lightburn_invert`) | off | See above |
 | Module gap (`module_gap`) | 10 mm | How far the laser module's lowest point is above the work at focus (10: the bare 10W hood; a few mm with an air-assist nozzle; 0-30). Close-ups, the marker search, the obstacle guard and the height map's warning all use it. It replaces the separate "Laser focus gap" |
+| Surface mode (`surface_mode_enabled`) | off | The LightBurn bridge's surface mode: the head's Z follows the height map. New and not yet tried on a machine; refused while off. See [Surface mode](docs/SURFACE_FOLLOWING.md#surface-mode) |
 | What is on the bed (`platform_height`) | 0 mm | How tall the thing fitted on the bare laser platform is (print bed, spoil board, jig; 0-150). Added to flat mode's focus and to the heights the close-ups, the marker search and the red dot work at. Also on the Burn pane. Not used with the rotary plugged in |
 | Fastest rotary turn (`rotary_max_b_feed`) | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
 | Wait for an answer (`link_ok_s`) | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |

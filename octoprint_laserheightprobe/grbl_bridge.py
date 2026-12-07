@@ -77,7 +77,7 @@ _MARKER = re.compile(r"^\s*\(\s*lhp\b(.*)\)\s*$", re.I)
 _MARKER_FIELD = re.compile(r"(\w+)\s*=\s*(.*?)\s*(?=\w+\s*=|$)")
 # LightBurn's end of job, as it sends it ("M2") or as an End GCode might write it ("M02", "M2 ; end")
 _JOB_END = re.compile(r"(?:^|\s)M0*2(?:\s|$)", re.I)
-MODES = ("rotary", "flat")
+MODES = ("rotary", "flat", "surface")
 
 
 # LightBurn's rotary diameter (dia= in the marker) may differ from the measured one by this much:
@@ -544,9 +544,12 @@ class Bridge(object):
             self.jogging = False
             self._enqueue_move(lines, mv)
             return
+        rehearse = None
         if mv["fire"] and getattr(self.context, "dry_run", False):
             if self.context.mode == "rotary":
                 self.emitter.check_burn(self.emitter.machine(mv)[0])
+            elif getattr(self.emitter, "dry_run", False):
+                rehearse = mv                                  # surface: checked, refused and timed as a burn, written at S0
             mv = dict(mv, fire=False, power=0.0)               # same path and timing, beam off
         if mv["fire"]:
             if self.state() == "Idle" and self.job is None:
@@ -565,7 +568,7 @@ class Bridge(object):
                 if why:
                     raise BridgeError(ERR_LOCKED, why)
                 self.job_armed = True                          # held for the rest of this job
-        lines = self._start_lines() + self.emitter.emit(mv)
+        lines = self._start_lines() + self.emitter.emit(rehearse or mv)
         self._watch_burn(mv, start)
         self.jogging = False
         self._enqueue_move(lines, mv)
@@ -577,16 +580,19 @@ class Bridge(object):
         if module is None:
             return None
         mode = self.context.mode
+        # surface mode takes a flat job (LightBurn's side is the same: X, Y on the bed), from the
+        # flat device or from one whose marker says mode=surface
+        device = "flat" if mode == "surface" else mode
         job = self.job or {}
         if need and (not job.get("head") or not job.get("mode")):
             return ("this job does not say which laser and mode it is for: send it from the LightBurn "
-                    "device \"%s\"" % device_name(module, mode))
+                    "device \"%s\"" % device_name(module, device))
         if job.get("head") and not same_head(job["head"], module):
             return ("this job is for the %s but OctoPrint has the %s selected: fit the %s and pick it "
                     "in OctoPrint, or switch the LightBurn device" % (job["head"], module, job["head"]))
-        if job.get("mode") and job["mode"] != mode:
+        if job.get("mode") and job["mode"] != mode and not (mode == "surface" and job["mode"] == "flat"):
             return ("this job is for %s but OctoPrint has %s picked: pick %s in OctoPrint, or use the "
-                    "LightBurn device \"%s\"" % (job["mode"], mode, job["mode"], device_name(module, mode)))
+                    "LightBurn device \"%s\"" % (job["mode"], mode, job["mode"], device_name(module, device)))
         measured = getattr(self.context, "diameter", None)
         if mode == "rotary" and measured:
             if job.get("dia") is None:
@@ -1031,3 +1037,29 @@ class FlatContext(_Context):
 
     def to_lightburn(self, x, y, z, b):
         return (x - self.ox, y - self.oy, 0.0, 0.0)
+
+
+class SurfaceContext(FlatContext):
+    """Surface: a flat LightBurn job on a measured surface that is not flat, the head's Z following
+    the height map (surface_bridge.SurfaceEmitter, a surface_plan.Follower). LightBurn's side is
+    flat mode's: X, Y on the bed plus the beam offset, the same jogs and the same work area.
+
+    setup: the Follower's surface_plan.Setup (the field, the focus Z on the map's zero, the module
+    profile, the offset and the bounds). stale: a function saying why the map no longer holds, or
+    None. follow: the Follower's options."""
+
+    mode = "surface"
+
+    def __init__(self, setup, offset_x=0.0, offset_y=0.0, bounds=(0.0, 0.0, 320.0, 350.0), obstacles=None,
+                 stale=None, follow=None, lift=0.0, **kw):
+        kw.pop("backlash_x", None)                 # the Follower writes every Z itself: no X slack term
+        FlatContext.__init__(self, setup.focus_z, offset_x, offset_y, bounds=bounds, obstacles=obstacles, **kw)
+        self.setup, self.stale, self.follow = setup, stale, dict(follow or {})
+        self.lift = float(lift or 0.0)             # a dry run's: every Z written this much higher
+
+    def emitter(self):
+        from .surface_bridge import SurfaceEmitter
+        e = SurfaceEmitter(self.setup, obstacles=self.obstacles, stale=self.stale, **self.follow)
+        e.dry_run = bool(self.dry_run)
+        e.lift = self.lift if e.dry_run else 0.0   # never a burn out of focus: the plugin refuses a lift without a dry run
+        return e

@@ -124,6 +124,7 @@ DOT_CALIB_BEND = 0.5         # mm the dot may leave a straight line against the 
 DOT_Z_FEED = 1500                       # Z travel between readings (the close-up settle uses the same)
 DOT_MAP_Z = 100.0                       # a red-dot map reads every point from here (surfaces up to ~35 mm)
 DOT_MAP_MAX_POINTS = 120
+SURFACE_LIFT_MAX = 50.0                 # mm a surface-mode dry run may be raised by (#87)
 MAP_PREVIOUS_FILE = "height_map_previous.json"   # the map a red-dot map replaced
 OBSTACLES_FILE = "obstacles.json"               # tall objects on the bed, LightBurn boxes + top height
 OBSTACLE_CLEARANCE_MARGIN = 2.0                 # mm: an object this close to the module's underside counts
@@ -211,7 +212,7 @@ def rotary_mismatch(mode, lines):
     """None when M114 agrees with the mode, else why not. The firmware adds "B:" to M114 only
     while the rotary module is online, and prints "B unusable" when it is attached but cannot
     be used (Snapmaker2-Controller report_current_position)."""
-    if mode not in ("rotary", "flat"):
+    if mode not in ("rotary", "flat", "surface"):
         return None
     if gcode.position(lines) is None:
         return "the printer did not report its position (M114), so the rotary cannot be checked"
@@ -221,9 +222,9 @@ def rotary_mismatch(mode, lines):
     if mode == "rotary" and not attached:
         return ("the printer does not report the rotary module (no B in M114): plug it in and "
                 "power-cycle, or pick flat")
-    if mode == "flat" and attached:
-        return ("the rotary module is attached (M114 reports B): take it off the bed for a flat "
-                "job, or pick rotary")
+    if mode in ("flat", "surface") and attached:
+        return ("the rotary module is attached (M114 reports B): take it off the bed for a %s "
+                "job, or pick rotary" % mode)
     return None
 
 
@@ -1247,6 +1248,13 @@ class LaserHeightProbePlugin(
             hm = self._map or {}
             if self._mesh_loaded() and hm.get("source") == "red dot":
                 add("surface", "info", "An object map is loaded: the head follows the object's shape.", "map_bed")
+        elif mode == "surface":
+            stale = ctx.stale() if getattr(ctx, "stale", None) else None
+            if stale:
+                add("mode", "bad", "Surface mode: %s." % stale.rstrip("."), "tab:surface")
+            else:
+                add("mode", "warn", "%s (new: a dry run first, high above the object)."
+                    % (str(ctx.describe).split(", focus Z")[0] + (", a dry run (nothing burns)" if getattr(ctx, "dry_run", False) else "")))
         else:
             r = self._rotary or {}
             if not r.get("complete"):
@@ -2328,8 +2336,11 @@ class LaserHeightProbePlugin(
                                               backlash_x=config["bridge_backlash_x"], obstacles=guarded,
                                               laser_until=laser_until, describe=describe,
                                               module=module["name"])
+        elif mode == "surface":
+            context = self._surface_context(config, module, laser_until, seg, data)
+            describe = context.describe
         else:
-            raise ValueError("mode must be rotary, flat or off")
+            raise ValueError("mode must be rotary, flat, surface or off")
         context.mode_name = mode
         if data.get("dry_run"):
             context.dry_run = True
@@ -2398,6 +2409,140 @@ class LaserHeightProbePlugin(
                                                     "lowest point, %g mm under the focus, must stay above Z0"
                                                     % config["module_gap"])
         return low, self._z_top(z_max), why
+
+    # -- surface mode: the head's Z follows the height map (#87) -----------------------------------
+
+    def _surface_context(self, config, module, laser_until, seg, data):
+        """Surface mode's context: the stored height map as a field, a Follower focused with the
+        fitted module's offset, the obstacle list, and a check before every move that the map
+        still holds. Refused while the setting is off, with no map, with the map loaded into the
+        printer's mesh, before a home, with a map made before the last home or with something
+        else on the bed. Then the printer's bed levelling is switched off (M420 S0): the bridge
+        writes every Z itself, so the firmware must not add its mesh as well. Leaving the mode
+        leaves it off, which is what flat mode without a loaded map expects; Load into the printer
+        turns it on again for the path where the printer follows the map. data: "lift" (0 to 50
+        mm, a dry run only) writes every Z that much higher, for a first rehearsal above the object."""
+        from . import surface, surface_bridge, surface_plan
+        if not config.get("surface_mode_enabled"):
+            raise ValueError("surface mode is switched off. It is new and not yet tried on a machine: turn it on in "
+                             "OctoBurn's settings (Probe: heights, Surface mode), then start with a dry run, high "
+                             "above the object")
+        lift = _number(data, "lift", 0.0, SURFACE_LIFT_MAX, default=0.0, what="the dry run's lift")
+        if lift and not data.get("dry_run"):
+            raise ValueError("a lift is for a dry run only: a burn is always at focus")
+        hm = self._map
+        if not hm or not hm.get("samples"):
+            raise ValueError("there is no height map to follow: make one on the Surface tab (with the red dot, or "
+                             "from the probe results)")
+        if self._mesh_loaded():
+            raise ValueError("the height map is loaded into the printer's bed mesh, which would lift the head a second "
+                             "time: press Restore print mesh (Surface tab) first. Surface mode writes every Z itself")
+        if not self._homed:
+            raise ValueError("the printer has not been homed since it connected: home it (G28), then make the height "
+                             "map again")
+        created = hm.get("created")
+        homed_at = getattr(self, "_homed_at", None)
+        if created is None or (homed_at is not None and created < homed_at):
+            raise ValueError("the height map was made before the last home (%s): make it again (Surface tab), so it "
+                             "is measured where the head now counts from"
+                             % (time.strftime("%H:%M", time.localtime(homed_at)) if homed_at else "time unknown"))
+        platform, was = self._platform(config), max(0.0, float(hm.get("platform") or 0.0))
+        if abs(platform - was) > 1e-6:
+            raise ValueError("the height map was made with %s on the bed, and %s is set now: make the map again" % tuple(
+                "the bare laser platform" if not v else "something %g mm tall" % v for v in (was, platform)))
+        focus_z, source = self._surface_focus(module, hm)
+        lo, hi, z_max = self._soft_limits(with_z=True)
+        top = self._z_top(z_max)
+        ox, oy = self._beam_offset(config, module)
+        try:
+            field = surface_bridge.field_from_map(hm, self._surface_map_offset(config, hm, module))
+            low, high = field.range()
+            profile = self._surface_profile(config)
+        except surface.SurfaceError as exception:
+            raise ValueError("the height map cannot be followed: %s" % exception)
+        if not (math.isfinite(focus_z) and 0.0 < focus_z and focus_z + high <= top):
+            raise ValueError("the focus would be Z%.2f to Z%.2f over the map (%s), outside the Z travel (above Z0, up "
+                             "to Z%g): not set" % (focus_z, focus_z + high, source, top))
+        bounds = (lo[0] - ox, lo[1] - oy, hi[0] - ox, hi[1] - oy)
+        setup = surface_plan.Setup(field, focus_z, profile=profile, offset=(ox, oy), bounds=bounds, z_max=top)
+        # the obstacle a red-dot map recorded for its own object is the surface being followed
+        obstacles = [ob for ob in self._obstacles() if ob.get("map_created") is None or ob.get("map_created") != created]
+        self._surface_levelling_off()
+        describe = ("Surface mode: following the height map (%s, built %s), focus Z%.3f on its lowest point (%s), "
+                    "heights 0 to %.2f mm, module %s, beam offset X%+.1f Y%+.1f, LightBurn X%g..%g Y%g..%g" % (
+                        surface_bridge.points_text(hm), time.strftime("%H:%M", time.localtime(created)), focus_z,
+                        source, high, profile.name, ox, oy, bounds[0], bounds[2], bounds[1], bounds[3]))
+        if obstacles:
+            describe += ", %d obstacle%s guarded" % (len(obstacles), "" if len(obstacles) == 1 else "s")
+        if lift:
+            describe += ", every Z raised %g mm" % lift
+        return grbl_bridge.SurfaceContext(setup, ox, oy, bounds=bounds, seg_max=seg, obstacles=obstacles,
+                                          stale=lambda: self._surface_stale(created), laser_until=laser_until,
+                                          describe=describe, module=module["name"], lift=lift,
+                                          dry_run=bool(data.get("dry_run")))
+
+    @staticmethod
+    def _surface_focus(module, hm):
+        """(focus Z on the map's lowest point, where it came from): that point's Z plus the fitted
+        module's focus offset (focus Z - surface Z), so a module fitted after the map was made
+        focuses with its own offset. The map's Z is the machine's own (probe or red dot), so the
+        platform under it is already in it."""
+        offset = module.get("focus_offset")
+        if offset is None:
+            raise ValueError("the %s focus offset is not set: Calibrate tab, Focus offset" % module["name"])
+        base = hm.get("base") or {}
+        if base.get("z") is None:
+            raise ValueError("the height map does not say the Z of its lowest point: make it again")
+        return (float(base["z"]) + float(offset),
+                "lowest point Z%.3f + %s offset %.2f" % (float(base["z"]), module["name"], float(offset)))
+
+    def _surface_map_offset(self, config, hm, module):
+        """Machine minus LightBurn for the map's points: they are where the beam of the module the
+        map was made with stood (the 10W, for a red-dot map). That module's offset if it is known,
+        else the fitted one's."""
+        made = config_module.find_module(config["laser_modules"], hm.get("module") or module["name"])
+        try:
+            return self._beam_offset(config, made or module)
+        except ValueError:
+            return self._beam_offset(config, module)
+
+    @staticmethod
+    def _surface_profile(config):
+        """The laser module's underside for the clearance check. Until it is measured: a flat plate
+        the size of the module's outline at Module gap (module_gap) under the whole of it."""
+        from . import surface
+        return surface.ModuleProfile.plate(float(config["module_gap"]))
+
+    def _surface_stale(self, created):
+        """Why the height map surface mode follows no longer holds, or None. Asked before every
+        move LightBurn sends, so it only reads what the plugin already knows."""
+        hm = self._map or {}
+        if hm.get("created") != created:
+            return "the height map was replaced after surface mode was set: set surface mode again (Surface tab)"
+        if not self._homed:
+            return "the printer reconnected after surface mode was set: home it, make the height map again and set the mode"
+        homed_at = getattr(self, "_homed_at", None)
+        if homed_at is not None and created is not None and homed_at > created:
+            return "the machine was homed after the height map was made: make the map again, then set surface mode"
+        if self._mesh_loaded():
+            return ("the height map was loaded into the printer's bed mesh, which lifts the head as well: press Restore "
+                    "print mesh (Surface tab), then set surface mode again")
+        return None
+
+    def _surface_levelling_off(self):
+        """The printer's bed levelling off (M420 S0), checked: in surface mode the bridge writes every
+        Z from the height map, and a mesh the firmware adds as well would put the head off by it."""
+        try:
+            before = meshload.read_state(self._bridge)["levelling"]
+            self._bridge.run(["M420 S0"], 30.0)
+            after = meshload.read_state(self._bridge)["levelling"]
+        except meshload.MeshError as exception:
+            raise ValueError("%s: surface mode needs bed levelling off and cannot check it" % exception)
+        if after:
+            raise ValueError("the printer kept bed levelling on (M420 S0 did not take): surface mode is not set")
+        if before:
+            self._log_line("Bed levelling switched off (M420 S0) for surface mode: the bridge writes every Z from the "
+                           "height map itself.")
 
     def _door_seen(self, state):
         """The enclosure door changed (or was reported). Open while the purifier runs: stop it
@@ -5033,7 +5178,8 @@ class LaserHeightProbePlugin(
         elif job.get("alarm"):
             closeup = dict(status="skipped", message="The job ended in an alarm, so no close-up.")
         elif job.get("mode") != "flat" or not job.get("box"):
-            closeup = dict(status="skipped", message="Rotary job: close-ups are for flat work only.")
+            closeup = dict(status="skipped", message="%s job: close-ups are for flat work only."
+                           % ("Surface" if job.get("mode") == "surface" else "Rotary"))
         elif self._burns_no_camera(job):
             closeup = dict(status="skipped", message="No camera on the %s, so no close-up." % self._burns_no_camera(job))
         elif self._door_now() != "closed":
