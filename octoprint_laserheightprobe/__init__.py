@@ -4145,10 +4145,19 @@ class LaserHeightProbePlugin(
         except calibration.CalibrationError:
             return None
 
+    def _setting_number(self, key):
+        """A number setting for the page to quote in a sentence: as saved if it is a number, else the default."""
+        try:
+            return config_module.number(key, self._settings.get([key]))
+        except (SettingsError, TypeError):
+            return DEFAULTS[key]
+
     def _bridge_status(self):
         b = self._grbl
+        # the settings the page's sentences quote (the port LightBurn connects to, how long an arm lasts)
+        said = dict(port=self._setting_number("bridge_port"), arm_minutes=self._setting_number("bridge_arm_minutes"))
         if b is None:
-            return dict(enabled=False)
+            return dict(said, enabled=False)
         c = b.context
         left = None
         if c is not None and c.laser_until is not None:
@@ -4157,7 +4166,7 @@ class LaserHeightProbePlugin(
         frame = b.frame() if hasattr(b, "frame") else None
         # alarm: why the bridge latched its alarm (state "Alarm"), or None. LightBurn's Stop, a
         # reconnect or setting the mode clears it; arming does not.
-        return dict(enabled=True, client=self._grbl_client, state=b.state(), alarm=getattr(b, "error", None) or None,
+        return dict(said, enabled=True, client=self._grbl_client, state=b.state(), alarm=getattr(b, "error", None) or None,
                     mode=getattr(c, "mode", None), describe=getattr(c, "describe", None),
                     focus_z=getattr(c, "focus_z", None), dry_run=bool(getattr(c, "dry_run", False)),
                     frame=dict(frame, age_s=int(time.time() - frame["time"])) if frame else None,
@@ -4774,7 +4783,16 @@ class LaserHeightProbePlugin(
             here_square_size=raw.get("here_square_size"),
             here_square_n=raw.get("here_square_n"),
             esp_url=raw.get("esp_url"),
+            # settings and fixed sizes the page's sentences quote, so the page never states a number of its own
+            quoted=self._quoted(),
         )
+
+    def _quoted(self):
+        from . import rotary_gcode
+        left, front, right, back = rotary_gcode.MODULE_REACH
+        return dict(overview=[self._setting_number(k) for k in ("headcam_x", "headcam_y", "headcam_z")],
+                    rotary_head_y_limit=self._setting_number("rotary_head_y_limit"),
+                    module_reach=dict(left=left, right=right, front=front, back=back, margin=rotary_gcode.OBSTACLE_MARGIN))
 
     def _map_summary(self):
         m = self._map

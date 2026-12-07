@@ -118,9 +118,7 @@
     <div class="lhp-card">
       <h5><i class="fas fa-link"></i> LightBurn</h5>
       <p class="lhp-lead" data-bind="text: bridgeText"></p>
-      <p class="muted lhp-small" data-bind="visible: bridge().enabled">
-        LightBurn connects as a GRBL laser over TCP (port 2323). Pick a mode here, then frame and start from LightBurn.
-      </p>
+      <p class="muted lhp-small" data-bind="visible: bridge().enabled, text: bridgeHowText"></p>
     </div>
 
     <!-- flat bed -->
@@ -147,7 +145,7 @@
       <label class="radio lhp-choice">
         <input type="radio" name="lhp_focus" value="bed" data-bind="checked: uiFocusMode">
         On the bed, or on material
-        <input type="number" step="0.1" min="0" class="input-mini" data-bind="value: uiFocusHeight, enable: uiFocusMode() === 'bed'"> mm thick
+        <input type="number" step="0.1" min="0" max="150" class="input-mini" aria-label="Material thickness, mm" data-bind="value: uiFocusHeight, enable: uiFocusMode() === 'bed'"> mm thick
       </label>
       <label class="radio lhp-choice">
         <input type="radio" name="lhp_focus" value="here" data-bind="checked: uiFocusMode, enable: probeConfigured">
@@ -178,7 +176,7 @@
       <p class="lhp-msg" data-bind="text: dotMessage, visible: dotMessage"></p>
       <p class="muted lhp-small">
         <i class="fas fa-shield-alt"></i> <span data-bind="text: obstaclesText"></span>
-        Flat burns stop before the laser module (74 mm left, 40 mm right, 37 mm front and back of the beam) would come down over one.
+        <span data-bind="text: obstacleRuleText"></span>
       </p>
     </div>
     <!-- /ko -->
@@ -225,7 +223,7 @@
         <button class="btn" data-bind="click: function () { bridgePointer(false); }, enable: canProbe() && bridge().pointer"><i class="far fa-circle"></i> Pointer off</button>
       </div>
       <p class="lhp-preview text-warning" data-bind="visible: !uiArmed() && uiArmBlock(), text: uiArmBlock"></p>
-      <p class="muted lhp-small" data-bind="visible: !uiArmed() && !uiArmBlock()">Armed for 30 minutes at most. Opening the door disarms it.</p>
+      <p class="muted lhp-small" data-bind="visible: !uiArmed() && !uiArmBlock(), text: uiArmNote"></p>
       <p class="lhp-msg text-error" data-bind="text: laserMessage, visible: laserMessage"></p>
     </div>
 
@@ -302,15 +300,14 @@
       <p class="muted lhp-small">Drag a box round the work. Yellow: your box. Dashed red: where the module will go. Red: obstacles.</p>
       <!-- /ko -->
       <div class="lhp-actions">
-        <button class="btn" data-bind="click: closeupOverview, enable: canProbe() && printerReady() && !running()"
-                title="The 10W's whole-bed photo from Z290: the image the box is drawn on"><i class="fas fa-image"></i> Overview</button>
+        <button class="btn" data-bind="click: closeupOverview, enable: canProbe() && printerReady() && !running(), attr: {title: overviewTitle}"><i class="fas fa-image"></i> Overview</button>
         <button class="btn btn-primary" data-bind="click: closeupStart, enable: canProbe() && printerReady() && !running() && closeupBox()"><i class="fas fa-search-plus"></i> <span data-bind="text: closeupStartText"></span></button>
         <button class="btn" data-bind="click: closeupPlan, enable: canProbe() && printerReady() && !running() && closeupBox()" title="Show the tiles and the module's sweep, without moving">Plan</button>
         <button class="btn" data-bind="click: closeupClear, enable: canProbe() && !running()">Clear</button>
       </div>
       <div class="lhp-fields">
-        <label>Height of the tallest thing under the dashed area <input type="number" step="0.1" min="0" class="input-mini" data-bind="value: closeupHeight"> mm</label>
-        <label class="muted">Stand-off <input type="number" step="1" min="35" class="input-mini" data-bind="value: closeupStandoff"> mm</label>
+        <label>Height of the tallest thing under the dashed area <input type="number" step="0.1" min="0" max="150" class="input-mini" data-bind="value: closeupHeight"> mm</label>
+        <label class="muted">Stand-off <input type="number" step="1" min="35" max="150" class="input-mini" data-bind="value: closeupStandoff"> mm</label>
         <span class="muted lhp-small" data-bind="text: closeupStandoffHint"></span>
       </div>
       <p class="text-warning lhp-small" data-bind="visible: closeupStandoffBad">
@@ -493,7 +490,7 @@
       <div class="lhp-fields">
         <label>Free end about Y <input type="number" class="input-mini" data-bind="value: rotaryFrom, enable: !running()" title="A guess: where the object's free end is"></label>
         <label>body ends near the chuck about Y <input type="number" class="input-mini" data-bind="value: rotaryTo, enable: !running()" title="A guess: where the full diameter stops before the shoulder or neck"></label>
-        <label>never past Y <input type="number" class="input-mini" placeholder="body" data-bind="value: rotaryChuckLimit, enable: !running()" title="Blank: the rotary body (the head never passes Y293.4). Objects can sit over the chuck."></label>
+        <label>never past Y <input type="number" class="input-mini" placeholder="body" data-bind="value: rotaryChuckLimit, enable: !running(), attr: {title: rotaryLimitTitle}"></label>
         <label>known diameter <input type="number" step="any" class="input-mini" data-bind="value: rotaryKnown, enable: !running()" title="Only to calibrate the housing reference on an object you have calipered"> mm</label>
       </div>
       <div class="lhp-actions">
@@ -816,7 +813,7 @@
           Its thickness: <input type="number" class="input-mini" step="0.05" min="0" max="10" data-bind="value: closeupCalibPaper, enable: !running()"> mm (paper 0.1).</li>
         <li><label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibClear">
           The bed holds nothing but the board (or the crosses' paper): the head goes down to
-          <span data-bind="text: closeupCalibLarge() ? 'Z80 for the large board or the two sheets' : 'Z40'"></span>.</label>
+          <span data-bind="text: closeupCalibLowestText"></span>.</label>
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('board'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the board (<span data-bind="text: closeupCalibLarge() ? '63 photos, about 10 min' : 'about 25 min'"></span>)</button>
           <button class="btn btn-small" data-bind="click: closeupCalibSolve, enable: canProbe() && !running() && closeupCalibInfo().board">Solve the lens</button>
           <div class="muted lhp-small" data-bind="text: closeupCalibPhotosText"></div>

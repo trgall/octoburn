@@ -49,7 +49,7 @@ has a crosshair pointer instead, and its focus comes from a probe touch and a fo
 - **Safety.** The laser fires only when the module is seated, the door is shut and you have armed
   it. These guard an attended burn. They are not a reason to walk away from one.
 
-LightBurn talks to OctoBurn as if it were a GRBL laser on the network (port 2323). OctoPrint
+LightBurn talks to OctoBurn as if it were a GRBL laser on the network (port 2323 unless you change the TCP port setting; the Burn pane shows it). OctoPrint
 keeps the USB link to the printer, so you can still jog, watch and stop from OctoPrint.
 
 ## 2. The tab at a glance
@@ -131,7 +131,7 @@ stops a burn and what to do about it. When every line is green, you can burn.
 
    ![Armed: the red safety bar with Disarm](img/ui_burn_armed.png)
 
-   Arming lasts 30 minutes at most. Opening the door disarms it at once, and so does LightBurn
+   Arming lasts 30 minutes at most (the Arm time setting; the pane shows what it is set to). Opening the door disarms it at once, and so does LightBurn
    disconnecting: if LightBurn drops its connection or you switch its device, arm again.
 7. **Press Start in LightBurn.** Watch it in LightBurn or OctoPrint. Disarm when you are done,
    or let it time out.
@@ -382,7 +382,7 @@ Stay with every burn. Wear goggles rated for your module's wavelength (450 nm fo
 1064 nm for the 2W infrared), and keep an extinguisher within reach. The checks below catch
 mistakes. They do not replace you.
 
-- The laser fires only when you have **armed** it. Arming takes two clicks and lasts 30 minutes at most.
+- The laser fires only when you have **armed** it. Arming takes two clicks and lasts 30 minutes at most (the Arm time setting).
 - **Door open: no firing.** Opening the door disarms an armed laser and stops the purifier. A
   LightBurn job in progress is stopped and ends in an alarm, as it does when you press Disarm
   ([section 3](#3-a-flat-burn-start-to-finish), step 6).

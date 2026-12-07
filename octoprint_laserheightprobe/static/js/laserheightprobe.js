@@ -885,6 +885,7 @@ $(function () {
                     self.error(data.error ? "Failed: " + data.error : "");
                     self.settingsError(data.settings_error || "");
                     self.espUrl(data.esp_url || "");
+                    put(self.quoted, data.quoted || {});
                     self.probeConfigured(!!String(data.esp_url || "").trim());
                     if (!self.running()) self.pointsText(data.points || "");
                     self.modules(data.modules || []);
@@ -1685,6 +1686,41 @@ $(function () {
             return "Flat mode: the laser is in focus with the head at Z" + parseFloat(m[1]).toFixed(2) + " (" + m[2] + "). " +
                 "LightBurn's X 0, Y 0 is the machine's X " + parseFloat(m[3]) + ", Y " + parseFloat(m[4]) +
                 ", and LightBurn can reach X " + m[5] + " to " + m[6] + " and Y " + m[7] + " to " + m[8] + " mm." + (sentence(m[9]) ? " " + sentence(m[9]) : "");
+        });
+        // Sentences that quote a setting take it from the status, never from a number written here:
+        // the port, how long an arm lasts, where the overview is taken, the rotary body's limit.
+        self.quoted = ko.observable({});
+        function quote(value, otherwise) { return value === undefined || value === null ? otherwise : value; }
+        self.bridgeHowText = ko.pureComputed(function () {
+            return "LightBurn connects as a GRBL laser over TCP (port " + quote((self.bridge() || {}).port, "set in the settings") +
+                "). Pick a mode here, then frame and start from LightBurn.";
+        });
+        self.uiArmNote = ko.pureComputed(function () {
+            var minutes = (self.bridge() || {}).arm_minutes;
+            return "Armed for " + (minutes ? minutes + (minutes === 1 ? " minute" : " minutes") : "the Arm time in the settings") +
+                " at most. Opening the door disarms it.";
+        });
+        self.overviewTitle = ko.pureComputed(function () {
+            var at = (self.quoted() || {}).overview;
+            return "The 10W's whole-bed photo" + (at ? " from X" + at[0] + " Y" + at[1] + " Z" + at[2] : "") +
+                ": the image the box is drawn on";
+        });
+        self.rotaryLimitTitle = ko.pureComputed(function () {
+            var y = (self.quoted() || {}).rotary_head_y_limit;
+            return "Blank: the rotary body" + (y ? " (the head never passes Y" + y + ")" : "") + ". Objects can sit over the chuck.";
+        });
+        self.obstacleRuleText = ko.pureComputed(function () {
+            var r = (self.quoted() || {}).module_reach;
+            if (!r) return "Flat burns stop before the laser module would come down over one.";
+            return "Flat burns stop before the laser module would come down over one. The module is taken to reach " + r.left +
+                " mm left, " + r.right + " mm right, " + r.front + " mm in front and " + r.back + " mm behind the beam (the bare 10W), plus " +
+                r.margin + " mm. A nozzle or hose that sticks out further is not counted: mark a bigger box round the object.";
+        });
+        // the lowest the head goes for the calibration photos: the board's own lowest height, on top of what is on the bed
+        self.closeupCalibLowestText = ko.pureComputed(function () {
+            var p = self.uiPlatform();
+            return "Z" + ((self.closeupCalibLarge() ? 80 : 40) + p) + (self.closeupCalibLarge() ? " for the large board or the two sheets" : "") +
+                (p ? " (with the " + p + " mm that is on the bed)" : "");
         });
         self.bridgeText = ko.pureComputed(function () {
             var b = self.bridge() || {};
