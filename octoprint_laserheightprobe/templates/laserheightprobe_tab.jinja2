@@ -172,7 +172,7 @@
         <button class="btn btn-primary" data-bind="click: function () { uiFlatStart(false); }, enable: canProbe() && printerReady() && !running() && !dotBusy() && !uiFocusPreview().bad"><i class="fas fa-play"></i> <span data-bind="text: bridge().mode === 'flat' ? 'Apply this focus' : 'Flat mode'"></span></button>
         <button class="btn" data-bind="click: function () { uiFlatStart(true); }, enable: canProbe() && printerReady() && !running() && !dotBusy() && !uiFocusPreview().bad && uiFocusMode() !== 'dot'"
                 title="The whole job runs with every burn at power 0: watch it trace"><i class="fas fa-eye"></i> Dry run</button>
-        <button class="btn" data-bind="click: function () { bridgeMode('off'); }, enable: canProbe() && bridge().mode" title="LightBurn can no longer move the head; the automatic mode waits until you pick a mode again"><i class="fas fa-stop"></i> Off</button>
+        <button class="btn" data-bind="click: function () { bridgeMode('off'); }, enable: canProbe() && bridge().mode" title="LightBurn can no longer move the head. Nothing sets a mode by itself until you pick one again, also after OctoPrint restarts"><i class="fas fa-stop"></i> Off</button>
       </div>
       <p class="lhp-describe" data-bind="visible: bridge().mode, text: bridgeDescribeText"></p>
       <p class="lhp-msg" data-bind="text: dotMessage, visible: dotMessage"></p>
@@ -203,7 +203,7 @@
       <div class="lhp-actions">
         <button class="btn btn-primary" data-bind="click: function () { bridgeMode('rotary'); }, enable: canProbe() && printerReady() && !running()"><i class="fas fa-play"></i> Rotary mode</button>
         <button class="btn" data-bind="click: function () { bridgeMode('rotary', {dry_run: true}); }, enable: canProbe() && printerReady() && !running()" title="Every burn goes out at power 0"><i class="fas fa-eye"></i> Dry run</button>
-        <button class="btn" data-bind="click: function () { bridgeMode('off'); }, enable: canProbe() && bridge().mode" title="LightBurn can no longer move the head; the automatic mode waits until you pick a mode again"><i class="fas fa-stop"></i> Off</button>
+        <button class="btn" data-bind="click: function () { bridgeMode('off'); }, enable: canProbe() && bridge().mode" title="LightBurn can no longer move the head. Nothing sets a mode by itself until you pick one again, also after OctoPrint restarts"><i class="fas fa-stop"></i> Off</button>
       </div>
       <p class="lhp-describe" data-bind="visible: bridge().mode, text: bridgeDescribeText"></p>
     </div>

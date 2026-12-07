@@ -1015,7 +1015,8 @@ class LaserHeightProbePlugin(
             if not self._settings.get_boolean(["auto_mode"]):
                 add("mode", "bad", "No mode set: press %s mode." % ("Rotary" if d.get("rotary") else "Flat"))
             elif getattr(self, "_auto_paused", False):
-                add("mode", "bad", "LightBurn's moves are off (you pressed Off): press %s mode to carry on."
+                add("mode", "bad", "Off was pressed: pick a mode (press %s mode) before LightBurn can move the head. "
+                                   "Nothing sets it by itself until then, also after OctoPrint restarts."
                     % ("Rotary" if d.get("rotary") else "Flat"))
             elif home_note and self._homed:
                 add("mode", "info", home_note)               # a work origin, about to be cleared
@@ -1104,6 +1105,24 @@ class LaserHeightProbePlugin(
     UI_OPTIONS = ("focus_after_frame", "auto_mode")
     AUTO_MODE_RETRY_S = 60.0
 
+    @property
+    def _auto_paused(self):
+        """Off was pressed: nothing sets a mode (or homes) by itself until the user picks a mode.
+        Kept in the settings (auto_mode_paused), which OctoPrint writes to disk in one step, so it
+        is still so after OctoPrint restarts. Off must stay off: the automatic mode never arms,
+        but it does put the head under LightBurn's control at a focus height."""
+        try:
+            return bool(self._settings.get_boolean(["auto_mode_paused"]))
+        except Exception:                                    # noqa: BLE001 - before the settings exist
+            return False
+
+    @_auto_paused.setter
+    def _auto_paused(self, value):
+        if bool(value) == self._auto_paused:
+            return
+        self._settings.set(["auto_mode_paused"], bool(value))
+        self._settings.save()
+
     def _auto_mode_step(self):
         """No mode, nothing running: set the mode from what is fitted. Rotary plugged in: rotary
         mode on the stored measurement (if it is current). No rotary: flat, focused on the bed
@@ -1163,7 +1182,7 @@ class LaserHeightProbePlugin(
         """What stops the head homing by itself just now, in words for the status, or None."""
         b = self._grbl
         if getattr(self, "_auto_paused", False):
-            return "you pressed Off"
+            return "Off was pressed (pick a mode first)"
         if b is None:
             return "the LightBurn bridge is off"
         if b.context is not None:

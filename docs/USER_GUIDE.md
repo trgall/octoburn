@@ -96,7 +96,8 @@ stops a burn and what to do about it. When every line is green, you can burn.
    - rotary plugged in: **rotary mode** (see [section 6](#6-the-rotary)).
 
    The Mode step says "set automatically" and why. Pressing **Off** stops LightBurn moving the
-   head and pauses the automatic choice until you pick a mode again.
+   head and pauses the automatic choice until you pick a mode again. Off is kept: after OctoPrint
+   restarts, nothing sets a mode (or homes) by itself until you press a mode button.
 3. **Say what is on the bed** (the top of step 1 on the Burn pane). OctoBurn knows the height of
    the bare laser platform, and takes the bed to be bare unless you say otherwise. If the
    3D-printing bed, a spoil board or a jig stays on the platform, pick **Something _n_ mm tall

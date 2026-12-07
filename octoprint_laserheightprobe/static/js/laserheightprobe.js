@@ -1782,7 +1782,7 @@ $(function () {
         self.uiAutoNote = ko.pureComputed(function () {
             var a = self.uiAutoMode() || {}, b = self.bridge() || {};
             if (!a.enabled) return "";
-            if (a.paused) return "(automatic: paused by Off)";
+            if (a.paused) return "(automatic: off until you pick a mode, also after a restart)";
             return self.rotaryOn() ? "(set automatically: the rotary is plugged in)" : "(set automatically: no rotary)";
         });
         self.uiSetAutoFrame = function () {

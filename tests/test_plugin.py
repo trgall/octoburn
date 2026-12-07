@@ -1704,9 +1704,38 @@ def test_the_mode_sets_itself_from_whether_the_rotary_is_plugged_in(module, tmp_
     # Off pauses it until a mode is picked again
     p._api_bridge_mode(dict(mode="off"))
     assert p._auto_mode_step() is None and p._grbl.context is None
-    assert any("pressed Off" in c["text"] for c in p._status()["ready"])
+    assert any("Off was pressed: pick a mode" in c["text"] for c in p._status()["ready"])
     p._api_bridge_mode(dict(mode="flat", height=0))
     assert not p._auto_paused and p._settings.values["flat_focus_height"] == 0.0
+
+
+def test_off_is_still_off_after_octoprint_restarts(module, tmp_path):
+    # 2026-12-07: Off was kept in memory only, so after a restart the plugin set Flat mode again by
+    # itself, at the bare bed's focus, with whatever had been put on the bed since
+    saved = {}
+    for restart in (False, True):
+        p = _auto_home_plugin(module, tmp_path)             # connected and detected, auto_home on, not homed
+        p._settings.values.update(saved)                     # what OctoPrint wrote to config.yaml before it stopped
+        saves = p._settings.saves
+        if not restart:
+            _home_sent(p)
+            assert p._auto_mode_step() is not None and p._grbl.context.mode == "flat"
+            p._api_bridge_mode(dict(mode="off"))
+            assert p._settings.values["auto_mode_paused"] is True and p._settings.saves == saves + 1   # written at once
+            saved = dict(p._settings.values)
+            continue
+        # the restart: a new plugin object, nothing in memory, the printer connects and is homed
+        assert p._auto_home_step() is None and _homes(p) == []        # it does not home by itself either
+        _home_sent(p)
+        assert p._auto_mode_step() is None and p._grbl.context is None
+        assert any(c["key"] == "mode" and c["level"] == "bad" and c["text"].startswith("Off was pressed: pick a mode")
+                   for c in p._status()["ready"])
+        assert p._status()["auto_mode"]["paused"] is True
+        # an automatic try never clears it; the user picking a mode does, and that is kept too
+        p._api_bridge_mode(dict(mode="flat", height=0))
+        assert p._settings.values["auto_mode_paused"] is False and p._grbl.context.mode == "flat"
+        p._bridge_disarm("a test")
+        assert p._auto_mode_step() is not None                        # automatic again
 
 
 def test_with_the_rotary_plugged_in_the_mode_is_rotary_or_says_why_not(module, tmp_path):

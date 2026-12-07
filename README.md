@@ -62,8 +62,8 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
   on it: the print bed, a spoil board, a jig; the focus and every clearance are then counted from
   its top), then pick the focus, on the bed or on material of a given thickness, from Probe here, the
   last LightBurn Frame or the red dot. The mode sets itself (setting `auto_mode`): flat with no
-  rotary, rotary when the rotary is plugged in and its measurement is current. Setting
-  `auto_mode` to Off pauses this until a mode is picked. With `auto_home` on (off by default) the head also homes by
+  rotary, rotary when the rotary is plugged in and its measurement is current. Pressing
+  **Off** pauses this until a mode is picked, and stays so across an OctoPrint restart. With `auto_home` on (off by default) the head also homes by
   itself (G28: Z up, then X and Y) after OctoPrint connects, and once more to clear a work origin that stops the mode
   being set: only with the door not open, the rotary unplugged and nothing running. A dry run is one click. Then arm the laser. Arm is a two-step click, and when it
   cannot arm the button says why: no mode, door open, laser not seated or printer busy.
