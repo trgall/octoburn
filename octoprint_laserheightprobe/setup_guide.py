@@ -197,21 +197,21 @@ def _bed_focus(f):
     bed, offset, name = f.get("flat_bed_z"), f.get("focus_offset"), f.get("module_name") or "laser module"
     platform = f.get("platform_height") or 0.0
     fitted = (" Something %s mm tall is set as fitted on the platform: focus is measured from its top." % _mm(platform)
-              if platform else " Nothing is set as fitted on the bare platform (Settings > OctoBurn > What is on the "
-                               "bed).")
+              if platform else " Nothing is set as fitted on the bare platform (Burn tab, Focus, "
+                               "What is on the bed).")
     if bed is None:
         if f.get("probe"):
             how = ("With the probe board, Probe here on the bare bed and press Use last result as bed; without it, "
-                   "type it in Settings > OctoBurn > Bed height.")
+                   "type it in Settings > OctoBurn > The bed and the laser module > Bed height.")
         else:
-            how = ("Type it in Settings > OctoBurn > Bed height: the Z at which the laser is in focus on the bare bed, "
+            how = ("Type it in Settings > OctoBurn > The bed and the laser module > Bed height: the Z at which the laser is in focus on the bare bed, "
                    "less the module's focus offset.")
         return _step(f, "bed_focus", "minimum", title, "todo", why, "The bed height is not set. " + how,
                      go=_go_settings("lhp-set-flat_bed_z", "Bed height"), needs=("machine",), ready=("mode",))
     if offset is None:
         return _step(f, "bed_focus", "minimum", title, "todo", why,
                      "The bed height is Z %s, but the %s's focus offset is not set: type it in Settings > OctoBurn > "
-                     "Modules, or measure it on the Calibrate tab (Focus offset)." % (_mm(bed), name),
+                     "The bed and the laser module > Modules, or measure it on the Calibrate tab (Focus offset)." % (_mm(bed), name),
                      go=_go_settings("lhp-set-laser_modules", "Modules"), needs=("machine",), ready=("mode",))
     focus = float(bed) + float(offset) + float(platform)
     return _step(f, "bed_focus", "minimum", title, "done", why,
@@ -321,7 +321,7 @@ def _camera(f):
                      go=_go_tab("camera", "lhp-go-camera", "Camera tab, Close-up camera"), needs=("machine",))
     if not f.get("touchscreen"):
         return _step(f, "camera", "medium", title, "todo", why,
-                     "No touchscreen address: type it in Settings > OctoBurn > Touchscreen address (the camera's "
+                     "No touchscreen address: type it in Settings > OctoBurn > Head camera and close-ups (10W) > Touchscreen address (the camera's "
                      "photos come through the touchscreen).",
                      go=_go_settings("lhp-set-headcam_url", "Touchscreen address"), needs=("machine",))
     go = _go_tab("camera", "lhp-go-camera", "Camera tab, Close-up camera")

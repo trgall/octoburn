@@ -51,7 +51,7 @@ def test_a_fresh_install_has_every_minimum_step_to_do_and_the_safety_kit_comes_f
 def test_an_owner_without_the_probe_board_is_told_to_type_the_bed_height_in_the_settings():
     step = by_id(done_facts(flat_bed_z=None, probe=False))["bed_focus"]
     assert step["state"] == "todo"
-    assert "Settings > OctoBurn > Bed height" in step["detail"] and "Probe here" not in step["detail"]
+    assert "Settings > OctoBurn > The bed and the laser module > Bed height" in step["detail"] and "Probe here" not in step["detail"]
     assert step["go"]["settings"] == "lhp-set-flat_bed_z"
     with_probe = by_id(done_facts(flat_bed_z=None, probe=True))["bed_focus"]
     assert "Use last result as bed" in with_probe["detail"] and "Bed height" in with_probe["detail"]
