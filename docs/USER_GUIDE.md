@@ -7,7 +7,7 @@ laser: flat burns, the rotary, the camera, height maps and head swaps. The [READ
 every setting, the maths and the history. This guide covers how to do things.
 
 The screenshots are of the plugin's real interface, fed with a saved status. The rotary ones,
-the Calibrate pane, the sheet markers and the Printing pane are from a live machine. OctoBurn is an unofficial OctoPrint plugin. It is not affiliated with or
+the sheet markers and the camera calibration result are from a live machine. OctoBurn is an unofficial OctoPrint plugin. It is not affiliated with or
 endorsed by Snapmaker or OctoPrint. The logo is adapted from the OctoPrint logo. See
 [NOTICE](../NOTICE).
 
@@ -169,7 +169,7 @@ stops a burn and what to do about it. When every line is green, you can burn.
 
 > **Not yet proven on the machine.** The two Frame focus options and the automatic close-up after
 > a flat burn pass their tests but have not yet run on a real burn. Check them on scrap first.
-> (Flat mode set by itself has since run real burns.)
+> Flat mode itself has run real burns on one machine.
 
 **Dry run**, next to the mode button, runs the whole job with the laser held at zero power. Use it
 to watch the moves, the hops and the focus before you burn something precious.

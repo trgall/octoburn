@@ -181,10 +181,10 @@ The close-up camera, camera calibration, sheet markers and the red dot also need
 `opencv-python-headless` in OctoPrint's Python (`pip install "./octoburn[closeup]"`, or
 `pip install numpy opencv-python-headless`). Everything else runs without them.
 
-A build of this fork says which one it is: the foot of the OctoBurn tab reads "OctoBurn fork build
-2026.12.07.1" (the day the build was cut and a counter within that day), the status
+A build of this fork says which one it is: the foot of the OctoBurn tab reads, for example, "OctoBurn fork build
+2026.12.07.2" (the day the build was cut and a counter within that day), the status
 (`GET /api/plugin/laserheightprobe`) carries the same string as `build`, and OctoPrint's plugin
-list shows the version as `0.1.0+fork.20261207.1`. The original project's builds are a plain
+list shows the version as `0.1.0+fork.20261207.2`. The original project's builds are a plain
 `0.1.0` and have no such line.
 
 ## The setup
@@ -244,9 +244,8 @@ OctoPrint's layout ever moves the jog panel, the panel appears in the sidebar in
 4. Press **Probe here**. The plugin:
    1. sends `M5` and reads the position (M114), so the start Z is wherever you left the head;
    2. resets the probe and proves the pin with touch mode: up (output HIGH) after the reset,
-      down (output LOW) after the deploy (setting `verify_pin`, on by default; it has a field on
-      the settings page, "Check the pin before the first touch of every point", only in builds
-      with the reworked settings page). Then it
+      down (output LOW) after the deploy ("Check the pin before the first touch of every point"
+      under Advanced in the settings, on by default). Then it
       checks the pin came out clear. If the pin touched something on the way out, or cannot
       deploy, it resets the probe and says "raise Z a little and retry";
    3. steps down: 0.5 mm steps, then 0.1, then 0.02, re-arming the pin between stages, at most
