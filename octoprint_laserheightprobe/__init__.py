@@ -13,6 +13,9 @@ Python, so the tests run whole jobs against a simulated printer and probe.
 The laser module stays plugged in while the probe sits in its bay, so the firmware stays in
 laser mode. Nothing here may send a laser, fan or heater command; routine.py lists the only
 G-code the plugin sends, and a test checks it.
+
+One exception, for 3D printing: with the print head fitted, a print that is paused for a filament
+change (filament.py) has its nozzle target lowered and put back, never above what the job had set.
 """
 from __future__ import absolute_import
 
@@ -37,6 +40,7 @@ from . import linkguard
 from . import calibration, gcode, grbl_bridge, headcam, heightmap, meshload, results, settings as config_module
 from . import bedcam, camera_model, closeup_plan, lightburn_camera
 from . import air as air_mod, purifier as purifier_mod, redot
+from . import filament as filament_mod
 from .closeup_job import CloseupJob
 from .closeup_libs import CloseupError, versions as closeup_versions
 from .esp import EspError, EspProbe
@@ -394,7 +398,8 @@ class LaserHeightProbePlugin(
         try:
             # safe_z and z_floor may still be unset here; every job requires them.
             routine_config(merged, require_heights=False)
-        except SettingsError as exception:
+            self._fil().check_settings(merged)             # filament: ranges, park position, polarity
+        except (SettingsError, filament_mod.FilamentError) as exception:   # filament: its refusals too
             self._logger.warning("refused a settings save: %s", exception)
             raise ValueError(str(exception))
         octoprint.plugin.SettingsPlugin.on_settings_save(self, data)
@@ -480,6 +485,7 @@ class LaserHeightProbePlugin(
         self._frame_watching = True
         threading.Thread(target=self._frame_watch, name="laserheightprobe-frame", daemon=True).start()
         self._link_start()
+        self._filament_start()                             # filament: the run-out monitor's clock
         self._logger.info("laser height probe ready")
 
     SHUTDOWN_FLUSH_S = 4.0                    # how long a shutdown waits for the printer to take the beam-off lines
@@ -493,6 +499,7 @@ class LaserHeightProbePlugin(
         host cannot be covered from here."""
         self._frame_watching = False
         sent = self._shutdown_step("the beam", self._shutdown_beam_off)
+        sent = self._shutdown_step("the filament pause", lambda: self._fil().shutdown()) or sent   # filament: nozzle to standby
         self._shutdown_step("the probe job", lambda: self._stop_job("OctoPrint is shutting down"))
         if sent:
             self._shutdown_step("waiting for the printer", self._shutdown_flush)
@@ -543,6 +550,7 @@ class LaserHeightProbePlugin(
         waiter.join(self.SHUTDOWN_FLUSH_S + 0.5)             # the bridge's own lock may be held by a routine
 
     def on_event(self, event, payload):
+        self._filament_quietly("on_event", event, payload)   # filament: job start, resume, cancel, disconnect
         if event in (getattr(Events, "CONNECTED", "Connected"), getattr(Events, "DISCONNECTED", "Disconnected"),
                      getattr(Events, "ERROR", "Error")):
             self._homed = False                   # a reconnect may follow a power cycle: position unknown
@@ -587,6 +595,7 @@ class LaserHeightProbePlugin(
         return None
 
     def gcode_sent(self, comm_instance, phase, cmd, cmd_type, gcode_, *args, **kwargs):
+        self._filament_quietly("on_sent", cmd)             # filament: the job's modes, feed rate and targets
         link = getattr(self, "_link", None)
         if link is not None and cmd:
             link.sent(cmd)
@@ -3955,6 +3964,7 @@ class LaserHeightProbePlugin(
                                  if pointer.get("until") else None) if pointer else None)
 
     def gcode_received(self, comm_instance, line, *args, **kwargs):
+        self._filament_quietly("on_received", line)        # filament: sensor lines (M119, or pushed by the firmware)
         door = gcode.door_event(line) if line else None
         if door is not None:
             self._door_seen(door)
@@ -4031,6 +4041,9 @@ class LaserHeightProbePlugin(
         laser jobs never heat, and a 3D print would drive the laser head round the bed.
         Also where a waiting purifier gear change goes: straight after a laser-off line, tagged
         so the sent hook keeps it out of the bridge's count."""
+        held = self._filament_quietly("on_queuing", cmd, gcode_, kwargs.get("tags"))   # filament: a job's M600 / M25 / M76
+        if held is not None:
+            return held
         if self._air is not None and gcode_ not in self.HEATERS:
             extra = self._air.queuing(cmd)
             if extra:
@@ -4445,6 +4458,102 @@ class LaserHeightProbePlugin(
             return flask.abort(404)
         return flask.Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
+    # =====================================================================================
+    # -- 3D printing: filament run-out (filament.py) ---------------------------------------
+    #
+    # Everything for the filament feature in this file is in this block, except the import and ten
+    # marked lines ("filament:"): two in on_settings_save, one each in on_after_startup, on_shutdown,
+    # on_event, the received / queuing / sent hooks, _status_light and __plugin_load__.
+    #
+    # Off by default (filament_monitor). With the print head fitted (M1006 "3DP") and a job
+    # printing, the sensor is read (M119 every filament_poll_s, or the patched firmware's pushed
+    # lines). A run-out, an M600 in the job or the card's Change filament pauses the print through
+    # OctoPrint, then retracts, lifts and parks. OctoPrint asks every plugin for lines to add to its
+    # "beforePrintResumed" script (the octoprint.comm.protocol.scripts hook, gcode_script below):
+    # that is where the way back is handed over, so it runs before the job's next line whichever
+    # Resume was pressed. The card's Resume checks the sensor and the head's position first.
+
+    COMMAND_PERMISSIONS = dict(COMMAND_PERMISSIONS, filament_change="PROBE", filament_unload="PROBE",
+                               filament_load="PROBE", filament_purge="PROBE", filament_resume="PROBE",
+                               filament_learn="PROBE", filament_time_polls="PROBE", filament_read="PROBE",
+                               filament_settings="PROBE")
+
+    _filament_guard = threading.Lock()
+
+    def _fil(self):
+        """The filament controller (filament.Controller), made on first use: once, whichever
+        thread asks first (a serial hook can run before on_after_startup)."""
+        controller = getattr(self, "_filament", None)
+        if controller is None:
+            with self._filament_guard:
+                controller = getattr(self, "_filament", None)
+                if controller is None:
+                    controller = self._filament = filament_mod.Controller(self)
+        return controller
+
+    def _filament_quietly(self, what, *args):
+        """A hook's call into the filament controller: a fault there never reaches the serial threads."""
+        try:
+            return getattr(self._fil(), what)(*args)
+        except Exception:                                    # noqa: BLE001
+            self._logger.exception("filament: %s", what)
+            return None
+
+    def _filament_start(self):
+        self._fil()
+        threading.Thread(target=self._filament_loop, name="laserheightprobe-filament", daemon=True).start()
+
+    def _filament_loop(self):
+        """Once a second, in a thread of its own: is an M119 due, has a poll gone unanswered, is it
+        time for the nozzle's standby. Sends nothing unless a job is printing with the print head
+        fitted and the monitor on, or a print waits here for a filament change."""
+        while getattr(self, "_frame_watching", True):
+            time.sleep(1.0)
+            try:
+                if self._printer.is_operational():
+                    self._fil().tick()
+            except Exception:                                # noqa: BLE001
+                self._logger.exception("filament: the monitor's clock")
+
+    def gcode_script(self, comm_instance, script_type, script_name, *args, **kwargs):
+        """octoprint.comm.protocol.scripts: (prefix, postfix) for OctoPrint's GCODE scripts. Only
+        "beforePrintResumed" while a print is held for a filament change gets anything: the way back,
+        as the postfix, so it also follows whatever the user's own resume script does."""
+        return self._filament_quietly("on_script", script_type, script_name)
+
+    def _api_filament_change(self, data):
+        return self._fil().change()
+
+    def _api_filament_unload(self, data):
+        return self._fil().move_filament("unload")
+
+    def _api_filament_load(self, data):
+        return self._fil().move_filament("load")
+
+    def _api_filament_purge(self, data):
+        return self._fil().move_filament("purge")
+
+    def _api_filament_resume(self, data):
+        return self._fil().resume(override_empty=data.get("override_empty") is True,
+                                  moved_ok=data.get("moved_ok") is True)
+
+    def _api_filament_learn(self, data):
+        return self._fil().learn()
+
+    def _api_filament_time_polls(self, data):
+        return self._fil().time_polls(data.get("count", filament_mod.TIMING_POLLS))
+
+    def _api_filament_read(self, data):
+        return self._fil().read()
+
+    def _api_filament_settings(self, data):
+        values = data.get("values")
+        if not isinstance(values, dict):
+            raise ValueError("values is missing")
+        return self._fil().save_settings(dict(values, lengths_measured=data.get("lengths_measured") is True))
+
+    # -- end of the filament block -----------------------------------------------------------
+
     # -- the API ----------------------------------------------------------
 
     def is_api_protected(self):
@@ -4512,6 +4621,7 @@ class LaserHeightProbePlugin(
             bridge=self._bridge_status(),
             detected=self._detected,
             height_map=self._map_summary(),
+            filament=self._filament_quietly("status"),       # filament: the Filament card
             mesh=dict(loaded=bool(self._mesh), at=(self._mesh or {}).get("loaded_at"),
                       toolhead=((self._mesh or {}).get("backup") or {}).get("toolhead"),
                       warning=self._mesh_warning),
@@ -5556,6 +5666,8 @@ def __plugin_load__():
             __plugin_implementation__.gcode_sending,
         "octoprint.comm.protocol.gcode.sent":
             __plugin_implementation__.gcode_sent,
+        "octoprint.comm.protocol.scripts":                  # filament: the way back, before a resumed job's next line
+            __plugin_implementation__.gcode_script,
         "octoprint.access.permissions":
             __plugin_implementation__.get_additional_permissions,
         "octoprint.server.http.routes":

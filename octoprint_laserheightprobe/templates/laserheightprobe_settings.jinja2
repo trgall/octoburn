@@ -2,7 +2,9 @@
   <div class="alert">
     Every value here ends up in a move or decides when the head stops going down. The plugin
     checks each value when you save and again before each job. It never sends laser, fan or
-    heater commands.
+    heater commands, with one exception for 3D printing: while a print is paused for a filament
+    change (the Filament card on the tab's Printing pane, which also holds its settings), the nozzle
+    is cooled to a standby temperature and reheated, never above what the job itself had set.
   </div>
 
   <h4>Probe device</h4>
