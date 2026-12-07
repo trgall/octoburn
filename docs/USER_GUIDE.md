@@ -23,6 +23,7 @@ endorsed by Snapmaker or OctoPrint. The logo is adapted from the OctoPrint logo.
 8. [What keeps you safe](#8-what-keeps-you-safe)
 9. [LightBurn setup and keeping it in sync](#9-lightburn-setup-and-keeping-it-in-sync)
 10. [When something goes wrong](#10-when-something-goes-wrong)
+11. [3D printing: filament](#11-3d-printing-filament)
 
 ## 1. The idea
 
@@ -77,7 +78,8 @@ and the OctoBurn panel in the **Control** tab both say "LASER ARMED" with the ti
 **Disarm** button, or "Laser safe", with the door's state and any alarm.
 - **Panes.** **Burn** is the one you use every day. The others depend on what is fitted:
   - flat bed: **Camera**, **Surface**, **Probe**, **Calibrate**;
-  - rotary plugged in: **Rotary** and **Calibrate**.
+  - rotary plugged in: **Rotary** and **Calibrate**;
+  - with any head, the 3D printing head too: **Printing** ([section 11](#11-3d-printing-filament)).
 - **Activity log.** The drawer at the bottom lists every move, measurement and refusal, with times.
 
 The **Ready to burn** card at the top of Burn is a checklist. Each line says what is fine, or what
@@ -283,7 +285,8 @@ The tab knows which head is fitted and changes with it.
 
 - **Laser fitted.** ThermalRunaway must be off. With the laser on, the bed sensor reads about
   -14 C, which would stop the printer. If ThermalRunaway is on, a bar offers **Set up for the laser**.
-- **3D printing head fitted.** The laser tools hide. If the laser height map is still loaded or
+- **3D printing head fitted.** The laser tools hide; the **Printing** pane stays
+  ([section 11](#11-3d-printing-filament)). If the laser height map is still loaded or
   ThermalRunaway is off, a red card says **Not ready to 3D print** and **Get ready to 3D print**
   fixes both. Heating is refused until it is done.
 
@@ -392,3 +395,80 @@ you add `--apply`. `--apply` needs LightBurn closed and backs up `prefs.ini` fir
 | Anything else | Open the Activity log at the bottom of the tab. It says what happened and why. |
 
 ![A failed job says where and why](img/ui_failed.png)
+
+## 11. 3D printing: filament
+
+Not yet tried on a machine: written and tested against a simulated printer, with the laser fitted.
+It is off until you switch it on.
+
+**What it is for.** The printer pauses on a filament run-out only for jobs started at its
+touchscreen. A print sent from OctoPrint carries on with no filament. On the **Printing** pane,
+the **Filament** card can watch the print head's sensor during an OctoPrint print and, when the
+filament ends, pause the print, retract, lift, park the head and wait for you.
+
+### Before you switch it on
+
+With the 3D printing head fitted, measure three things. The card lists them and ticks each off.
+
+1. **Which word means "empty".** Load filament, then press **Filament is loaded now**. The monitor
+   cannot be switched on before this. **Read the sensor now** shows what the sensor says at any
+   time: pull the filament out and press it again to see the word change.
+2. **What a reading costs.** Press **Time 20 readings** while nothing prints. Then run a short test
+   print with the monitor on and watch and listen for stutter. If there is any, raise "Read the
+   sensor every" under Settings.
+3. **How long the filament path is.** Measure from the sensor to the drive gear and from the drive
+   gear to the nozzle (marked filament or a ruler). Type the load and unload lengths under
+   Settings, tick "I have measured" and save. Load and Unload stay off until then.
+
+Also jog the head to the park position (Settings, X0 Y0 to start with) once by hand, door shut,
+and see that nothing is in the way. Then press **Switch the monitor on**.
+
+If OctoPrint's own GCODE scripts "After print job is paused" or "Before print job is resumed" are
+not empty, the card says so. Empty them while you use the monitor: they would run as well.
+
+### When the filament runs out
+
+1. A red notice says the print is paused. The card shows why, where the head is parked, the nozzle
+   temperature and the time until the nozzle goes to its standby temperature (150 C after
+   5 minutes). The bed stays hot so the part stays stuck.
+2. **Unload** pulls the old filament out. After a run-out there is often only a short piece below
+   the drive gear and nothing to pull: then push the new filament in behind it and use Load.
+3. **Load** pushes the new filament to the nozzle. **Purge** pushes 10 mm through; press it again
+   until the colour is clean. Each button reheats the nozzle to the print's own temperature first
+   and waits, so nothing is pushed through a cold nozzle. Wipe the nozzle.
+4. Press **Resume** on the card, not OctoPrint's own. It checks that the sensor reads "loaded" and
+   that the head is where it was parked, reheats, takes the head back up, across and down to where
+   the print stopped, and lets the print go on.
+
+**Change filament** on the card does the same pause at any time during a print, for a colour
+change. An `M600` in the G-code does too: with the print head fitted OctoBurn does not send `M600`
+to the printer, because this firmware's `M600` is not a filament change.
+
+If you press OctoPrint's own Resume instead, the head still goes back the safe way before the
+print continues, but the sensor and the position are not checked first. If the sensor still reads
+"empty", the print pauses again a few seconds later.
+
+If you cancel during the pause, the heaters go off and the head stays parked.
+
+### The touchscreen during the pause
+
+You can probably also load and unload at the touchscreen while the print waits (this has not been
+tried yet). Press Resume on the card afterwards. Do not home or jog from the touchscreen during the
+pause.
+
+### What can go wrong
+
+- **A blob or a weak layer where the print waited.** The shorter the wait, the better.
+- **A hot nozzle left standing** oozes and can clog. That is what the standby temperature is for.
+  Purge before you resume.
+- **The filament ends before the pause.** If readings are too far apart for a fast print, the end
+  of the filament passes the nozzle and the print has a gap. Shorten the interval, if your printer
+  does not stutter.
+- **Resume refuses: "the sensor reads empty".** Load filament. If filament is loaded and the
+  sensor is wrong, tick "Resume although the sensor reads empty".
+- **Resume refuses: "the head is not where it was parked".** If you jogged it by hand, tick "The
+  head was moved by hand". If the machine was homed or its origin changed, cancel the print.
+- **Two sets of hands.** The touchscreen shows "idle" during an OctoPrint print and lets anyone
+  jog, home or heat. OctoBurn cannot stop that.
+
+The [README](../README.md#3d-printing-filament) has the exact G-code, every setting and its range.
