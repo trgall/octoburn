@@ -349,8 +349,10 @@ def grid(x0, y0, x1, y1, nx, ny):
     try:
         x0, y0, x1, y1 = (float(v) for v in (x0, y0, x1, y1))
         nx, ny = int(nx), int(ny)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise SettingsError("grid: the corners must be numbers and the counts whole numbers")
+    if any(v != v for v in (x0, y0, x1, y1)):            # NaN passes the +/- check below
+        raise SettingsError("grid: the corners must be numbers")
     if not (1 <= nx <= 20 and 1 <= ny <= 20):
         raise SettingsError("grid: 1 to 20 points along each side")
     if nx * ny > MAX_POINTS:

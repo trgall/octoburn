@@ -143,6 +143,28 @@ def housing_shift(ref, seed_ref):
     return round(ref["centre_x"] - float(seed_ref["centre_x"]), 3), round(ref["z"] - float(seed_ref["z"]), 3)
 
 
+def _finite(p):
+    """Every number among the parameters must be one the machine can use: NaN and the infinities
+    pass comparisons like "past the limit?" as false and would reach a move as "Xnan"."""
+    def walk(name, value):
+        if isinstance(value, bool) or value is None:
+            return
+        if isinstance(value, str):
+            try:
+                value = float(value)                         # the page may send a number as text
+            except ValueError:
+                return
+        if isinstance(value, (int, float)):
+            if not math.isfinite(value):
+                raise RotaryError("rotary: %s is %s, which is not a number the machine can use" % (name, value))
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                walk(name, item)
+    for key, value in p.items():
+        if key not in ("resume", "verify_against", "probe"):   # earlier results and the probe override: checked where used
+            walk(key, value)
+
+
 def params(raw):
     """Fill defaults and check what the routine needs. Raises RotaryError."""
     p = dict(DEFAULTS)
@@ -153,6 +175,7 @@ def params(raw):
     p.update(PRESETS[preset])
     p.update(dict((k, v) for k, v in raw.items() if v is not None))
     p["preset"] = preset
+    _finite(p)
     if p.get("probe"):
         p["probe"] = _probe_override(p["probe"])
     if p.get("stations") in (None, [], "") and p["free_end_guess"] is not None and p["chuck_end_guess"] is not None:

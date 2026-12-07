@@ -691,14 +691,20 @@ The close-up camera images (`/plugin/laserheightprobe/closeup.mjpg`, `closeup.jp
 `headcam.jpg`) are served **without an API key**, because LightBurn's network camera cannot send
 OctoPrint's key header: anyone on the LAN can view them. The plugin's commands
 (`/api/plugin/laserheightprobe`) do need OctoPrint's API key or a logged-in session plus the
-plugin permissions below. LightBurn's own UDP control port, 19840, which loads and starts files
+plugin permissions below. Every number a command takes is checked before anything moves: one
+that is not a finite number (JSON's `NaN` and `Infinity` included) or is outside its range is
+refused with a message that says the range. LightBurn's own UDP control port, 19840, which loads and starts files
 from scripts, listens on 127.0.0.1 of the computer running LightBurn only.
 
 1. Pick the mode in OctoPrint: `{"command": "bridge_mode", "mode": "rotary" | "flat" | "off",
    "laser": false, "dry_run": false}`. Rotary binds the stored rotary measurement and the
    module's focus offset; flat binds the last Probe here (under an hour old) plus the offset, and
    the M211 soft limits less the beam offset. The work-offset guard (step counters - M114 + M206)
-   must be zero. A new probe job, a printer disconnect or another mode drops it.
+   must be zero. A new probe job, a printer disconnect or another mode drops it. Flat mode
+   also takes `focus_z` (the focus height itself) or `height` (mm above the bare bed). A
+   `focus_z` is refused when it is more than 1 mm under the bare bed's own focus (the bed
+   height plus the module's focus offset, or the loaded height map's base focus) or above the
+   printer's Z limit; with no bed height set it must be at least `module_gap`.
 2. Arm the laser for `bridge_arm_minutes`: `{"command": "bridge_laser", "laser": true}`. Unarmed,
    only S0 motion runs (Frame, jog); a burn is refused. `dry_run` sends every burn at S0. A
    LightBurn disconnect disarms it (the mode stays).
