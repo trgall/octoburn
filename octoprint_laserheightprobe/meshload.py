@@ -1,11 +1,22 @@
 # coding=utf-8
-"""Put a height map into the Snapmaker's bed mesh, and put the 3D printing mesh back.
+"""Write a mesh into the Snapmaker's bed mesh: a laser height map, or a stored 3D printing mesh.
 
-The firmware has one mesh. It normally holds the 3D printing mesh (absolute heights, about 42
-mm on a quick swap kit printer), saved in flash. Nothing here saves to flash: no M500, ever.
-The laser mesh lives in RAM only, and a power cycle (which every toolhead swap needs) brings the
-print mesh back from flash. The plugin still keeps a copy of what was in RAM and writes it back
-on "Restore", so the machine is left as it was found without a power cycle.
+The firmware has one mesh, of absolute heights (about 23 mm on an A350 with the quick swap kit).
+What happens to it at a head swap (firmware SM2-4.7.2, snapmaker/src/module/module_base.cpp:311-330):
+as soon as the controller finds a laser or CNC head it overwrites every node with 50.0 and SAVES
+that to flash. So with a laser fitted there is no print mesh in the printer to protect: what load()
+copies and "Restore" writes back is that placeholder (seen on an A350: 5 x 5 of 50.000, levelling
+off), and a power cycle brings the placeholder back, not a levelled print mesh. An earlier version
+of this header said a power cycle "brings the print mesh back from flash"; on this firmware it does
+not. The print mesh has to be kept outside the machine: bedmesh.py stores named meshes, and
+write_print_mesh() below puts one back once the print head is on again.
+
+Nothing in the laser path saves to flash: no M500, ever. Checked 2026-12-07: load() and restore()
+send only the commands listed below, and the plugin sends M500 in one place only,
+write_print_mesh(save=True), which refuses unless a print head is fitted. A settings save made at
+the touchscreen while a height map is loaded would put the map into flash; the firmware would
+overwrite it with 50.0 again the next time it starts with a laser fitted, and the print-start
+guard (bedmesh.guard_problems) stops a print on whatever is left.
 
 load():
 1. M1006 must name a laser toolhead. A height map has no business on a 3D printing head.
@@ -24,13 +35,18 @@ If any step after 2 fails, restore() runs at once, and the error says so.
 restore(): G1029 P<n> for the copy's size, M420 S0, one M421 per node, M420 V must match the
 copy, then the fade height and the levelling state as they were.
 
-G-code sent here: M1006, M420 (S0, S1, V, Z), M421, G1029 P. Plus the bridge's M400, M114, M118.
+write_print_mesh(): M1006 must name a print head; M420 V (what is there now); G1029 P<n> and
+M420 S0 together; one M421 per node; M420 V must match; M420 S1; M420 V once more. The fade
+height is never touched (M420 Z is harmful with absolute mesh values). M500 only when asked.
+
+G-code sent here: M1006, M420 (S0, S1, V, Z with a laser only), M421, G1029 P, M500 (print head,
+on request). Plus the bridge's M400, M114, M118.
 """
 from __future__ import absolute_import
 
 import re
 
-from . import gcode, heightmap
+from . import bedmesh, gcode, heightmap
 
 LASER_HEADS = ("LASER", "10W LASER", "20W LASER", "40W LASER", "2W RED LASER")
 _FADE_RE = re.compile(r"Fade Height\s*:?\s*(?P<v>Off|-?\d+(?:\.\d+)?)", re.IGNORECASE)
@@ -175,6 +191,56 @@ def restore(bridge, backup, check_toolhead=False):
     if gcode.levelling(lines) is not bool(backup.get("levelling")):
         raise MeshError("levelling did not go back to %s" % ("ON" if backup.get("levelling") else "OFF"))
     return True
+
+
+def write_print_mesh(bridge, grid, save=False):
+    """Put a 3D printing mesh (grid[i][j], square) into the printer and turn levelling on.
+
+    Returns dict(before, after, largest, saved): the M420 V state before and after, the largest
+    difference between what was asked for and what read back, and whether M500 was sent. Raises
+    MeshError; if anything fails after the first write, what was there before is written back and
+    `restored` says whether that worked. Nothing here moves the head, and between G1029 P (which
+    fills the mesh with the default and turns levelling on) and the last node nothing else is sent.
+    save=True sends M500 afterwards, so the mesh survives a power cycle: M421 writes RAM only.
+    """
+    head = read_toolhead(bridge)
+    if not bedmesh.is_print_head(head):
+        raise MeshError("the printer reports a %s toolhead. A print mesh is only written with the 3D print "
+                        "head fitted" % head)
+    before = read_state(bridge)
+    try:
+        _write(bridge, grid)
+        lines = bridge.run(["M420 S1"], TIMEOUT)
+        if gcode.levelling(lines) is not True or gcode.errors(lines):
+            raise MeshError("M420 S1 did not turn levelling on")
+        after = read_state(bridge)
+        largest = bedmesh.largest_difference(after["grid"], grid)
+        if largest > bedmesh.READBACK_MM:
+            raise MeshError("the mesh read back %.3f mm different from what was written" % largest)
+        if not after["levelling"]:
+            raise MeshError("levelling is off after the mesh was written")
+    except Exception as exception:
+        old = before["grid"]
+        if not bedmesh.well_formed(old) or len(old) != len(old[0]) or bedmesh.classify(old)[0] == "suspect":
+            raise MeshError("%s, and the mesh that was there before cannot be written back. Level the bed "
+                            "again before printing" % exception, restored=False)
+        try:
+            _write(bridge, old)
+            state = "M420 S%d" % (1 if before.get("levelling") else 0)
+            if gcode.levelling(bridge.run([state], TIMEOUT)) is not bool(before.get("levelling")):
+                raise MeshError("levelling did not go back to %s" % ("ON" if before.get("levelling") else "OFF"))
+        except Exception as again:                        # noqa: BLE001
+            raise MeshError("%s, and putting the old mesh back failed too (%s). Level the bed again before "
+                            "printing" % (exception, again), restored=False)
+        raise MeshError("%s. The mesh that was there before is back" % exception, restored=True)
+    saved = False
+    if save:
+        reply = bridge.run(["M500"], TIMEOUT)
+        if gcode.errors(reply):
+            raise MeshError("the mesh is in the printer, but M500 did not save it: %s. It will be gone after a "
+                            "power cycle" % gcode.errors(reply)[0].strip(), restored=None)
+        saved = True
+    return dict(before=before, after=after, largest=largest, saved=saved, toolhead=head)
 
 
 def matches(bridge, backup):
