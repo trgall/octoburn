@@ -222,10 +222,13 @@ class GrblSession(object):
         if not s:
             return "ok"
         u = s.upper()
+
+        def current():
+            return gen is None or self.current(gen)
         try:
             if u.startswith("$"):
-                return self._dollar(s, u)
-            self.backend.gcode(s, lambda: gen is None or self.current(gen))
+                return self._dollar(s, u, current)
+            self.backend.gcode(s, current)
             return "ok"
         except BridgeError as exception:
             if self.log:
@@ -251,7 +254,7 @@ class GrblSession(object):
                 self.log.exception("GRBL bridge: could not raise the alarm after an unexpected error")
         return "[MSG:%s]\r\nerror:%d" % (message.replace("\r", " ").replace("\n", " "), ERR_LOCKED)
 
-    def _dollar(self, s, u):
+    def _dollar(self, s, u, current=lambda: True):
         if u == "$$":
             return "\r\n".join("%s=%s" % kv for kv in SETTINGS) + "\r\nok"
         if u == "$I":
@@ -264,10 +267,10 @@ class GrblSession(object):
         if u == "$X":
             return "ok"
         if u == "$H":
-            self.backend.home()
+            self.backend.home(current)
             return "ok"
         if u.startswith("$J="):
-            self.backend.jog(s[3:])
+            self.backend.jog(s[3:], current)
             return "ok"
         return "error:%d" % ERR_SETTING
 
@@ -439,6 +442,7 @@ class Bridge(object):
                 raise BridgeError(ERR_LOCKED, str(exception))
             return
         with self.cond:
+            self._still_current(still_current)
             self.last_input = self.clock()
             marker = job_marker(line)
             if marker is not None:
@@ -645,8 +649,17 @@ class Bridge(object):
         if self.log:
             self.log.warning("GRBL bridge alarm: %s", message)
 
-    def jog(self, text):
+    def _still_current(self, still_current):
+        """A line whose session was reset or closed after it was taken off its queue must not be
+        acted on: the stop it lost to has already run, and whatever it queued now would move the head
+        after that stop (or land in the session that replaced it). Checked under the lock the stop
+        takes, so the line is either queued before the stop (and dropped by it) or never queued."""
+        if not still_current():
+            raise Reset()
+
+    def jog(self, text, still_current=lambda: True):
         with self.cond:
+            self._still_current(still_current)
             self._refuse_if_locked()
             self.last_input = self.clock()
             self._need_context()
@@ -674,7 +687,7 @@ class Bridge(object):
             self.reader.u, self.reader.v = mv["u"], mv["v"]   # the next move starts here
             self.jogging = True
             self._enqueue_move(lines, mv)
-            self._wait_room(gen, lambda: True)
+            self._wait_room(gen, still_current)
 
     def _target(self):
         """The LightBurn (u, v) the next move starts from."""
@@ -746,8 +759,9 @@ class Bridge(object):
             self._stop_locked()
         self._resync()
 
-    def home(self):
+    def home(self, still_current=lambda: True):
         with self.cond:
+            self._still_current(still_current)
             self._refuse_if_locked()
             self._need_context()
             self._enqueue(["G28 X Y Z"], None, 30.0, "home")

@@ -1075,3 +1075,27 @@ def test_after_a_resync_only_the_target_is_checked_against_the_obstacles():
     bridge.resync()
     assert [r for t, r in feed(session, bridge, clock, [b"G1 X240 Y10 S0 F800\n"])] == ["ok"]
     assert "error:" in feed(session, bridge, clock, [b"G1 X100 Y10 S0 F800\n"])[0][1]
+
+
+# -- a line that lost to a stop is never acted on (E05) ---------------------------------------------
+
+def test_a_line_taken_before_a_disconnect_or_stop_is_not_queued_after_it():
+    # The worker takes a line off its queue; the connection closes (or LightBurn's Stop arrives) and
+    # the bridge stops; the worker then hands that line over. It used to be queued after the stop: a
+    # move, a jog or a home going out with nobody connected, or in the session that replaced it.
+    ctx, clock = flat()
+    clock, sender, bridge, session, written = rig(ctx)
+    gen = session.gen
+    session.close()                                           # the disconnect: stop, laser off
+    mark = len(sender.lines)
+    for line in ("G0 X10 Y10", "$J=G91G21 X10 F800", "$H"):
+        with pytest.raises(gb.Reset):                         # dropped without a reply
+            session.handle(line, gen)
+    assert not bridge.queue and sender.lines[mark:] == []
+    # and for the backend alone
+    for call in (lambda: bridge.gcode("G0 X10 Y10", lambda: False),
+                 lambda: bridge.jog("G91G21 X10 F800", lambda: False),
+                 lambda: bridge.home(lambda: False)):
+        with pytest.raises(gb.Reset):
+            call()
+    assert not bridge.queue and sender.lines[mark:] == []

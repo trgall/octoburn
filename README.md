@@ -653,7 +653,9 @@ setting to send credentials. What protects it:
 
 - **`bridge_allow`**: the plugin accepts connections only from the listed IPv4 addresses
   (for example `127.0.0.1, 192.168.1.50`, the LightBurn computer) and logs the rest as refused.
-  It takes one client at a time.
+  It takes one client at a time: while one is connected, a connection from another address is
+  refused. A new connection from the same address is LightBurn connecting again, so it takes
+  over, after the old connection has been closed with its stop and laser off.
 - **The host's firewall**: allow TCP 2323 only from the LightBurn computer and block it from
   every other address. On Windows a block rule wins over any broader allow rule added later.
   If the LightBurn computer's address changes, update the rule and `bridge_allow`.
@@ -760,6 +762,14 @@ That covers a normal stop or restart of OctoPrint only: if its process is killed
 loses power in the middle of a burn, nothing is left to send M5, and the firmware finishes the
 moves it holds and leaves the beam at the last power. Stay with the machine, and do not restart
 OctoPrint during a burn.
+
+A LightBurn computer that sleeps, crashes or drops off the network does not close its connection.
+The bridge finds out through TCP keepalive (a probe after 10 s without traffic, then every 5 s,
+dead after three unanswered: about 25 s) and treats it as a disconnect: queue dropped, M410, M5.
+Meanwhile the starvation guard has already sent M5 when the queued moves ran out. Silence alone
+never ends a connection, because LightBurn does not poll all the time (the recording has 24 s
+without a byte during a paused job). When LightBurn comes back before the old connection has
+been found dead, its new connection replaces the old one as described under Access.
 
 Proven 2026-11-17 on the A350, laser off: Frame traced the outline at focus height, and the 40 mm
 fill ran at S0 in 11:14 against LightBurn's 11:19 estimate, so the stream keeps up. LightBurn

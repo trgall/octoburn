@@ -233,6 +233,8 @@ class LaserHeightProbePlugin(
         self._grbl = None              # the LightBurn bridge (grbl_bridge.Bridge)
         self._grbl_server = None
         self._grbl_client = None
+        self._grbl_session = None      # the one connection being served: dict(who, conn, stop, thread)
+        self._grbl_lock = threading.Lock()
         self._grbl_stop = threading.Event()
         self._rotary = None
         self._b_frame = dict(last_b=0.0, shift=0.0, check=False)
@@ -1656,6 +1658,30 @@ class LaserHeightProbePlugin(
                     self._logger.exception("LightBurn bridge pump")
             self._grbl_stop.wait(0.02)
 
+    # TCP keepalive on LightBurn's connection: first probe after this many seconds without traffic,
+    # then one every `interval`, and the connection is dead after `count` unanswered (25 s in all).
+    # The operating system answers the probes, so a LightBurn that is merely quiet is never dropped.
+    # There is deliberately no "no bytes for N seconds" limit: LightBurn does not poll all the time
+    # (tests/data/lightburn/stream_capture_2_1_04.log has 24 s of silence in a paused job, then Stop
+    # on the same connection), and dropping a live connection stops the job.
+    BRIDGE_KEEPALIVE = (10, 5, 3)
+    BRIDGE_REPLACE_WAIT_S = 20.0   # how long a new connection waits for the old one's stop to finish
+
+    def _bridge_keepalive(self, conn):
+        """So a LightBurn computer that slept, crashed or dropped off the network without closing
+        the connection is noticed: the read then fails and the session ends (stop, laser off)."""
+        idle, interval, count = self.BRIDGE_KEEPALIVE
+        options = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)]
+        for name, value in (("TCP_KEEPIDLE", idle), ("TCP_KEEPALIVE", idle), ("TCP_KEEPINTVL", interval),
+                            ("TCP_KEEPCNT", count)):
+            if hasattr(socket, name):                          # TCP_KEEPIDLE is TCP_KEEPALIVE on macOS
+                options.append((socket.IPPROTO_TCP, getattr(socket, name), value))
+        for level, option, value in options:
+            try:
+                conn.setsockopt(level, option, value)
+            except (OSError, socket.error, AttributeError) as exception:
+                self._logger.info("LightBurn bridge: keepalive option not set: %s", exception)
+
     def _bridge_accept(self, server, allow):
         while not self._grbl_stop.is_set():
             try:
@@ -1664,20 +1690,62 @@ class LaserHeightProbePlugin(
                 continue
             except (OSError, socket.error):
                 return
-            if addr[0] not in allow:
-                self._logger.warning("LightBurn bridge: refused %s (not in bridge_allow)", addr[0])
-                conn.close()
-                continue
-            if self._grbl_client is not None:
-                self._logger.warning("LightBurn bridge: refused %s (%s is connected)", addr[0],
-                                     self._grbl_client)
-                conn.close()
-                continue
-            threading.Thread(target=self._bridge_serve, args=(conn, addr[0]),
-                             name="laserheightprobe-grbl-client", daemon=True).start()
+            try:
+                self._bridge_admit(conn, addr[0], allow)
+            except Exception:                                  # noqa: BLE001 - never kill the listener
+                self._logger.exception("LightBurn bridge: accepting %s", addr[0])
+                self._bridge_close(conn)
 
-    def _bridge_serve(self, conn, who):
-        self._grbl_client = who
+    @staticmethod
+    def _bridge_close(conn):
+        try:
+            conn.close()
+        except (OSError, socket.error):
+            pass
+
+    def _bridge_admit(self, conn, who, allow):
+        """One client at a time, decided here on the listener's thread (the client's own thread used
+        to note it, so two connections arriving together were both served). A second connection
+        from another address is refused. One from the same address is LightBurn connecting again:
+        its old connection may be dead without the bridge knowing (the computer slept), so the old
+        session is closed first, with its stop and laser off, and only then is the new one served.
+        Returns whether the connection is being served."""
+        if who not in allow:
+            self._logger.warning("LightBurn bridge: refused %s (not in bridge_allow)", who)
+            self._bridge_close(conn)
+            return False
+        entry = dict(who=who, conn=conn, stop=threading.Event(), thread=None)
+        with self._grbl_lock:
+            old = self._grbl_session
+            if old is None:
+                self._grbl_session, self._grbl_client = entry, who
+        if old is not None:
+            if old["who"] != who:
+                self._logger.warning("LightBurn bridge: refused %s (%s is connected)", who, old["who"])
+                self._bridge_close(conn)
+                return False
+            self._log_line("LightBurn connected again from %s: its old connection is closed first "
+                           "(stopped, laser off)." % who)
+            old["stop"].set()
+            try:
+                old["conn"].shutdown(socket.SHUT_RDWR)         # wakes its read at once
+            except (OSError, socket.error):
+                pass
+            if old["thread"] is not None:
+                old["thread"].join(self.BRIDGE_REPLACE_WAIT_S)
+            with self._grbl_lock:
+                if self._grbl_session is not None:
+                    self._logger.warning("LightBurn bridge: refused %s (its old connection has not closed yet)", who)
+                    self._bridge_close(conn)
+                    return False
+                self._grbl_session, self._grbl_client = entry, who
+        self._bridge_keepalive(conn)
+        entry["thread"] = threading.Thread(target=self._bridge_serve, args=(conn, who, entry),
+                                           name="laserheightprobe-grbl-client", daemon=True)
+        entry["thread"].start()
+        return True
+
+    def _bridge_serve(self, conn, who, entry):
         self._log_line("LightBurn connected from %s." % who)
         lock = threading.Lock()
 
@@ -1688,23 +1756,27 @@ class LaserHeightProbePlugin(
         try:
             session.start()
             conn.settimeout(1.0)
-            while not self._grbl_stop.is_set() and session.alive:
+            while not self._grbl_stop.is_set() and not entry["stop"].is_set() and session.alive:
                 try:
                     data = conn.recv(4096)
-                except socket.timeout:
+                except socket.timeout as exception:
+                    if getattr(exception, "errno", None):      # the system's "timed out" (keepalive: the peer
+                        raise                                  # is dead), not this read's own 1 s timeout
                     continue
                 if not data:
                     break
                 session.receive(data)
-        except (OSError, socket.error) as exception:
+        except (OSError, socket.error) as exception:           # a reset, or keepalive found the peer dead
             self._logger.info("LightBurn bridge connection: %s", exception)
         finally:
-            session.close()                                    # stop and laser off
             try:
-                conn.close()
-            except (OSError, socket.error):
-                pass
-            self._grbl_client = None
+                session.close()                                # stop and laser off
+            except Exception:                                  # noqa: BLE001
+                self._logger.exception("LightBurn bridge: closing the session of %s", who)
+            self._bridge_close(conn)
+            with self._grbl_lock:
+                if self._grbl_session is entry:
+                    self._grbl_session = self._grbl_client = None
             self._log_line("LightBurn disconnected (%s): stopped, laser off." % who)
 
     def _bridge_disarm(self, why):

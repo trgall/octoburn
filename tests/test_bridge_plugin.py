@@ -239,3 +239,226 @@ def test_the_link_guards_stop_still_sends_m5_and_frees_the_queue_when_the_bridge
     mark = len(printer.log)
     p._link_stop()                                             # no exception out of the guard's stop
     assert [c for c, tags, force in printer.log[mark:]] == ["M5", "<fake ok>"]
+
+
+# -- LightBurn's connection dies, or it connects again (E05) -------------------------------------
+
+class Client(object):
+    """LightBurn's end of the TCP connection."""
+
+    def __init__(self, port, source="127.0.0.1"):
+        import socket
+        self.sock = socket.socket()
+        self.sock.bind((source, 0))
+        self.sock.settimeout(5.0)
+        self.sock.connect(("127.0.0.1", port))
+        self.file = self.sock.makefile("rb")
+
+    def line(self):
+        return self.file.readline().decode().strip()
+
+    def banner(self):
+        """True once the GRBL banner arrives; False if the bridge closed the connection instead."""
+        while True:
+            raw = self.file.readline()
+            if not raw:
+                return False
+            if raw.decode().startswith("Grbl"):
+                return True
+
+    def ask(self, data, replies=1):
+        self.sock.sendall(data)
+        return [self.line() for _ in range(replies)]
+
+    def close(self):
+        self.file.close()
+        self.sock.close()
+
+
+def listening(module, tmp_path, allow="127.0.0.1"):
+    """A plugin with the bridge's real listener and threads on a free port: (plugin, rig, printer, port)."""
+    import socket
+    rig = Rig()
+    rig.machine.rotary = False
+    p = make_plugin(module, rig, tmp_path)
+    printer = p._printer = Hooked(p)
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    p._settings.values.update(bridge_enabled=True, bridge_port=port, bridge_allow=allow,
+                              laser_modules="10W = 5.75, 0, 0")
+    p._bridge_start()
+    return p, rig, printer, port
+
+
+def flat_mode(p, armed=False):
+    import time
+    from lhp_pkg import grbl_bridge
+    p._grbl.set_context(grbl_bridge.FlatContext(37.7, offset_x=5.6, offset_y=5.7,
+                                                laser_until=(time.monotonic() + 600) if armed else None))
+
+
+def until(check, timeout=5.0):
+    import time
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if check():
+            return True
+        time.sleep(0.02)
+    return bool(check())
+
+
+def test_lightburn_connecting_again_takes_over_from_its_old_connection_once_that_is_stopped(module, tmp_path):
+    # The LightBurn computer slept or dropped off the network in the middle of a job: its connection
+    # is still open as far as the bridge can tell. Before, the bridge never noticed, and LightBurn
+    # coming back was refused ("already connected") until OctoPrint was restarted.
+    p, rig, printer, port = listening(module, tmp_path)
+    try:
+        old = Client(port)
+        assert old.banner()
+        flat_mode(p, armed=True)
+        assert old.ask(b"G90\nM4\nG0 X10 Y10\nG1 X60 S200 F600\n", 4) == ["ok"] * 4
+        assert until(lambda: any(c.startswith("G1") and words(c).get("S", 0) > 0 for c in printer.lines()))
+        mark = len(printer.log)
+        new = Client(port)                                     # the old one is neither closed nor used again
+        assert new.banner()
+        stopped = printer.lines(mark)                          # as it was when the new one was let in
+        assert "M410" in stopped and "M5" in stopped
+        assert old.file.readline() == b""                      # the old connection was closed
+        assert p._grbl_client == "127.0.0.1" and p._grbl_session["conn"] is not None
+        status = new.ask(b"?\n", 2)
+        assert status[0].startswith("<Idle|") and status[1] == "ok"
+        assert new.ask(b"G0 X20 Y20\n") == ["ok"]              # and it works: no alarm, the mode is kept
+        new.close()
+        assert until(lambda: p._grbl_client is None)
+        old.close()
+    finally:
+        p._bridge_stop()
+
+
+def test_a_connection_from_another_computer_is_refused_while_one_is_connected(module, tmp_path):
+    import socket
+    probe = socket.socket()
+    try:
+        probe.bind(("127.0.0.2", 0))                           # a second loopback address (Linux)
+    except OSError:
+        pytest.skip("no second loopback address on this system")
+    finally:
+        probe.close()
+    p, rig, printer, port = listening(module, tmp_path, allow="127.0.0.1, 127.0.0.2")
+    try:
+        # both arrive together: the listener decides, so only the first is ever served
+        first, second = Client(port), Client(port, source="127.0.0.2")
+        assert first.banner()
+        assert not second.banner()
+        assert p._grbl_client == "127.0.0.1"
+        assert first.ask(b"?\n", 2)[1] == "ok"                  # and the first is untouched
+        first.close()
+        second.close()
+        assert until(lambda: p._grbl_client is None)
+        third = Client(port, source="127.0.0.2")               # free again: the other one may connect
+        assert third.banner() and p._grbl_client == "127.0.0.2"
+        third.close()
+    finally:
+        p._bridge_stop()
+
+
+def test_an_address_not_on_the_allow_list_is_refused(module, tmp_path):
+    p, rig, printer, port = listening(module, tmp_path, allow="192.0.2.10")
+    try:
+        client = Client(port)
+        assert not client.banner()
+        assert p._grbl_client is None and p._grbl_session is None
+        client.close()
+    finally:
+        p._bridge_stop()
+
+
+def test_lightburns_connection_is_watched_with_tcp_keepalive(module, tmp_path):
+    import socket
+    p, rig, printer, port = listening(module, tmp_path)
+    try:
+        client = Client(port)
+        assert client.banner()
+        conn = p._grbl_session["conn"]
+        assert conn.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
+        idle, interval, count = p.BRIDGE_KEEPALIVE
+        assert idle + interval * count <= 30                   # a dead peer is noticed within half a minute
+        if hasattr(socket, "TCP_KEEPIDLE"):
+            assert conn.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE) == idle
+            assert conn.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL) == interval
+            assert conn.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT) == count
+        client.close()
+    finally:
+        p._bridge_stop()
+
+
+class DeadEnd(object):
+    """The bridge's end of a connection whose reads are scripted: "quiet" is a second with no
+    bytes, an exception is raised, bytes are received. After the script the peer has closed
+    (then=b""), or stays silent for ever (then="quiet")."""
+
+    def __init__(self, script, then=b""):
+        self.script, self.then, self.wrote, self.options, self.closed = list(script), then, [], [], False
+
+    def setsockopt(self, level, option, value):
+        self.options.append((level, option, value))
+
+    def settimeout(self, seconds):
+        pass
+
+    def recv(self, size):
+        import socket
+        import time
+        if not self.script and self.then == "quiet":
+            time.sleep(0.005)
+        step = self.script.pop(0) if self.script else self.then
+        if step == "quiet":
+            raise socket.timeout("timed out")
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+    def sendall(self, data):
+        self.wrote.append(data.decode())
+
+    def shutdown(self, how):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+def test_a_lightburn_computer_that_dies_mid_burn_is_noticed_and_the_job_stopped(module, tmp_path):
+    # Keepalive probes go unanswered: the read fails with "timed out". That is a disconnect like any
+    # other: queue dropped, M410, M5, and the bridge is free for LightBurn to connect again.
+    import errno
+    import socket
+    p, rig, printer = flat_bridge(module, tmp_path, armed=True)
+    assert send(p, "G90", "M4", "G0 X10 Y10", "G1 X60 S200 F600") == ["ok"] * 4
+    # from Python 3.10 the system's error is the same class as the 1 s read timeout (TimeoutError):
+    # it must end the session, not be taken for one more quiet second
+    dead = OSError(errno.ETIMEDOUT, "Connection timed out")
+    conn = DeadEnd(["quiet", "quiet", dead], then="quiet")
+    mark = len(printer.log)
+    try:
+        assert p._bridge_admit(conn, "192.0.2.10", ["192.0.2.10"])
+        assert until(lambda: p._grbl_client is None and conn.closed)
+        assert (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1) in conn.options
+        assert "M410" in printer.lines(mark) and "M5" in printer.lines(mark)
+        assert p._grbl_session is None
+    finally:
+        p._grbl_stop.set()                                     # ends the thread if the assertions failed
+
+
+def test_a_lightburn_that_is_only_quiet_is_never_dropped(module, tmp_path):
+    # LightBurn does not poll all the time: the recording has 24 s without a byte in a paused job,
+    # then Stop on the same connection. So silence alone ends nothing, however long.
+    p, rig, printer = flat_bridge(module, tmp_path)
+    conn = DeadEnd(["quiet"] * 120 + [b"?\n"] + ["quiet"] * 5)
+    mark = len(printer.log)
+    assert p._bridge_admit(conn, "192.0.2.10", ["192.0.2.10"])
+    assert until(lambda: conn.closed)
+    assert any(w.startswith("<Idle|") for w in conn.wrote)     # still served after two minutes of nothing
+    assert "M410" in printer.lines(mark)                       # and then it closed: stop, laser off
