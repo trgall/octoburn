@@ -338,8 +338,8 @@ def test_a_close_up_of_an_uneven_bed_follows_the_height_map(module, tmp_path):
             m = screen.machine
             img = comp.render_photo(screen.raster, screen.rgeom, screen.model, (m.x, m.y, m.z), O, 0.0,
                                     surface=surface)
-            img[0, 0] = len(screen.requests) % 256
             screen.requests.append((m.x, m.y, m.z))
+            img[0, 0] = len(screen.requests) % 256          # counted as RenderScreen does: stamps 0 and 1 make one JPEG
             screen.photo = cvio.encode(img, 95)
             return 200, b'{"status":true}'
         return real(url, timeout)
@@ -347,7 +347,7 @@ def test_a_close_up_of_an_uneven_bed_follows_the_height_map(module, tmp_path):
     p._headcam_get = uneven
     p._api_head_photo({})
     p._api_closeup(dict(box=BOX, height=0))
-    wait(p)
+    wait(p, 300)                                             # eight photos rendered over a surface: 5 to 10 s each
     assert p._last_error is None, p._last_error
     canvas = cvio.decode(p.closeup_image().body)
     geom = co.canvas_geometry(10.0)
