@@ -12,7 +12,7 @@ OCTO = "http://" + os.environ.get("OCTOPRINT_HOST", "localhost:5000")
 TOUCH = os.environ.get("SNAPMAKER_TOUCHSCREEN", "http://snapmaker.local:8080")
 with open(os.path.expanduser(os.environ.get("OCTOPRINT_KEY_FILE", "~/.octoprint-api-key"))) as _f:
     KEY = _f.read().strip()
-Z_MIN, Z_MAX = 100.0, 332.0          # machine Z; Tim: air shield may hit the slate below ~50
+Z_MIN, Z_MAX = 100.0, 332.0          # machine Z; the owner: the air shield may hit the slate below ~50
 X_MIN, X_MAX = -15.0, 320.0
 Y_MIN, Y_MAX = 5.0, 345.0
 QUALITY = 8

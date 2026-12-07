@@ -63,7 +63,7 @@ from the Snapmaker scripts. OctoBurn's ChArUco calibration and compositor replac
 
 ## Milestones
 
-Each milestone ends in something testable; hardware steps need Tim at the machine.
+Each milestone ends in something testable; hardware steps need the owner at the machine.
 
 - [ ] **M0 Bring-up.** OctoPrint on Proxmox with the USB cable moved; install OctoBurn with the
       `closeup` extra; set `headcam_url` to the touchscreen and `bridge_allow` for LightBurn;

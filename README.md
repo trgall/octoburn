@@ -48,9 +48,9 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
 
 ## The tab at a glance
 
-- **Status strip** (top, every pane): what is fitted, whether the laser is safe or armed (with
-  the time left), LightBurn's connection, the enclosure door, which surface map the printer follows, the rotary
-  measurement and the air purifier. It refreshes by itself every few seconds while it can be seen,
+- **Status strip** (top, every pane): what is fitted, the mode and whether the laser is armed (with
+  the time left), LightBurn's connection, the enclosure door, whether the printer follows a height map
+  ("Flat" when none is loaded), the rotary measurement and the air purifier. It refreshes by itself every few seconds while it can be seen,
   the armed time counts down, and it says "Status unknown" once OctoPrint has not answered for 10 s.
 - **Safety bar**: appears only while the laser is armed (with Disarm), a job runs (with Stop), a
   tap is needed, LightBurn's job ended in an alarm (with the reason and how to clear it), or

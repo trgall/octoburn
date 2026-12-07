@@ -28,7 +28,7 @@
   </div>
   <p class="laserheightprobe-compact">
     <span data-bind="text: detectedText, css: {'text-warning': detectedWarning}"></span>
-    <button class="btn btn-mini" data-bind="click: detect, enable: canProbe() && !running() && printerReady()" title="Ask the printer what is fitted (M1006, M114, M2002 S1)">Detect</button>
+    <button class="btn btn-mini" data-bind="click: detect, enable: canProbe() && !running() && printerReady()" title="Ask the printer what is fitted (M1006, M114, the laser's safety state)">Detect</button>
   </p>
 
   <!-- ko ifnot: isLaser -->
@@ -145,8 +145,9 @@
   </div>
   <textarea readonly rows="4" id="laserheightprobe_here_text" class="input-block-level laserheightprobe-text" data-bind="value: hereText"></textarea>
   <p class="muted laserheightprobe-compact">
-    Offset = focus here minus focus at the datum; positive means this spot's focus is higher.
-    Check the sign once in LightBurn with a +1 mm test layer, beam off.
+    Offset: how much higher (a positive number) or lower this spot is than the datum.
+    Check the direction once: in LightBurn a test layer with a Z offset of +1 mm, run with the laser
+    disarmed, should raise the head 1 mm.
   </p>
   <!-- /ko -->
 

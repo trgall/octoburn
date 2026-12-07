@@ -31,7 +31,7 @@
   <div class="lhp-bar lhp-bar-armed" data-bind="visible: uiArmed">
     <i class="fas fa-exclamation-triangle"></i>
     <strong data-bind="text: uiArmedText"></strong>
-    <span class="lhp-bar-note">LightBurn's burns fire.</span>
+    <span class="lhp-bar-note">LightBurn can fire the laser now.</span>
     <button class="btn btn-danger" data-bind="click: uiDisarm"><i class="fas fa-power-off"></i> Disarm</button>
   </div>
   <div class="lhp-bar lhp-bar-alarm" role="alert" data-bind="visible: uiAlarm">
@@ -68,7 +68,7 @@
   <div class="lhp-card lhp-card-center" data-bind="visible: headSwapReady">
     <i class="fas fa-cube lhp-big-icon"></i>
     <h4>No laser fitted</h4>
-    <p class="muted">The printer reports <span data-bind="text: detectedText"></span>. Heating and 3D prints are allowed, so the laser tools are hidden.</p>
+    <p class="muted"><span data-bind="text: detectedText"></span> Heating and 3D prints are allowed, so the laser tools are hidden.</p>
   </div>
   <div class="alert alert-error lhp-alert" data-bind="visible: !headSwapReady()">
     <h4><i class="fas fa-ban"></i> Not ready to 3D print</h4>
@@ -173,7 +173,7 @@
         <button class="btn" data-bind="click: function () { bridgeMode('off'); }, enable: canProbe() && bridge().mode" title="LightBurn can no longer move the head. Nothing sets a mode by itself until you pick one again, also after OctoPrint restarts"><i class="fas fa-stop"></i> Off</button>
       </div>
       <p class="lhp-describe" data-bind="visible: bridge().mode, text: bridgeDescribeText"></p>
-      <p class="lhp-msg" data-bind="text: dotMessage, visible: dotMessage"></p>
+      <p class="lhp-msg" data-bind="text: focusMessage, visible: focusMessage"></p>
       <p class="muted lhp-small">
         <i class="fas fa-shield-alt"></i> <span data-bind="text: obstaclesText"></span>
         <span data-bind="text: obstacleRuleText"></span>
@@ -329,6 +329,7 @@
       <p class="muted lhp-small" data-bind="text: dotText"></p>
       <p class="lhp-msg" data-bind="text: dotMessage, visible: dotMessage"></p>
       <p class="muted lhp-small" data-bind="text: obstaclesText"></p>
+      <p class="lhp-msg text-error" data-bind="text: obstacleMessage, visible: obstacleMessage"></p>
     </div>
 
     <div class="lhp-card">
@@ -364,12 +365,15 @@
 
     <div class="lhp-card">
       <h5><i class="fas fa-video"></i> In LightBurn</h5>
-      <p class="lhp-small">Add a network camera with this address, or use the "10W close-up" camera already set up:</p>
+      <p class="lhp-small">To see the close-up in LightBurn, add a camera there with this address. (If you ran the sync tool
+        from the README's "Keep LightBurn in sync", a camera called "10W close-up" is already in LightBurn.)</p>
       <div class="lhp-url">
         <code data-bind="text: closeupUrl"></code>
         <button class="btn btn-mini" data-bind="click: uiCopyUrl"><i class="far fa-copy"></i> Copy</button>
         <span class="muted" data-bind="text: uiCopied"></span>
       </div>
+      <p class="muted lhp-small">This is the address your browser used to reach OctoPrint. If LightBurn's computer reaches
+        OctoPrint another way (another name, a reverse proxy), use the address that works from there.</p>
     </div>
   </div>
 
@@ -436,6 +440,7 @@
         <button class="btn" data-bind="click: buildMap, enable: canProbe() && rows().length && !running()">From the probe results</button>
         <span class="muted lhp-small">Run a grid of points on the Probe tab first.</span>
       </div>
+      <p class="lhp-msg" data-bind="text: mapMessage, visible: mapMessage"></p>
     </div>
   </div>
 
@@ -501,6 +506,7 @@
         <button class="btn btn-small" data-bind="click: uiRotaryResume, visible: rotary() && rotary().partial, enable: canProbe() && !running() && printerReady() && sessionOk()">Resume</button>
         <span class="muted lhp-small" data-bind="visible: !sessionOk() || !probeConfigured(), text: probeNeedText"></span>
       </div>
+      <p class="lhp-msg" data-bind="text: uiRotaryMeasure, visible: uiRotaryMeasure"></p>
     </div>
 
     <div class="lhp-card">
@@ -509,7 +515,7 @@
       <div class="lhp-actions">
         <button class="btn" data-bind="click: uiRotaryDotCheck, enable: uiHasCamera() && canProbe() && printerReady() && !running() && !dotBusy() && dotInfo().calibrated && rotary() && rotary().complete"><i class="far fa-dot-circle"></i> Check the height</button>
       </div>
-      <p class="lhp-msg" data-bind="text: uiRotaryCheck, visible: uiRotaryCheck"></p>
+      <p class="lhp-msg" data-bind="text: uiRotaryDot, visible: uiRotaryDot"></p>
     </div>
 
     <div class="lhp-card">
@@ -558,8 +564,9 @@
     <div class="lhp-card">
       <h5>Points</h5>
       <p class="muted lhp-small">
-        One laser position per line, "X Y" in printer coordinates. Add <code>ref</code> to the bed or reference point, and
-        <code>datum</code> to the point LightBurn's Z offsets count from (the first point if none).
+        One point per line: X and Y where the laser should measure, as OctoPrint's Control tab shows them. Write
+        <code>ref</code> after the point on the bare bed, and <code>datum</code> after the point you will focus LightBurn on
+        (the first point if you mark none).
       </p>
       <textarea rows="6" class="input-block-level laserheightprobe-points" data-bind="value: pointsText, enable: canProbe"></textarea>
       <div class="lhp-actions">
@@ -612,9 +619,9 @@
         </table>
       </div>
       <div class="alert laserheightprobe-sign lhp-small">
-        <strong>Check the sign once.</strong> The LightBurn Z offset is focus at the point minus focus at the datum, so positive
-        means that point's focus is higher. Give a test layer +1 mm in LightBurn, run it with the beam off and watch Z: if the
-        head goes down, tick "Flip the sign" in the plugin settings.
+        <strong>Check the direction once.</strong> A positive number here means that spot is higher than your focus point.
+        In LightBurn give a test layer a Z offset of +1 mm and run it with the laser disarmed: the head should go up 1 mm. If it
+        goes down, tick "Flip the sign of the LightBurn Z offset column" in OctoBurn's settings.
       </div>
       <div class="lhp-actions">
         <button class="btn btn-small" data-bind="click: copyText"><i class="far fa-copy"></i> Copy as text</button>
@@ -688,9 +695,9 @@
       </p>
       <p class="muted lhp-small" data-bind="text: detectedText"></p>
       <div class="lhp-fields">
-        Probe XY offset (pin minus beam): dx
-        <input type="number" step="any" class="input-mini" data-bind="value: dxInput, enable: canProbe() && !running()">
-        dy <input type="number" step="any" class="input-mini" data-bind="value: dyInput, enable: canProbe() && !running()">
+        Where the probe's pin is, measured from this module's beam:
+        <label>X <input type="number" step="any" class="input-mini" data-bind="value: dxInput, enable: canProbe() && !running()"> mm</label>
+        <label>Y <input type="number" step="any" class="input-mini" data-bind="value: dyInput, enable: canProbe() && !running()"> mm</label>
         <button class="btn btn-small" data-bind="click: saveXy, enable: canProbe() && !running()">Save</button>
         <button class="btn btn-small" data-bind="click: clearXy, enable: canProbe() && !running()">Clear</button>
       </div>
@@ -740,7 +747,7 @@
           <div class="lhp-small" data-bind="text: touchPreview, css: {'text-error': touchPreviewWarning, muted: !touchPreviewWarning()}"></div>
         </li>
         <li>
-          Swap the probe head back and Probe here over the same spot again. A Z lost in the swap shows here:
+          Swap the probe head back and Probe here over the same spot again. If the head lost its height during the swap, it shows here:
           <div class="lhp-small" data-bind="text: retouchText, css: {'text-error': retouchBad}"></div>
           <div class="muted lhp-small" data-bind="visible: swapText, text: swapText"></div>
         </li>
@@ -751,7 +758,7 @@
         </li>
       </ol>
       <p data-bind="text: offsetMessage, css: {'text-error': offsetWarning}"></p>
-      <p class="muted lhp-small">Confirm the offset on material with a focus ladder (README, "Calibration checks"). It burns, so it is a file you check and run yourself, never a button here.</p>
+      <p class="muted lhp-small">Confirm the offset on material with a focus ladder (README, "Calibration checks"). The focus test burns, so OctoBurn never starts it for you: open the test file in LightBurn and run it yourself.</p>
     </details>
 
     <!-- ko ifnot: rotaryOn -->
@@ -842,7 +849,7 @@
           <div><button class="btn btn-small" data-bind="click: closeupCalibRestore, enable: canProbe() && !running() && closeupCalibInfo().previous">Go back to the previous calibration</button>
             <span class="muted lhp-small" data-bind="text: closeupCalibPreviousText"></span></div></li>
       </ol>
-      <p data-bind="text: closeupCalibMessage, visible: closeupCalibMessage"></p>
+      <p class="lhp-msg lhp-msg-stay" data-bind="text: closeupCalibMessage, visible: closeupCalibMessage"></p>
     </details>
     <!-- /ko -->
   </div>

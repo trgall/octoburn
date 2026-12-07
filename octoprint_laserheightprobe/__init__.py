@@ -206,6 +206,13 @@ def _bytes_file(name, body):
         return _Bytes()
 
 
+def _work_origin(shift):
+    """Why a mode or a camera routine is refused with a work origin (a G92 or a touchscreen origin) in
+    force, with what clears it. The automatic home reads the numbers from WorkOffsetError.shift."""
+    return ("the printer has a work origin set (a work offset of X%+.2f Y%+.2f Z%+.2f; the touchscreen often leaves "
+            "one): home the machine from OctoPrint (G28) to clear it, then try again" % tuple(shift))
+
+
 class WorkOffsetError(ValueError):
     """The mode check's refusal of a work offset (dx, dy, dz in .shift): the automatic home tells it
     from the other refusals by its type, not its words."""
@@ -1005,8 +1012,9 @@ class LaserHeightProbePlugin(
             return checks
         sec = d.get("security") or {}
         if sec.get("state", 0) != 0:
-            add("head", "bad", "The %s is not seated on the head (safety 0x%x): it will not fire."
-                % (d.get("module") or "laser", sec["state"]), "detect")
+            add("head", "bad", "The %s %s (code 0x%x): it will not fire. Seat it, then press Detect."
+                % (d.get("module") or "laser", {4: "is not clipped onto the head", 2: "is too hot"}.get(
+                    sec["state"], "reports a fault"), sec["state"]), "detect")
         else:
             add("head", "ok", "The %s is on the head." % (d.get("module") or "laser"))
         door = self._door
@@ -1102,7 +1110,7 @@ class LaserHeightProbePlugin(
         else:
             add("air", "ok", "The air purifier is ready.")
         if ctx is not None and ctx.laser_until is not None:
-            add("armed", "info", "The laser is armed: LightBurn's burns fire.")
+            add("armed", "info", "The laser is armed: LightBurn can fire the laser now.")
         return checks
 
     def _fresh_frame(self):
@@ -1993,7 +2001,8 @@ class LaserHeightProbePlugin(
         bridge_arm_minutes. The mode is bound to that measurement: a new one disarms it."""
         from . import rotary_gcode
         if self._grbl is None:
-            raise ValueError("the LightBurn bridge is off: set bridge_enabled and restart OctoPrint")
+            raise ValueError("the LightBurn link is switched off: turn on \"Answer as a GRBL laser for LightBurn\" in "
+                             "OctoBurn's settings (LightBurn bridge) and restart OctoPrint")
         mode = str(data.get("mode") or "")
         if mode == "off":
             self._bridge_disarm("turned off")
@@ -2015,8 +2024,7 @@ class LaserHeightProbePlugin(
         # work offset (LightBurn's G92 Z0) is millimetres.
         z_tolerance = MESH_Z_TOLERANCE if (self._mesh and self._mesh.get("loaded_at")) else 0.02
         if max(abs(shift[0]), abs(shift[1])) > 0.02 or abs(shift[2]) > z_tolerance:
-            raise WorkOffsetError("a work offset is in force (X%+.2f Y%+.2f Z%+.2f): home with G28 X Y Z "
-                                  "first" % shift, shift)
+            raise WorkOffsetError(_work_origin(shift), shift)
         module = config_module.find_module(config["laser_modules"], config["selected_module"])
         if module is None:
             raise ValueError("pick the laser module in the OctoBurn settings first")
@@ -2196,10 +2204,11 @@ class LaserHeightProbePlugin(
             raise ValueError("no laser is fitted (M1006 says \"%s\")" % d["toolhead"])
         sec = d["security"]
         if sec is not None and sec.get("state") != 0:
-            why = {4: "it is tilted (roll %s, pitch %s): it is not on the head" % (sec.get("roll"), sec.get("pitch")),
-                   2: "it is over temperature (%s C)" % sec.get("temp")}.get(sec["state"], "")
-            raise ValueError("the laser's safety state is 0x%x%s: it must be 0 before it fires"
-                             % (sec["state"], ", " + why if why else ""))
+            why = {4: "it is not clipped onto the head (it is tilted: roll %s, pitch %s). Seat it, then press Detect"
+                      % (sec.get("roll"), sec.get("pitch")),
+                   2: "it is too hot (%s C). Let it cool, then press Detect" % sec.get("temp")}.get(
+                       sec["state"], "it reports a fault. Seat it and press Detect")
+            raise ValueError("the laser module will not fire: %s (code 0x%x)" % (why, sec["state"]))
         return d
 
     def _api_bridge_pointer(self, data):
@@ -2420,7 +2429,7 @@ class LaserHeightProbePlugin(
         shift = self._work_offset()
         z_tolerance = MESH_Z_TOLERANCE if self._mesh_loaded() else 0.02
         if max(abs(shift[0]), abs(shift[1])) > 0.02 or abs(shift[2]) > z_tolerance:
-            raise ValueError("a work offset is in force (X%+.2f Y%+.2f Z%+.2f): home with G28 first" % shift)
+            raise ValueError(_work_origin(shift))
         return model
 
     def _bedcam_guard(self, config, need_model=True):
@@ -2853,7 +2862,7 @@ class LaserHeightProbePlugin(
         shift = self._work_offset()
         z_tolerance = MESH_Z_TOLERANCE if (self._mesh and self._mesh.get("loaded_at")) else 0.02
         if max(abs(shift[0]), abs(shift[1])) > 0.02 or abs(shift[2]) > z_tolerance:
-            raise ValueError("a work offset is in force (X%+.2f Y%+.2f Z%+.2f): home with G28 first" % shift)
+            raise ValueError(_work_origin(shift))
         return moved
 
     def _closeup_args(self, data, config):

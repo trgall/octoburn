@@ -60,9 +60,9 @@ Open the **OctoBurn** tab in OctoPrint.
 
 From the top down:
 
-- **Status strip.** One chip each for: ready or not, the head fitted, the laser (safe or armed,
-  with the time left), LightBurn, the door, the surface the printer follows, the rotary, and the
-  air purifier. Green is good, red needs you, grey is off.
+- **Status strip.** One chip each for: ready or not, the head fitted, the laser (the mode and
+  "not armed", or armed with the time left), LightBurn, the door, the surface the printer follows
+  ("Flat" when no height map is loaded), the rotary, and the air purifier. Green is good, red needs you, grey is off.
 - **Safety bar.** Appears only when it matters: the laser is armed (with **Disarm**), a job is
   running (with **Stop**), LightBurn's job ended in an alarm, or something failed. The armed
   and running bars stay in view while you scroll.

@@ -123,7 +123,8 @@ def test_ten_seconds_without_an_answer_shows_status_unknown_not_the_last_known_s
     assert "self.uiStatusUnknown(now - statusFresh > STATUS_UNKNOWN_MS)" in _function(source, "statusClock")
     assert "self.uiStatusUnknown(false)" in _function(source, "statusAnswered")
     chips = _function(source, "uiChips")
-    assert chips.index("self.uiStatusUnknown()") < chips.index('"Safe"') and "Unknown" in chips
+    assert chips.index("self.uiStatusUnknown()") < chips.index('"No mode, not armed"') and "Unknown" in chips
+    assert '"Safe"' not in chips and '", safe"' not in chips        # "safe" beside a laser invites misreading: it says "not armed"
 
 
 def test_the_status_is_read_again_when_the_server_reports_a_door_or_a_detection():

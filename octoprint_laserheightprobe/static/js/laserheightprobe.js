@@ -155,7 +155,12 @@ $(function () {
         });
         self.doorInfo = ko.observable(null);
         self.doorOpen = ko.pureComputed(function () { var d = self.doorInfo(); return !!(d && d.state === "open"); });
-        self.dotMessage = ko.observable("");
+        // The red dot is used from four panes: each says what it did on its own pane (one message
+        // used to show on the Burn and Camera panes at once, and not at all on the other two).
+        self.dotMessage = ko.observable("");            // Camera: the height at the box
+        self.focusMessage = ko.observable("");          // Burn: focusing
+        self.mapMessage = ko.observable("");            // Surface: making and changing the map
+        self.obstacleMessage = ko.observable("");       // Camera: marking and clearing obstacles
         self.dotBusy = ko.observable(false);
         self.purifierMessage = ko.observable("");
         self.closeupBox = ko.observable(null);          // {x0, y0, x1, y1} in LightBurn mm
@@ -209,7 +214,7 @@ $(function () {
             if (!self.canProbe()) return "You do not have permission to run this.";
             if (!self.probeConfigured()) return "This needs the probe board, and none is set up (Settings > OctoBurn > Probe board).";
             if (self.settingsError()) return "Fix the settings first.";
-            if (self.heightsMissing().length) return "Set safe Z and the Z floor first (Heights, above).";
+            if (self.heightsMissing().length) return "Set Safe Z and Z floor first (Heights, further down this page).";
             return "";
         });
 
@@ -268,8 +273,11 @@ $(function () {
         });
 
         self.heightsText = ko.pureComputed(function () {
-            var missing = self.heightsMissing();
-            return missing.length ? "Not set yet: " + missing.join(", ") + ". No job runs until both are set." : "";
+            // by the fields' own labels, never the settings' keys
+            var missing = self.heightsMissing().map(function (key) { return {safe_z: "Safe Z", z_floor: "Z floor"}[key] || key; });
+            if (!missing.length) return "";
+            return missing.join(" and ") + (missing.length === 1 ? " is not set yet. Set it" : " are not set yet. Set both") +
+                " here before measuring the points.";
         });
 
         function selected() {
@@ -300,7 +308,7 @@ $(function () {
             if (!r) return "";
             var text = new Date(r.finished * 1000).toLocaleString() + ". ";
             if (!r.complete) text += "Incomplete: the job stopped before the last point. ";
-            text += "Trigger Z is the commanded Z of the step that tripped, true trip within one " +
+            text += "Trigger Z is the height of the step at which the probe touched; the true touch is within one " +
                     "fine step (" + r.fine_step + " mm) above it. ";
             text += self.tableModule() ? "Focus Z for " + self.tableModule() + ". " : "";
             text += "LightBurn Z offset: focus here minus focus at the datum; positive = higher.";
@@ -1019,25 +1027,36 @@ $(function () {
         });
         self.detectedText = ko.pureComputed(function () {
             var d = self.detected();
-            if (!d) return "Not read yet.";
-            var parts = [d.toolhead || "toolhead unknown"];
-            if (d.laser) parts.push(d.module ? "the " + d.module : "a laser M1006 cannot name: pick it below");
-            parts.push(d.rotary ? (d.rotary_unusable ? "rotary attached but unusable" : "rotary on") : "no rotary");
+            if (!d) return "What is fitted has not been read from the printer yet.";
+            var parts = [(d.toolhead || "a head it does not name") + (d.laser && d.module ? " (the " + d.module + ")" : "")];
+            if (d.laser && !d.module) parts.push("a laser the printer cannot name (pick it below)");
+            parts.push(d.rotary ? (d.rotary_unusable ? "the rotary plugged in but unusable" : "the rotary plugged in") : "no rotary");
             if (d.security) {
-                parts.push(d.security.state === 0 ? "laser on the head (safety 0)"
-                    : "laser will not fire (safety 0x" + d.security.state.toString(16) + ", roll " + d.security.roll + ")");
+                parts.push(d.security.state === 0 ? "the laser clipped onto the head"
+                    : "the laser will not fire: " + securityWords(d.security));
             }
-            return parts.join(" · ");
+            return "The printer reports: " + parts.join(", ") + ".";
         });
+        // The laser module's own safety report (M2002 S1) in words; the code stays for a bug report.
+        function securityWords(sec) {
+            var why = {4: "it is not clipped onto the head", 2: "it is too hot"}[sec.state] || "it reports a fault";
+            return why + " (code 0x" + sec.state.toString(16) + ")";
+        }
         self.detectedWarning = ko.pureComputed(function () {
             var d = self.detected();
             return !!(d && d.security && d.security.state !== 0);
         });
 
+        // Detect sits in the status strip and on the Control tab's panel: a failure shows under the
+        // strip and in the panel (it used to go to the Laser card, three cards down the Burn pane)
         self.detect = function () {
-            self.laserMessage("");
-            command("detect").done(function (out) { self.detected(out.detected); self.refresh(); })
-                .fail(fail(self.laserMessage));
+            self.panelError("");
+            command("detect").done(function (out) { self.error(""); self.detected(out.detected); self.refresh(); })
+                .fail(function (response) {
+                    var text = "Detect failed: " + errorText(response);
+                    self.error(text);
+                    self.panelError(text);
+                });
         };
 
         // -- pointer and beam offset (by hand, from the Control tab) ---------------------
@@ -1091,10 +1110,10 @@ $(function () {
         });
         self.measureRotary = function () {
             var last = self.hereLast();
-            if (!last) { self.laserMessage("Probe here on the top of the object first (Control tab)."); return; }
+            if (!last) { self.uiRotaryMeasure("Probe here on the top of the object first (Control tab)."); return; }
             var from = number(self.rotaryFrom()), to = number(self.rotaryTo());
             if (from === null || to === null || to - from < 20) {
-                self.laserMessage("Guess where the body runs (free end and chuck end), at least 20 mm apart.");
+                self.uiRotaryMeasure("Guess where the body runs (free end and chuck end), at least 20 mm apart.");
                 return;
             }
             var params = {axis_x: last.x, crown: last.z, free_end_guess: from, chuck_end_guess: to,
@@ -1102,8 +1121,9 @@ $(function () {
             if (number(self.rotaryKnown()) !== null) params.known_diameter = number(self.rotaryKnown());
             if (!window.confirm("Measure the object in the chuck? The head touches the rotary housing past " +
                                 "the soft Y limit first, then the object inside Y" + from + " to Y" + to + ", walking out to find its ends.")) return;
+            self.uiRotaryMeasure("");
             command("rotary", {params: params}).done(function () { self.running(true); })
-                .fail(fail(self.laserMessage));
+                .fail(fail(self.uiRotaryMeasure));
         };
         self.downloadTemplate = function () {
             command("rotary_template").done(function (out) {
@@ -1114,9 +1134,9 @@ $(function () {
                 document.body.appendChild(link);
                 link.click();
                 window.setTimeout(function () { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
-                self.laserMessage("Saved " + out.filename + ": rotary diameter " + out.summary.diameter.toFixed(2) +
-                                  ", " + out.summary.touches + " touches.");
-            }).fail(fail(self.laserMessage));
+                self.uiRotaryCheck("Saved " + out.filename + ": rotary diameter " + out.summary.diameter.toFixed(2) +
+                                   ", " + out.summary.touches + " touches.");
+            }).fail(fail(self.uiRotaryCheck));
         };
         self.rotaryTurnText = ko.observable("");
         self.rotaryTurn = function (how) {
@@ -1272,7 +1292,7 @@ $(function () {
                     (p.air_age_s !== null && p.air_age_s !== undefined ? " (" + Math.round(p.air_age_s) + " s ago)." : ".");
             }
             var text = p.power ? "Running at gear " + p.gear + ": " + p.reason + "." :
-                (p.phase === "idle" ? "Idle (" + p.reason + ")." : p.reason + ".");
+                (p.phase === "idle" ? "Idle" + (p.reason ? ". It last stopped because: " + p.reason : "") + "." : p.reason + ".");
             if (p.dose_j) text += " This job: " + Math.round(p.dose_j) + " J.";
             if (!p.ha) text += " No Home Assistant token: no socket or air readings, so the fan runs on a timer.";
             var f = p.filter || {};
@@ -1315,47 +1335,48 @@ $(function () {
             var c = self.dotCentre();
             self.dotBusy(true);
             self.laserMessage("");
-            self.dotMessage("Focusing from the red dot (about a minute)...");
+            self.focusMessage("Focusing from the red dot (about a minute)...");
             command("dot_focus", c).done(function (r) {
-                self.dotMessage("Flat mode, focus Z" + r.focus_z.toFixed(2) + ": the work is " + r.height.toFixed(2) +
+                self.focusMessage("Flat mode, focus Z" + r.focus_z.toFixed(2) + ": the work is " + r.height.toFixed(2) +
                     " mm above the bed at the box centre. Arm the laser to burn.");
-            }).fail(fail(self.dotMessage)).always(function () { self.dotBusy(false); });
+            }).fail(fail(self.focusMessage)).always(function () { self.dotBusy(false); });
         };
         self.dotMap = function () {
             var b = self.closeupBox();
             self.dotBusy(true);
-            self.dotMessage("Mapping with the red dot (about 12 s a point)...");
+            self.mapMessage("Mapping with the red dot (about 12 s a point)...");
             command("dot_map", {x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, step: parseFloat(self.dotMapStep())}).done(function (r) {
                 var c = r.compare || [];
-                self.dotMessage("Red-dot map: " + r.points + " points" + (r.failed.length ? " (" + r.failed.length + " failed)" : "") +
+                self.mapMessage("Red-dot map: " + r.points + " points" + (r.failed.length ? " (" + r.failed.length + " failed)" : "") +
                     (c.length ? ", against the old map " + Math.min.apply(null, c).toFixed(2) + " to +" + Math.max.apply(null, c).toFixed(2) + " mm" : "") +
-                    " (loaded in the printer if a map was loaded; otherwise press Load map).");
-            }).fail(fail(self.dotMessage)).always(function () { self.dotBusy(false); });
+                    " (loaded in the printer if a map was loaded; otherwise press Load into the printer).");
+            }).fail(fail(self.mapMessage)).always(function () { self.dotBusy(false); });
         };
         self.mapBed = function () {
             command("map_bed").done(function (r) {
                 self.heightMap(r.height_map || null);
-                self.dotMessage("Back to the bed map.");
-            }).fail(fail(self.dotMessage));
+                self.mapMessage("Back to the bed map.");
+            }).fail(fail(self.mapMessage));
         };
         self.dotCalibrate = function () {
             var c = self.dotCentre();
             self.dotBusy(true);
-            self.dotMessage("Calibrating the red dot (about 3 minutes)...");
+            self.closeupCalibMessage("Calibrating the red dot (about 3 minutes)...");
             command("dot_calibrate", {x: c.x, y: c.y, clear: true}).done(function (r) {
-                self.dotMessage("Red dot calibrated: fit within " + r.model.residual_px.toFixed(2) + " px, " +
+                self.closeupCalibMessage("Red dot calibrated: fit within " + r.model.residual_px.toFixed(2) + " px, " +
                     r.mm_per_px_z100.toFixed(3) + " mm per px at Z100.");
-            }).fail(fail(self.dotMessage)).always(function () { self.dotBusy(false); });
+                self.refresh();
+            }).fail(fail(self.closeupCalibMessage)).always(function () { self.dotBusy(false); });
         };
         self.obstacleMark = function () {
             var b = self.closeupBox();
             command("obstacle_add", {box: [b.x0, b.y0, b.x1, b.y1], height: parseFloat(self.closeupHeight())})
-                .done(function (r) { self.obstacles(r.obstacles || []); })
-                .fail(fail(self.closeupMessage || self.headSwapMessage));
+                .done(function (r) { self.obstacleMessage(""); self.obstacles(r.obstacles || []); })
+                .fail(fail(self.obstacleMessage));
         };
         self.obstacleClear = function () {
-            command("obstacle_clear").done(function (r) { self.obstacles(r.obstacles || []); })
-                .fail(fail(self.headSwapMessage));
+            command("obstacle_clear").done(function (r) { self.obstacleMessage(""); self.obstacles(r.obstacles || []); })
+                .fail(fail(self.obstacleMessage));
         };
         self.readyToPrint = function () {
             command("ready_to_print").done(function (r) {
@@ -1798,7 +1819,9 @@ $(function () {
         }
         self.uiArmPending = ko.observable(false);
         self.uiCopied = ko.observable("");
-        self.uiRotaryCheck = ko.observable("");
+        self.uiRotaryCheck = ko.observable("");       // the Rotary pane's messages, one per card
+        self.uiRotaryMeasure = ko.observable("");
+        self.uiRotaryDot = ko.observable("");
         self.uiReady = ko.observableArray([]);
         self.uiAutoFrame = ko.observable(false);
         self.uiReadyBad = ko.pureComputed(function () {
@@ -1923,15 +1946,19 @@ $(function () {
                          level: "warn", title: "No answer for more than 10 seconds. The laser may be armed."}];
             }
             if (self.uiReady().length) {
-                chips.push({label: "Ready", icon: "fas fa-clipboard-check", value: self.uiReadyBad() ? self.uiReadyBad() + " to fix" : "Yes",
-                            level: self.uiReadyBad() ? "bad" : "ok", title: "See Ready to burn on the Burn tab"});
+                // the same words as the Ready to burn card's heading, so the two never disagree
+                var toCheck = self.uiReady().filter(function (c) { return c.level === "warn"; }).length;
+                chips.push({label: "Ready", icon: "fas fa-clipboard-check",
+                            value: self.uiReadyBad() ? self.uiReadyBad() + " to fix" : (toCheck ? "Yes, " + toCheck + " to check" : "Yes"),
+                            level: self.uiReadyBad() ? "bad" : (toCheck ? "warn" : "ok"), title: "See Ready to burn on the Burn tab"});
             }
             var d = self.detected();
             var head = !d ? {value: "Reading", level: "off"} :
                 (d.laser ? (d.security && d.security.state !== 0 ?
-                    {value: (d.module || "Laser") + ", will not fire", level: "warn",
-                     title: "Safety 0x" + d.security.state.toString(16) + ": the laser is not seated on the head"} :
-                    {value: d.module || d.toolhead || "Laser", level: "ok", title: d.toolhead})
+                    {value: (d.module || "Laser") + (d.security.state === 4 ? ", not clipped on" : ", will not fire"), level: "warn",
+                     title: "The laser will not fire: " + securityWords(d.security) + ". Seat it on the head, then press Detect."} :
+                    {value: d.module || d.toolhead || "Laser", level: "ok",
+                     title: "The printer reports " + (d.toolhead || "a laser") + ", clipped onto the head"})
                  : {value: d.toolhead || "3D print head", level: "info"});
             chips.push($.extend({label: "Head", icon: "fas fa-microchip"}, head));
             var b = self.bridge() || {};
@@ -1939,8 +1966,9 @@ $(function () {
                 (b.laser_seconds_left ? {value: self.uiArmedChip, level: "bad"} :      // counts down by itself
                  (self.uiAlarm() ? {value: "Alarm", level: "bad", title: self.uiAlarm() + " Press Stop in LightBurn, " +
                                     "reconnect it, or set the mode again to clear it."} :
-                 (b.mode ? {value: self.uiModeName() + (self.uiDryRun() ? ", dry run" : ", safe"), level: "info"} :
-                  {value: "Safe", level: "ok", title: "No mode picked: nothing LightBurn sends moves the head"})));
+                 (b.mode ? {value: self.uiModeName() + " mode, " + (self.uiDryRun() ? "dry run, " : "") + "not armed", level: "info",
+                            title: "LightBurn can move the head. Nothing burns until you arm the laser."} :
+                  {value: "No mode, not armed", level: "ok", title: "No mode picked: nothing LightBurn sends moves the head"})));
             if (b.enabled && self.uiPlatform()) {
                 // what is fitted on the bed raises the focus: said on the chip that says what can fire
                 if (!b.laser_seconds_left) laser.value += platformNote();
@@ -1949,16 +1977,19 @@ $(function () {
             }
             chips.push($.extend({label: "Laser", icon: "fas fa-bolt"}, laser));
             chips.push({label: "LightBurn", icon: "fas fa-link", value: b.client ? "Connected" : "Not connected",
-                        level: b.client ? "ok" : "off", title: b.client ? "From " + b.client : "No LightBurn connection"});
+                        level: b.client ? "ok" : "off", title: b.client ? "LightBurn is connected" : "No LightBurn connection"});
             var door = self.doorInfo();
             chips.push({label: "Door", icon: "fas fa-door-closed",
                         value: !door ? "Unknown" : (door.state === "open" ? "Open" : "Closed"),
                         level: !door ? "off" : (door.state === "open" ? (b.laser_seconds_left ? "bad" : "warn") : "ok")});
             var m = self.meshState() || {}, hm = self.heightMap() || {};
+            // not loaded: no laser height map is in the printer, so the head keeps one focus height over
+            // the whole bed (it used to name the printer's own mesh, which is not in use with a laser on)
             chips.push({label: "Surface", icon: "fas fa-mountain",
-                        value: m.loaded ? (hm.source === "red dot" ? "Object map" : "Bed map") : "Print mesh",
+                        value: m.loaded ? (hm.source === "red dot" ? "Follows the object map" : "Follows the bed map") : "Flat (no height map)",
                         level: m.loaded ? (hm.source === "red dot" ? "info" : "ok") : "off",
-                        title: m.loaded ? "The printer follows the loaded height map" : "No laser height map in the printer"});
+                        title: m.loaded ? "A height map is loaded in the printer: every move follows it"
+                                        : "No height map is loaded in the printer: the head keeps one focus height over the whole bed"});
             if (self.rotaryOn()) {
                 var r = self.rotary();
                 chips.push({label: "Rotary", icon: "fas fa-sync-alt",
@@ -1970,7 +2001,9 @@ $(function () {
             chips.push({label: "Air", icon: "fas fa-wind",
                         value: p.enabled === false ? "Off" : (p.power ? "Gear " + p.gear : "Idle"),
                         level: p.enabled === false ? "off" : (p.power ? "info" : "ok"),
-                        title: self.purifierText()});
+                        // idle: not the reason it last stopped, which may be hours old
+                        title: p.enabled !== false && !p.power && p.phase === "idle"
+                            ? "The air purifier is idle. It starts by itself during a burn." : self.purifierText()});
             return chips.map(function (c) { return $.extend({title: ""}, c); });
         });
         // The strip is worked out again at every answer: draw it again only when it has changed
@@ -1994,7 +2027,7 @@ $(function () {
             if (!b.mode) return "Pick a mode first.";
             if (self.doorOpen()) return "The enclosure door is open.";
             if (d.laser === false) return "No laser is fitted.";
-            if (d.security && d.security.state !== 0) return "The laser is not seated on the head (safety 0x" + d.security.state.toString(16) + ").";
+            if (d.security && d.security.state !== 0) return "The laser will not fire: " + securityWords(d.security) + ".";
             if (self.running()) return "A job is running.";
             return "";
         });
@@ -2065,11 +2098,11 @@ $(function () {
             if (mode === "dot") { self.dotFocus(); return; }
             if (mode === "frame") {
                 self.dotBusy(true);
-                self.dotMessage("Measuring the Frame's centre with the red dot (about a minute)...");
+                self.focusMessage("Measuring the Frame's centre with the red dot (about a minute)...");
                 command("focus_frame").done(function (r) {
-                    self.dotMessage("Flat mode, focus Z" + r.focus_z.toFixed(2) + " from the Frame's centre. Arm the laser to burn.");
+                    self.focusMessage("Flat mode, focus Z" + r.focus_z.toFixed(2) + " from the Frame's centre. Arm the laser to burn.");
                     self.refresh();
-                }).fail(fail(self.dotMessage)).always(function () { self.dotBusy(false); });
+                }).fail(fail(self.focusMessage)).always(function () { self.dotBusy(false); });
                 return;
             }
             var extra = {dry_run: !!dry};
@@ -2107,10 +2140,12 @@ $(function () {
             if (v && v.time && !r.stale) lines.push({text: "Verified " + uiAgo(v.time) + ": the top within " + v.rms.toFixed(2) + " mm rms (worst " + (v.worst.miss >= 0 ? "+" : "") + v.worst.miss.toFixed(2) + ")" + (v.sideways_worst != null ? ", crest " + (v.sideways_worst >= 0 ? "+" : "") + v.sideways_worst.toFixed(2) + " mm sideways" : "") + ".", tone: Math.abs(v.worst.miss) > 0.5 || Math.abs(v.sideways_worst || 0) > 1.0 ? "text-warning" : "text-success"});
             return lines;
         });
-        function rotaryJob(name, data, what) {
-            self.uiRotaryCheck("");
-            command(name, data || {}).done(function () { self.running(true); self.uiRotaryCheck(what); })
-                .fail(fail(self.uiRotaryCheck));
+        // each message under the buttons of its own card: the measurement's, the measuring's, the red dot's
+        function rotaryJob(name, data, what, target) {
+            target = target || self.uiRotaryCheck;
+            target("");
+            command(name, data || {}).done(function () { self.running(true); target(what); })
+                .fail(fail(target));
         }
         self.uiRotaryHousing = function () {
             rotaryJob("rotary_check", {}, "Checking the housing (about a minute)...");
@@ -2125,19 +2160,19 @@ $(function () {
             if (to !== null) params.chuck_end_guess = to;
             if (!window.confirm("Measure the object again, starting from the last measurement? The head touches the rotary " +
                                 "housing past the soft Y limit first and follows it if the rotary has moved.")) return;
-            rotaryJob("rotary", {params: params}, "Measuring from the last measurement (about 20 minutes)...");
+            rotaryJob("rotary", {params: params}, "Measuring from the last measurement (about 20 minutes)...", self.uiRotaryMeasure);
         };
         self.uiRotaryResume = function () {
-            rotaryJob("rotary", {params: {resume: true, seed: "last"}}, "Resuming the measurement...");
+            rotaryJob("rotary", {params: {resume: true, seed: "last"}}, "Resuming the measurement...", self.uiRotaryMeasure);
         };
 
         self.uiRotaryDotCheck = function () {
             self.dotBusy(true);
-            self.uiRotaryCheck("Reading the object's top with the red dot at six points (about 3 minutes, laser off)...");
+            self.uiRotaryDot("Reading the object's top with the red dot at six points (about 3 minutes, laser off)...");
             command("dot_rotary_check", {points: 6}).done(function (r) {
-                self.uiRotaryCheck("Red dot minus the measurement: " + (r.mean_diff >= 0 ? "+" : "") + r.mean_diff.toFixed(2) +
+                self.uiRotaryDot("Red dot minus the measurement: " + (r.mean_diff >= 0 ? "+" : "") + r.mean_diff.toFixed(2) +
                     " mm on average (spread " + r.spread.toFixed(2) + " mm). Height only: it cannot see the object shifted sideways.");
-            }).fail(fail(self.uiRotaryCheck)).always(function () { self.dotBusy(false); });
+            }).fail(fail(self.uiRotaryDot)).always(function () { self.dotBusy(false); });
         };
 
         // -- 3D printing: the bed mesh (the Printing pane) ----------------------------------
