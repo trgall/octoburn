@@ -21,7 +21,13 @@
             title="Ask the printer what is fitted (M1006, M114, the laser's safety state)"><i class="fas fa-sync-alt"></i> Detect</button>
   </div>
 
-  <!-- the safety bar: armed, running, waiting for a tap, failed -->
+  <!-- the safety bar: status unknown, armed, alarm, running, waiting for a tap, failed -->
+  <div class="lhp-bar lhp-bar-unknown" role="alert" data-bind="visible: uiStatusUnknown">
+    <i class="fas fa-question-circle"></i>
+    <strong>Status unknown.</strong>
+    <span class="lhp-bar-note">OctoPrint has not answered for more than 10 seconds, so what this page shows may be out of date:
+      the laser may be armed. The page keeps asking.</span>
+  </div>
   <div class="lhp-bar lhp-bar-armed" data-bind="visible: uiArmed">
     <i class="fas fa-exclamation-triangle"></i>
     <strong data-bind="text: uiArmedText"></strong>

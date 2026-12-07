@@ -2135,3 +2135,43 @@ def test_a_work_offset_is_refused_in_the_same_words_with_the_automatic_home_off(
     _home_sent(p)
     p._auto_retry_at = 0.0
     assert p._auto_offset is None and p._auto_mode_step() is None and "home with G28 X Y Z first" in p._auto_why
+
+
+# -- the status the page asks for every few seconds (the safety display) ------------------------------
+
+class _Request(object):
+    def __init__(self, **args):
+        self.args = args
+
+
+def test_the_light_status_is_part_of_the_full_status_and_the_page_can_ask_for_it_alone(module, tmp_path):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    light, full = p._status_light(), p._status()
+    assert set(light) < set(full) and "log" not in light and "points" not in light and "table" not in light
+    for key in ("running", "mode", "progress", "bridge", "door", "detected", "ready", "purifier", "mesh", "rotary"):
+        assert key in light, key
+    for key in light:
+        if key not in ("bridge", "ready"):                    # those two count seconds
+            assert full[key] == light[key], key
+    assert set(p.on_api_get(_Request(light="1"))) == set(light)
+    assert set(p.on_api_get(_Request())) == set(full)
+    assert light["bridge"]["laser_seconds_left"] > 0          # the armed state is in it
+
+
+def test_asking_for_the_light_status_again_and_again_reads_no_file_sends_nothing_and_changes_nothing(
+        module, tmp_path, monkeypatch):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    p._status()                                               # whatever is read once and kept has been read
+
+    def no_files(*args, **kwargs):
+        raise AssertionError("the polled status touched the disk: %r" % (args,))
+    monkeypatch.setattr(p, "_read_json", no_files)
+    monkeypatch.setattr(module.os, "listdir", no_files)
+    armed_until, lines, serial = p._grbl.context.laser_until, list(sender.lines), list(p._printer.machine.sent)
+    saves, log, messages = p._settings.saves, list(p._log), list(p._plugin_manager.sent)
+    for _ in range(40):
+        status = p._status_light()
+    assert status["bridge"]["state"] == "Idle" and status["bridge"]["laser_seconds_left"] > 0
+    assert p._grbl.context.laser_until == armed_until         # asking does not arm, disarm or extend
+    assert sender.lines == lines and sender.urgent_lines == [] and p._printer.machine.sent == serial
+    assert p._settings.saves == saves and list(p._log) == log and p._plugin_manager.sent == messages

@@ -157,6 +157,9 @@
 .lhp-bar-armed .btn-danger { background: #fff; color: #b71c1c; text-shadow: none; border-color: #fff; font-weight: 600; }
 .lhp-bar-run { background: #e8f1f8; color: #1f4e6e; border: 1px solid #b7d3e6; }
 .lhp-bar-tap { background: #fff6dd; color: #6b4e00; border: 1px solid #f0d27a; }
+/* status unknown, and the bridge's alarm: not sticky, so they never lie over the armed bar */
+.lhp-bar-unknown, .lhp-bar-alarm { position: static; }
+.lhp-bar-unknown { background: #fff6dd; color: #6b4e00; border: 1px solid #f0d27a; }
 .lhp-progress { flex: 1 1 160px; margin: 0; height: 10px; min-width: 120px; }
 .lhp-alert { margin-bottom: 10px; }
 .lhp-alert h4 { margin-top: 0; }

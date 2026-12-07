@@ -341,6 +341,7 @@ you add `--apply`. `--apply` needs LightBurn closed and backs up `prefs.ini` fir
 | "The probe stays in alarm after two resets and a stow" | On the Probe pane press Stow, then Reset alarm, then Test the wiring. Look at the probe's LED and pin. |
 | "The touchscreen did not answer" (photos) | Try again: the touchscreen is sometimes slow. |
 | The burn did not mark | Check the material (blue tape barely marks), the focus line on the Burn pane, and that you armed it. |
+| "Status unknown" | OctoPrint has not answered the page for more than 10 seconds. Check that OctoPrint is running and reachable; the page keeps asking. Until it answers, treat the laser as armed. |
 | Burn landed off on the rotary | Has the rotary moved? Then Measure again. |
 | LightBurn cannot connect | Is the LightBurn computer's IP still the one in the firewall rule and `bridge_allow`? Only one LightBurn can be connected at a time. |
 | Anything else | Open the Activity log at the bottom of the tab. It says what happened and why. |
