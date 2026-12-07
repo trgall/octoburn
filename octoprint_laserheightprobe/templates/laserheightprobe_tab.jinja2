@@ -294,7 +294,12 @@
       <div class="lhp-fields">
         <label>Height of the tallest thing under the dashed area <input type="number" step="0.1" min="0" class="input-mini" data-bind="value: closeupHeight"> mm</label>
         <label class="muted">Stand-off <input type="number" step="1" min="35" class="input-mini" data-bind="value: closeupStandoff"> mm</label>
+        <span class="muted lhp-small" data-bind="text: closeupStandoffHint"></span>
       </div>
+      <p class="text-warning lhp-small" data-bind="visible: closeupStandoffBad">
+        <span data-bind="text: closeupStandoffWarning"></span>
+        <button class="btn btn-mini" data-bind="click: closeupStandoffFix, enable: canProbe() && !running(), visible: closeupStandoffSuggest() !== null">Set Stand-off to <span data-bind="text: closeupStandoffSuggest"></span> mm</button>
+      </p>
       <p class="lhp-msg" data-bind="text: closeupMessage, visible: closeupMessage"></p>
     </div>
 
@@ -705,6 +710,10 @@
     <details class="lhp-card lhp-details laserheightprobe-calib" data-bind="visible: uiHasCamera">
       <summary><i class="fas fa-camera"></i> Close-up camera and red dot <span class="muted" data-bind="text: closeupCalibState"></span></summary>
       <p class="lhp-small" data-bind="text: closeupCalibInUse"></p>
+      <p class="text-warning lhp-small" data-bind="visible: closeupStandoffBad">
+        <span data-bind="text: closeupStandoffWarning"></span>
+        <button class="btn btn-mini" data-bind="click: closeupStandoffFix, enable: canProbe() && !running(), visible: closeupStandoffSuggest() !== null">Set Stand-off to <span data-bind="text: closeupStandoffSuggest"></span> mm</button>
+      </p>
       <!-- ko if: closeupCalibSummary -->
       <div class="lhp-calib-new">
         <p><strong>New calibration, not in use yet.</strong>
@@ -746,6 +755,8 @@
           at 100 % (no scaling) and tape it flat in the middle of the bare bed. It need not print true to size: the head's own moves measure it.
           <span data-bind="visible: closeupCalibBoard() === 'split'">Lay the two sheets next to each other, long edges together, not overlapping,
             the pair in the middle of the bed. How exactly they lie to each other does not matter: each sheet is measured on its own.</span>
+          <span data-bind="visible: closeupCalibLarge">This board is photographed from Z80 up, so close-ups afterwards need a Stand-off of 80 mm or more
+            (the default is 50): the page offers to change that setting once the calibration is in use.</span>
           Its thickness: <input type="number" class="input-mini" step="0.05" min="0" max="10" data-bind="value: closeupCalibPaper, enable: !running()"> mm (paper 0.1).</li>
         <li><label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibClear">
           The bed holds nothing but the board (or the crosses' paper): the head goes down to

@@ -1119,6 +1119,42 @@ $(function () {
             }
             return text;
         });
+        // The Stand-off setting against the calibration in use (from the server, for flat work). A
+        // calibration from the large board starts at Z80 and the setting's default is 50: every
+        // close-up was then refused. The page says so and offers the change; it never makes it itself.
+        self.closeupStandoffInfo = ko.pureComputed(function () {
+            return (self.closeupInfo() || {}).standoff || null;
+        });
+        self.closeupStandoffBad = ko.pureComputed(function () {
+            var s = self.closeupStandoffInfo();
+            return !!s && !s.ok;
+        });
+        self.closeupStandoffSuggest = ko.pureComputed(function () {
+            var s = self.closeupStandoffInfo();
+            return s && !s.ok && s.suggest !== null && s.suggest !== undefined ? s.suggest : null;
+        });
+        self.closeupStandoffHint = ko.pureComputed(function () {
+            var s = self.closeupStandoffInfo();
+            if (!s) return "";
+            return "Empty: the setting, " + s.value + " mm." + (s.lo === null ? "" :
+                " The camera calibration covers " + s.lo + " to " + s.hi + " mm above the bare bed.");
+        });
+        self.closeupStandoffWarning = ko.pureComputed(function () {
+            var s = self.closeupStandoffInfo();
+            if (!s || s.ok) return "";
+            if (s.lo === null) return "The Stand-off setting cannot reach the heights the camera calibration in use covers: " +
+                "close-ups are refused. Calibrate with a board that is photographed from the height you work at.";
+            return "The Stand-off setting is " + s.value + " mm, but the camera calibration in use covers " + s.lo + " to " +
+                s.hi + " mm above the bare bed: close-ups are refused until the setting is changed.";
+        });
+        self.closeupStandoffFix = function () {
+            var to = self.closeupStandoffSuggest();
+            if (to === null) return;
+            command("closeup_standoff", {value: to}).done(function (out) {
+                self.closeupMessage("The Stand-off setting is now " + out.value + " mm.");
+                self.refresh();
+            }).fail(fail(self.closeupMessage));
+        };
         self.closeupStartText = ko.pureComputed(function () {
             var h = parseFloat(self.closeupHeight());
             return "Take close-up at height " + (isNaN(h) ? "?" : h.toFixed(1)) + " mm" + (h === 0 ? " (flat)" : "");
@@ -1547,7 +1583,9 @@ $(function () {
             }
             command("closeup_calib_accept", ask).done(function (out) {
                 self.closeupCalibMessage("The new calibration is in use." + (out.kept ? " The one before is kept: " +
-                    "\"Go back to the previous calibration\" brings it back." : ""));
+                    "\"Go back to the previous calibration\" brings it back." : "") +
+                    (out.standoff && !out.standoff.ok ? " The Stand-off setting (" + out.standoff.value + " mm) is outside " +
+                        "what it covers: see the note at the top of this card." : ""));
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));
         };

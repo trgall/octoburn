@@ -895,9 +895,18 @@ what it replaces, and keeps the calibration it replaces (the last five, as
 folder). **Go back to the previous calibration** puts the newest kept one back in use and keeps
 the one it replaces, so pressing it twice ends where it started. A calibration that is not lined
 up with the laser, or whose numbers no camera could have (a focal length or lens centre far
-outside the photo, or not a number), is refused. The same steps are API commands:
+outside the photo, or not a number), is refused.
+
+A calibration covers the head heights its board was photographed from, and a close-up outside
+them is refused. The **Stand-off** setting (how high the head goes above the work for a close-up,
+default 50 mm) must therefore be inside that range: a calibration from the large board or the two
+Letter sheets starts at Z80. The Camera pane shows the range beside its Stand-off field; when the
+setting is outside it, the pane and the calibration card say so and offer a button that sets it to
+the nearest height that works (nothing changes it without that button), and the refusal itself
+says what to set. The same steps are API commands:
 `closeup_calib_capture` with `clear: true`, `closeup_calib_solve`, `closeup_calib_tie`,
-`closeup_calib_accept`, `closeup_calib_discard`, `closeup_calib_restore`.
+`closeup_calib_accept`, `closeup_calib_discard`, `closeup_calib_restore`, and `closeup_standoff`
+with `value` for the Stand-off button.
 The photos keep which board they are of and the thickness you gave for it: **Solve the lens**
 uses those, also after the page is reloaded, unless you change the thickness or a box first.
 

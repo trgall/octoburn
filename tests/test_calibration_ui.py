@@ -63,6 +63,16 @@ def test_use_this_calibration_asks_first_and_says_what_it_replaces():
     assert "c.crosses_older" in accept and "old offset" in accept      # lined up with the laser as it was before
 
 
+def test_the_tab_offers_to_change_the_stand_off_and_never_changes_it_by_itself():
+    source = _source()
+    assert 'command("closeup_standoff", {value: to})' in _function(source, "closeupStandoffFix")
+    assert source.count('command("closeup_standoff"') == 1       # only the button's own function
+    tab = _template("laserheightprobe_tab.jinja2")
+    assert tab.count("click: closeupStandoffFix") == 2             # on the Camera pane and on the calibration card
+    assert "closeupStandoffHint" in tab and "closeupStandoffWarning" in _card("laserheightprobe-calib")
+    assert "Z45 is the lowest calibrated" not in _template("laserheightprobe_settings.jinja2")
+
+
 def test_going_back_to_the_previous_calibration_is_a_button_that_asks_first():
     restore = _function(_source(), "closeupCalibRestore")
     assert restore.index("window.confirm") < restore.index('command("closeup_calib_restore"')

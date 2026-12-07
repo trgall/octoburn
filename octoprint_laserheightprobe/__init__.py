@@ -316,6 +316,7 @@ class LaserHeightProbePlugin(
         "closeup_calib_accept": "PROBE",
         "closeup_calib_discard": "PROBE",
         "closeup_calib_restore": "PROBE",
+        "closeup_standoff": "PROBE",
         "markers_find": "PROBE",
         "markers_last": "VIEW",
         "bedcam_calibrate": "PROBE",
@@ -2416,9 +2417,32 @@ class LaserHeightProbePlugin(
                                                   residuals=model.residuals, t=list(model.t),
                                                   since=self._closeup_model_since()),
             last=self._closeup_last, request=self._closeup_request, calib=self._calib_status(),
+            standoff=self._standoff_status(model),
             markers=self._markers_status(),
             base=str(self._config().get("closeup_base") or "headcam"),
             bedcam=self._bedcam_summary(self._bedcam_model()))
+
+    def _standoff_status(self, model):
+        """The Stand-off setting against the calibration in use, for flat work
+        (closeup_plan.standoff_check): what the tab shows beside the field, and what it offers
+        to change the setting to. None with no calibration, or a setting that is not a number."""
+        if model is None:
+            return None
+        try:
+            value = float(self._settings.get(["closeup_standoff"]))
+            bed = self._settings.get(["flat_bed_z"])
+            d_bed = float(bed) - model.bed_ref if (bed is not None and model.bed_ref is not None) else 0.0
+        except (TypeError, ValueError):
+            return None
+        return closeup_plan.standoff_check(value, model.z_range, d_bed, config_module.RANGES["closeup_standoff"])
+
+    def _api_closeup_standoff(self, data):
+        """Save the Stand-off setting from the tab (value, mm): the button the tab offers when the
+        setting is outside what the calibration in use covers. Nothing moves."""
+        value = config_module.number("closeup_standoff", (data or {}).get("value"))
+        self._store(dict(closeup_standoff=value))
+        self._log_line("Close-up Stand-off set to %g mm." % value)
+        return dict(ok=True, value=value, standoff=self._standoff_status(self._closeup_model()))
 
     def _closeup_setup(self, need_model=True, own_lock=False, allow_rotary=False):
         """Everything a close-up needs, checked in order. Moves nothing: a job calls
@@ -3559,7 +3583,8 @@ class LaserHeightProbePlugin(
         self._calib_forget()
         self._log_line("Close-up camera: the new calibration is in use%s."
                        % (" (the one before is kept as %s)" % kept if kept else ""))
-        return dict(ok=True, model=model.to_dict(), kept=kept)
+        # the stand-off setting may now be outside what the camera covers: said, never changed here
+        return dict(ok=True, model=model.to_dict(), kept=kept, standoff=self._standoff_status(model))
 
     def is_blueprint_protected(self):
         return False                      # the blueprint is only the head photo (see above)
