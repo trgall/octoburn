@@ -336,15 +336,22 @@ follows the surface without LightBurn knowing.
    the height range is bigger than the laser's focus gap. A lost mesh would then leave the head
    at the low focus height over the tall parts.
 3. Press **Load into printer** with the laser fitted. The plugin checks the toolhead (M1006)
-   is a laser, keeps a copy of the current mesh (the print mesh), writes the map (G1029, M421),
+   is a laser, keeps a copy of the current mesh, writes the map (G1029, M421),
    reads it back, then turns fade off and levelling on (M420 Z0 S1). Nothing moves.
 4. Run the job from LightBurn.
 5. Press **Restore print mesh**. The copy is written back, with levelling and fade as they were.
-   A power cycle, which every toolhead swap needs, also brings the print mesh back from flash.
    Nothing here ever saves to flash (no M500).
 
+What that copy is: on firmware 4.7.2 the controller overwrites the 3D printing mesh with 50.0 at
+every node, and saves that, as soon as it finds a laser or CNC head
+(`snapmaker/src/module/module_base.cpp:311-330` in the firmware's source). So with a laser fitted
+the copy is that placeholder, not a levelled bed, and a power cycle brings the placeholder back, not
+a print mesh. (Earlier versions of this page said a power cycle brings the print mesh back. It does
+not.) The log says so when Restore writes a placeholder. To keep a levelled mesh across a laser
+session, save it first: see [3D printing: the bed mesh](#3d-printing-the-bed-mesh).
+
 Guards: while a map is marked loaded, a print that starts on a 3D printing head is cancelled,
-and after a reconnect the plugin clears the mark if the printer has its print mesh again.
+and after a reconnect the plugin clears the mark if the printer has the copied mesh again.
 
 **On the machine** (2026-11-18 to 21), flat burns through the LightBurn bridge ran with the map
 loaded. The bridge sends plain G0/G1 in the plugin's frame, never `G53`/`G54`/`G92`. The firmware
@@ -356,6 +363,77 @@ loaded the plugin re-sends `M420 S1` straight after any home: its own, a job's o
 LightBurn's Home button. It also checks levelling and the fade height before a close-up and when
 the bridge is armed. Off the map's grid the printer and the plugin extrapolate the map differently,
 up to about 0.4 mm, so the work offset check is made over the bed.
+
+## 3D printing: the bed mesh
+
+**Fitting the laser erases the print bed's levelling.** The Snapmaker 2.0 keeps one bed mesh. When
+the controller starts with a laser or CNC head fitted, it overwrites every node with 50.0 and saves
+that. With the print head back on, the touchscreen asks for a new levelling, but a print started
+from OctoPrint runs anyway, because the first `G28` switches levelling on with that flat mesh: on
+an A350 with the quick-swap kit, whose bed is at about 23 mm, the nozzle would work about 27 mm
+above the bed (worked out from the numbers, not tried). A machine never levelled since a settings
+reset has 9.0 everywhere.
+
+The **Printing** page of the tab (a page of its own with a laser fitted, shown by itself with the
+print head) deals with that. Nothing on it moves the head or heats anything.
+
+- **Read the mesh** asks the printer for its mesh and what is fitted (`M420 V`, `M1006`). It is
+  drawn as a heat map, back row at the top, each cell with its value, either as measured or with
+  the tilt removed. The scale runs from blue (low) through grey to red (high). Below it, in words:
+  which corner is high and by how much, how flat the bed is once that tilt is removed, and how
+  much of the rest is a twist or a bow. A mesh that is one number everywhere is named a
+  placeholder and not drawn.
+- **Save as...** reads the printer's mesh and keeps it in OctoPrint under a name, with the bed and
+  nozzle temperatures of that moment, a plate label, the head, the firmware version and notes.
+  "Levelled at" is the bed temperature the mesh belongs to. A placeholder is refused.
+- **Compare** shows one stored mesh minus another, or minus the printer's: the largest difference,
+  how much of it is the whole bed shifted or tilted (a head refitted at a slightly different
+  height, a plate re-seated), and how much is the bed's shape. Grids of different sizes are compared
+  after reading one off at the other's nodes.
+- **Put back** writes a stored mesh into the printer: `G1029 P<n>` and `M420 S0` together, one
+  `M421` per node, `M420 V` to read it back (every node must match), `M420 S1`. Only with the
+  print head fitted, with no job running, and after a question that says what will be written. If
+  a step fails, the mesh that was there before is written back and the message says whether that
+  worked. A levelled mesh in the printer that is stored nowhere is kept automatically first.
+  `M421` writes memory only: after a power cycle the printer has its old mesh again, unless the
+  setting "Save to the printer's flash (M500)" is on (off by default: `M500` saves every setting
+  the printer holds in memory, and that has not been tried on enough machines).
+
+**When a print starts** with the print head fitted, the plugin holds the job before its first line
+is sent, reads the mesh, and lets the job go if the mesh is a levelled one. If it is a
+placeholder, absurd (a node outside 0 to 60 mm, or more than 3 mm between nodes) or a fade height
+is set, the print is cancelled before its first move and a message says what to do: level at the
+touchscreen, or put a stored mesh back. Levelling being off is judged after the job's own `G28`,
+which switches it on; a job that moves across the bed without homing while levelling is off is
+stopped at that move. The message also says whether a heater was on, because OctoPrint's cancel
+script is what switches heaters off. **Print anyway** lets the next print started within ten
+minutes through, once, and is logged. The setting is `mesh_guard`: hold (default), warn, or off.
+With a laser fitted the guard does nothing.
+
+**The mesh for the bed temperature** (`mesh_auto`, off by default). A bed changes shape as it
+heats, so a mesh levelled cold is not the bed at 60 C. With `ask` or `load`, at a print's start
+the plugin finds the job's bed temperature (the first `M140` or `M190` in the file, else
+OctoPrint's bed target, else the bed's temperature now), and looks among the stored meshes with
+the same plate label as the one last saved or put back for the one nearest in bed temperature,
+within `mesh_temp_window` (10 C). If the printer's mesh is not that one, `ask` cancels the print
+and names the mesh and the difference; `load` puts it back by itself, reads it back and lets the
+print go on, or cancels the print if the read-back differs. It is off by default because a stored
+mesh on a head that was taken off and refitted has not yet been checked against a first layer.
+
+**G-code that is never sent** with the print head fitted (setting `block_harmful_gcode`, on by
+default), from a job or the terminal, each with a message saying why:
+
+| Line | Why |
+|---|---|
+| `M420 Z<h>` with h above 0 | A fade height. Mesh values here are absolute heights (about 23 mm), so fading them moves the first layers (by an estimated 0.46 mm at Z 0.2 with a 10 mm fade). `M420 Z0` is allowed. The `Z` word is cut out and the rest of the line (`M420 S1`) is sent. |
+| `M420 C` | Subtracts the middle node, about the bed's whole height, from every node. |
+| `G29` without `W` | Stock Marlin probing. It re-grids with other limits and throws the Snapmaker's grid away. |
+| `G1029 W` | Moves the nozzle to absolute Z 13, which is below the surface of a bed on the quick-swap kit. |
+| `G27` | Parks at a position outside the travel, without clamping. |
+
+`M420 S`, `M420 V` and `G1029 P`, `A`, `S`, `D` are not touched.
+
+Not built yet: running a levelling from OctoPrint. Level at the touchscreen, then **Save as...**.
 
 ## Calibrate the focus offset
 
@@ -1090,6 +1168,11 @@ The buttons are refused while a job runs.
 | `link_ok_s` | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |
 | `link_power_s` | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |
 | `emergency_power_switch` | empty | Link guard: a Home Assistant switch on the printer's mains, like `switch.laser_printer`. Uses the purifier's Home Assistant URL and token. Empty: no power cut |
+| `mesh_guard` | hold | A print starting with the print head on a bed mesh that cannot be right: `hold` cancels it before its first move, `warn` only says so, `off` does not look. See [3D printing: the bed mesh](#3d-printing-the-bed-mesh) |
+| `mesh_auto` | off | The stored mesh for the print's bed temperature: `ask` cancels the print and names it, `load` puts it back by itself |
+| `mesh_temp_window` | 10 C | How far a stored mesh's bed temperature may be from the print's (0-50) |
+| `mesh_restore_save` | off | `M500` after a stored mesh is put back, so it survives a power cycle |
+| `block_harmful_gcode` | on | With the print head fitted, do not send `M420 Z`/`C`, plain `G29`, `G1029 W` or `G27` |
 
 The last results are saved as `last_results.json` in the plugin's data folder.
 
