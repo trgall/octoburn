@@ -402,10 +402,25 @@ def test_a_close_up_waits_until_the_machine_has_been_homed_since_it_connected(mo
     assert p._homed is False
 
 
+def test_every_camera_routine_that_moves_the_head_waits_for_a_home_since_the_printer_connected(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path)
+    p.on_event("Connected", {})                              # a power cycle or reconnect: position unknown
+    rig.machine.sent.clear()
+    for routine in (lambda: p._api_head_photo({}), lambda: p._macro_camera(0),
+                    lambda: p._api_markers_find(dict(clear=True)), lambda: p._api_dot_measure(dict(x=100, y=100)),
+                    lambda: p._api_dot_calibrate(dict(x=100, y=100, clear=True)), lambda: p._api_dot_map(dict(clear=True)),
+                    lambda: p._api_closeup_calib_capture(dict(stage="cross", clear=True))):
+        with pytest.raises(ValueError, match=r"home it first \(G28\)"):
+            routine()
+    assert not any(c.startswith(("G0", "G1")) for c in rig.machine.sent) and not p._running()
+    p.gcode_sent(None, None, "G28", None, "G28")
+    assert p._api_head_photo({})["ok"]
+
+
 def test_calibration_photos_need_the_bed_declared_clear(module, tmp_path):
     p, rig, screen = ready(module, tmp_path, model=False)
     rig.machine.sent.clear()
-    with pytest.raises(ValueError, match="clear"):
+    with pytest.raises(ValueError, match=r'tick "The bed holds nothing but the board'):
         p._api_closeup_calib_capture(dict(stage="board"))
     assert not any(c.startswith(("G0", "G1")) for c in rig.machine.sent)
 
@@ -636,7 +651,7 @@ def test_red_dot_refuses_without_calibration_or_confirmation(module, tmp_path):
     p._closeup_setup = lambda need_model=True, own_lock=False: (dict(), None, dict(o=(4.0, -2.5)))
     with pytest.raises(ValueError, match="calibrate the red dot"):
         p._api_dot_measure(dict(x=100.0, y=100.0))
-    with pytest.raises(ValueError, match="clear"):
+    with pytest.raises(ValueError, match=r'tick "The bed holds nothing but the board'):
         p._api_dot_calibrate(dict(x=100.0, y=100.0))
 
 
@@ -964,7 +979,7 @@ def test_obstacles_are_marked_cleared_filtered_and_learned_from_red_dot_maps(mod
     p._log_line = lambda text: None
     out = p._api_obstacle_add(dict(box=[182, 235, 112, 145], height=38))
     assert out["obstacle"]["box"] == [112.0, 145.0, 182.0, 235.0] and len(p._obstacles()) == 1
-    p._dot_bed_focus = lambda config: (21.4, "")
+    p._bed_focus = lambda config, module=None: (21.4, "")
     assert len(p._active_obstacles(dict(module_gap=10.0), 21.4)) == 1                 # burning on the bed: guarded
     assert p._active_obstacles(dict(module_gap=10.0), 21.4 + 40.0) == []              # burning on something taller: clears it
     p._api_obstacle_add(dict(box=[0, 0, 20, 20], height=5))

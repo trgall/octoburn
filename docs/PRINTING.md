@@ -186,14 +186,14 @@ line was stopped and why.
 
 | Line | What it would do |
 |---|---|
-| `M420 Z` with a number other than 0 | Set a fade height. The first layers move: by an estimated 0.46 mm at a 0.2 mm layer with a 10 mm fade |
+| `M420 Z` with a number above 0 | Set a fade height. The first layers move: by an estimated 0.46 mm at a 0.2 mm layer with a 10 mm fade |
 | `M420 C` | Subtract the middle of the mesh, which is about the bed's whole height, from every point |
 | `G29` without `W` | Ordinary bed probing. On this firmware it throws the Snapmaker's levelled mesh away |
 | `G1029 W` | Move the nozzle to Z 13, which is below the surface of a bed on the quick-swap kit |
 | `G27` | Park at a position outside the machine's travel |
 
 From an `M420` line only the `Z` or `C` word is cut out: the rest, such as `M420 S1`, is sent.
-`M420 S`, `M420 V`, `M420 Z0`, `G29 W` and the other forms of `G1029` are not touched. If your
+`M420 S`, `M420 V`, `M420 Z0` (or a negative `Z`: the firmware takes both as fade off), `G29 W` and the other forms of `G1029` are not touched. If your
 slicer's start G-code has one of these lines, take it out there. Then no notice appears.
 
 ### A laser height map left in the printer

@@ -77,8 +77,9 @@ clearance. Changing it disarms the laser. Not used with the rotary plugged in.
 **Material thickness.** The "mm thick" box next to "On the bed, or on material" on the Burn pane.
 The focus is raised by this much above the bed (or above what is on the bed).
 
-**Stand-off.** A setting: how high the head goes above the top of the work for a close-up photo
-(50 mm by default). It must be a height the camera **calibration** covers.
+**Stand-off.** A setting: the head's Z (as OctoPrint shows it) for a close-up photo of the bare
+bed (50 by default). Over an object, or with something fitted on the bed, the head goes up by that
+height. It is a head height, not the distance from the camera to the work. It must be a height the camera **calibration** covers.
 
 **Safe Z, Z floor.** Two machine Z heights for the probe's automatic job. Safe Z: the head travels
 at this height or higher. Z floor: no probing step goes below it (Probe here also keeps above it,

@@ -77,6 +77,31 @@ def test_flat_mode_focuses_on_top_of_what_is_fitted_and_every_z_it_sends_is_that
     assert not any(c["key"] == "platform" for c in bare._status_light()["ready"])
 
 
+def test_flat_mode_with_the_2w_infrared_fitted_focuses_with_the_2ws_offset_not_the_10ws(module, tmp_path):
+    p, rig = flat(module, tmp_path, laser_modules="10W = 8.6, 0, 0\n2W IR = 2.5, 1, 2")
+    rig.machine.toolhead = "2W RED LASER"
+    res = p._api_bridge_mode(dict(mode="flat", height=0))
+    assert p._settings.values["selected_module"] == "2W IR"
+    assert p._grbl.context.focus_z == pytest.approx(13.6 + 2.5)
+    assert "bed Z13.60 + 2W IR offset 2.50" in res["describe"] and "10W" not in res["describe"]
+    assert p._status_light()["flat_focus"]["bed_z"] == pytest.approx(16.1)
+
+
+def test_flat_mode_refuses_rather_than_borrow_the_10ws_offset_when_the_fitted_modules_is_not_set(module, tmp_path):
+    p, rig = flat(module, tmp_path, laser_modules="10W = 8.6, 0, 0\n2W IR = , 1, 2")
+    rig.machine.toolhead = "2W RED LASER"
+    with pytest.raises(ValueError, match=r"the 2W IR's focus offset"):
+        p._api_bridge_mode(dict(mode="flat", height=0))
+    assert p._grbl.context is None
+
+
+def test_the_bed_focus_is_refused_for_a_module_the_settings_do_not_know(module, tmp_path):
+    p, _ = flat(module, tmp_path, selected_module="1.6W")
+    assert "does not know which laser module is fitted (1.6W)" in p._flat_focus_status()["error"]
+    with pytest.raises(ValueError, match="Pick it under Laser module"):
+        p._bed_focus(p._checked_loose())
+
+
 def test_the_automatic_flat_mode_uses_what_is_fitted_too(module, tmp_path):
     p, _ = flat(module, tmp_path, platform_height=FITTED, flat_focus_height=0.0)
     p._homed = True
@@ -219,7 +244,7 @@ def test_a_marker_search_over_what_is_fitted_asks_for_the_same_clear_height_from
     p._settings.values["platform_height"] = FITTED
     rig.machine.sent.clear()
     assert p._api_markers_find(dict(dry=True)) == dict(started=False, clear_height=127, z=158.5, overview=[232.0, 178.0, 290.0])
-    with pytest.raises(ValueError, match="crosses the bed at Z158: say the bed is clear .* more than 127 mm high"):
+    with pytest.raises(ValueError, match="crosses the bed at Z158: press Find sheet markers and answer OK .* more than 127 mm high"):
         p._api_markers_find({})
     # with nothing tall allowed on it, 150 mm fitted passes the crossing check; the photo height then has to fit under Z330
     p._settings.values.update(platform_height=150.0, closeup_max_height=0.0)
@@ -319,6 +344,35 @@ def test_calibration_photos_over_what_is_fitted_must_fit_under_the_z_limit(modul
     with pytest.raises(ValueError, match="with 50 mm on the bed .* up to Z340, above the machine's Z limit"):
         p._api_closeup_calib_capture(dict(stage="board", clear=True))
     assert not any(c.startswith(("G0", "G1")) for c in rig.machine.sent)
+
+
+def test_with_a_small_module_gap_the_a4_boards_low_photos_are_raised_before_the_capture_starts(module, tmp_path):
+    # this machine: the bed in focus at Z37.7, an air-assist nozzle 2 mm above the work at focus
+    p, rig, _ = ready(module, tmp_path, model=False, flat_bed_z=31.95, module_gap=2.0,
+                      laser_modules="10W = 5.75, 2.0, -2.5\n2W IR = 73.95, 1.0, 3.6")
+    out = p._api_closeup_calib_capture(dict(stage="board", clear=True))
+    p._stop_job("test: the plan is what is checked here")
+    wait(p, 60)
+    assert out["lowest_z"] == 46.0 and out["photos"] == 4 * 9 + 5 + 3 + 3
+    assert out["note"] == ("The board's photos from Z40 and Z45 are taken from Z46 instead: with a module gap of 2 mm "
+                           "the module would come closer than 10 mm to the board.")
+    assert any(out["note"] in line for line in p._log)
+    info = json.load(open(os.path.join(str(tmp_path), "closeup", "calib", out["session"], "poses.json")))
+    assert min(pose["z"] for pose in info["poses"]) == 46.0
+    assert all(pose["holdout"] for pose in info["poses"] if pose["z"] == 46.0)
+
+
+def test_a_calibration_photo_the_module_cannot_clear_is_refused_before_anything_moves(module, tmp_path):
+    p, rig, _ = ready(module, tmp_path, model=False, flat_bed_z=74.25, module_gap=2.0,
+                      laser_modules="10W = 5.75, 2.0, -2.5\n2W IR = 73.95, 1.0, 3.6")
+    rig.machine.sent.clear()
+    with pytest.raises(ValueError, match=r"the module's lowest point would come within 1\.9 mm of the board \(it must stay 10 mm "
+                                         r"above it, with a module gap of 2 mm\): photos from Z88\.1 or higher are needed"):
+        p._api_closeup_calib_capture(dict(stage="board", board="large", clear=True))
+    p._settings.values["flat_bed_z"] = 80.0
+    with pytest.raises(ValueError, match="would come down into the board"):
+        p._api_closeup_calib_capture(dict(stage="board", board="large", clear=True))
+    assert not any(c.startswith(("G0", "G1")) for c in rig.machine.sent) and not p._running()
 
 
 @pytest.mark.slow

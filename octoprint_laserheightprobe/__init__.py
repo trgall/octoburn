@@ -105,6 +105,8 @@ DOT_MODEL_FILE = "dot_model.json"       # the red autofocus dot's calibration (r
 # "-" and "_" only, the whole name (fullmatch: "$" would also take a trailing new line), so a name
 # from a request can never leave its folder.
 SESSION_NAME = re.compile(r"[0-9][0-9_-]{0,31}")
+# The tick box on the Calibrate tab's camera card that the calibration photos and the red dot need.
+CALIB_CLEAR_BOX = "The bed holds nothing but the board (or the crosses' paper)"
 DOT_Z_HIGH = 170.0                      # the first red-dot reading: high enough for 60 mm objects
 DOT_STANDOFF = 100.0                    # the second: this far above the first reading's surface
 DOT_AGREE_MM = 0.5                      # the two readings must agree this well
@@ -1264,7 +1266,7 @@ class LaserHeightProbePlugin(
                 add("frame", "info", "Press Frame in LightBurn: OctoBurn checks the job's outline against obstacles.")
             else:
                 try:
-                    guarded = self._active_obstacles(self._checked_loose(), ctx.focus_z)
+                    guarded = self._active_obstacles(self._checked_loose(), ctx.focus_z, getattr(ctx, "module", None))
                 except Exception:                            # noqa: BLE001
                     guarded = []
                 fb = frame["bounds"]
@@ -1617,7 +1619,7 @@ class LaserHeightProbePlugin(
         if self._mesh_loaded() and hm.get("source") == "red dot":
             raise ValueError("a red-dot map of an object is loaded, so the bed's focus is not known here: "
                              "press Back to the bed map, or focus from Probe here or the red dot")
-        return self._dot_bed_focus(config)
+        return self._bed_focus(config)
 
     def _flat_focus_status(self):
         try:
@@ -1627,8 +1629,14 @@ class LaserHeightProbePlugin(
             return dict(error=str(exception))
 
     def _dot_bed_focus(self, config):
+        """The bare, mapped bed's focus for the red dot, which only the 10W has."""
+        return self._bed_focus(config, "10W")
+
+    def _bed_focus(self, config, module_name=None):
         """The focus Z (G-code) for the bare, mapped bed: the map's base focus while the map is
-        loaded (the firmware adds the bed's shape), else the bed height plus the 10W's offset."""
+        loaded (the firmware adds the bed's shape), else the bed height plus the focus offset of
+        module_name (default: the selected module, which the modes check against M1006). A module
+        the settings do not know is refused: another module's offset would focus wrongly."""
         hm = self._map or {}
         base = hm.get("base") or {}
         platform = self._platform(config)
@@ -1638,13 +1646,18 @@ class LaserHeightProbePlugin(
             added = max(0.0, platform - float(hm.get("platform") or 0.0))
             return float(base["focus"]) + added, "the height map's base focus Z%.2f%s" % (
                 float(base["focus"]), " + platform %g" % added if added else "")
-        module = config_module.find_module(config["laser_modules"], "10W") or {}
+        name = module_name or config.get("selected_module")
+        module = next((m for m in config["laser_modules"] if m["name"] == name), None)   # no fallback to the first
+        if module is None:
+            raise ValueError("the bed's focus is not known: OctoBurn does not know which laser module is fitted%s. "
+                             "Pick it under Laser module (Calibrate tab)" % (" (%s)" % name if name else ""))
         if config.get("flat_bed_z") is not None and module.get("focus_offset") is not None:
             f = config["flat_bed_z"] + module["focus_offset"] + platform
-            return f, "bed Z%.2f + 10W offset %.2f%s" % (config["flat_bed_z"], module["focus_offset"],
-                                                         " + platform %g" % platform if platform else "")
-        raise ValueError("the bed's focus is not known yet: set the Bed height (Settings > OctoBurn > Heights) and the "
-                         "10W's focus offset (Calibrate tab, Focus offset), or load a height map")
+            return f, "bed Z%.2f + %s offset %.2f%s" % (config["flat_bed_z"], module["name"], module["focus_offset"],
+                                                        " + platform %g" % platform if platform else "")
+        raise ValueError("the bed's focus is not known yet: set the Bed height (Settings > OctoBurn > The bed and the "
+                         "laser module) and the %s's focus offset (Calibrate tab, Focus offset), or load a height map"
+                         % module["name"])
 
     def _api_dot_focus(self, data):
         """Focus from the red dot: measure the surface at LightBurn (x, y), then put the bridge in
@@ -1814,7 +1827,8 @@ class LaserHeightProbePlugin(
         a pinhole fit, and the light's ray from the camera model. clear: true confirms nothing
         but the flat sheet is under the dot and the module (the head goes down to Z100)."""
         if not data.get("clear"):
-            raise ValueError("confirm the spot is flat paper with nothing taller nearby (clear: true)")
+            raise ValueError("the spot must be flat paper with nothing taller nearby: tick \"%s\" (Calibrate tab, "
+                             "Close-up camera and red dot) first" % CALIB_CLEAR_BOX)
         config, model, ctx = self._closeup_setup()
         lb = (_number(data, "x", -XY_BOX, XY_BOX), _number(data, "y", -XY_BOX, XY_BOX))
         o = ctx["o"]
@@ -2307,7 +2321,7 @@ class LaserHeightProbePlugin(
             bounds = (lo[0] - ox, lo[1] - oy, hi[0] - ox, hi[1] - oy)
             describe = "flat: focus Z%.3f (%s), beam offset X%+.1f Y%+.1f, LightBurn X%g..%g Y%g..%g" % (
                 focus_z, source, ox, oy, bounds[0], bounds[2], bounds[1], bounds[3])
-            guarded = self._active_obstacles(config, focus_z)
+            guarded = self._active_obstacles(config, focus_z, module["name"])
             if guarded:
                 describe += ", %d obstacle%s guarded" % (len(guarded), "" if len(guarded) == 1 else "s")
             context = grbl_bridge.FlatContext(focus_z, ox, oy, bounds=bounds, seg_max=seg,
@@ -2367,7 +2381,7 @@ class LaserHeightProbePlugin(
         bed's own focus (the loaded map's base focus, else the bed height plus the module's focus
         offset) when that is known: nothing is burned below the bed. With something fitted on the
         bed (platform_height) the bed is its top, so the floor is that much higher; a map is
-        lifted by what was fitted after it was probed, as in _dot_bed_focus. When the bed is not
+        lifted by what was fitted after it was probed, as in _bed_focus. When the bed is not
         known, the module's lowest point (module_gap under the focus) must stay above Z0, the
         bottom of the travel. Highest: the Z soft limit."""
         base = (self._map or {}).get("base") or {}
@@ -2634,6 +2648,7 @@ class LaserHeightProbePlugin(
             raise ValueError("the printer is busy with a job")
         if self._grbl is not None and self._grbl.state() != "Idle":
             raise ValueError("LightBurn is running a job or a jog: take the photo when it is idle")
+        self._require_homed()
         raw = self._config()
         url = str(raw.get("headcam_url") or "").strip().rstrip("/")
         if not url:
@@ -2782,6 +2797,12 @@ class LaserHeightProbePlugin(
             raise ValueError(_work_origin(shift))
         return model
 
+    def _require_homed(self):
+        """Every routine that moves the head to a set place needs a home since the printer
+        connected: after a power cycle the firmware takes wherever the head stopped as home."""
+        if not self._homed:
+            raise ValueError("the head's position is not known since the printer connected: home it first (G28)")
+
     def _bedcam_guard(self, config, need_model=True):
         """Everything a bed camera photo on its own needs (the overview, a calibration), in order."""
         if self._running():
@@ -2792,8 +2813,7 @@ class LaserHeightProbePlugin(
             raise ValueError("the printer is busy with a job")
         if self._grbl is not None and self._grbl.state() != "Idle":
             raise ValueError("LightBurn is running a job or a jog: take the photo when it is idle")
-        if not self._homed:
-            raise ValueError("the head's position is not known since the printer connected: home it first (G28)")
+        self._require_homed()
         return self._bedcam_refusals(config, need_model)
 
     def _bedcam_park_photo(self, config):
@@ -3205,8 +3225,7 @@ class LaserHeightProbePlugin(
             raise ValueError("the printer is busy with a job")
         if self._grbl is not None and self._grbl.state() != "Idle" and not own_lock:
             raise ValueError("LightBurn is running a job or a jog: wait until it is idle")
-        if not self._homed:
-            raise ValueError("the head's position is not known since the printer connected: home it first (G28)")
+        self._require_homed()
         config = self._checked_loose()
         if not config["headcam_url"]:
             raise ValueError("set the touchscreen's address in the settings first (headcam_url, "
@@ -3958,10 +3977,9 @@ class LaserHeightProbePlugin(
             raise ValueError("board must be one of: %s" % ", ".join(sorted(calib_solve.BOARDS)))
         large = stage == "board" and name != "a4"
         if (data or {}).get("clear") is not True:
-            raise ValueError("tick the box to confirm the bed is clear first (clear: true): it may hold only the "
-                             "calibration board or the crosses' paper, and the head goes down to Z%g"
-                             % ((calib_solve.BOARDS[name]["lowest_z"] if large else 40.0)
-                                + self._platform_now()))
+            raise ValueError("tick \"%s\" first (Calibrate tab, Close-up camera and red dot): the head goes down "
+                             "to Z%g" % (CALIB_CLEAR_BOX, (calib_solve.BOARDS[name]["lowest_z"] if large else 40.0)
+                                         + self._platform_now()))
         paper_h = self._calib_paper((data or {}).get("paper_h", CALIB_PAPER_H))
         config, model, ctx = self._closeup_setup(need_model=False)
         guess = self._calib_guess()
@@ -3973,9 +3991,20 @@ class LaserHeightProbePlugin(
             for p in poses:
                 p["z"] = closeup_plan._r(p["z"] + platform)
             return poses
+        # the module's lowest point stays min_clearance above the board (or the crosses' paper)
+        floor = ctx["hood_touch_z"] + paper_h + ctx["min_clearance"]
+        note = None
         if stage == "board":
             target = self._points([(data or {}).get("target") or (160.0, 175.0)], "target", XY_BOX)[0]
-            poses = raised(closeup_plan.calib_poses("board", (target[0] + o[0], target[1] + o[1]), guess, name))
+            low = None if large else floor - platform            # in the bare platform's heights, as the plan's
+            poses = raised(closeup_plan.calib_poses("board", (target[0] + o[0], target[1] + o[1]), guess, name,
+                                                    floor=low))
+            below = sorted(set(z for z, _ in closeup_plan.BOARD_LEVELS if low is not None and z < closeup_plan.board_floor(low)))
+            if below:
+                note = ("The board's photos from %s are taken from Z%g instead: with a module gap of %g mm the module "
+                        "would come closer than %g mm to the board." % (
+                            " and ".join("Z%g" % (z + platform) for z in below),
+                            closeup_plan.board_floor(low) + platform, config["module_gap"], ctx["min_clearance"]))
             poses.sort(key=lambda p: -p["z"])                 # from high to low
             top, z_max = max(p["z"] for p in poses), ctx["z_max"]
             if large and (z_max is None or top > z_max + 1e-6):
@@ -4016,8 +4045,13 @@ class LaserHeightProbePlugin(
                 raise ValueError("a calibration photo needs the head at X%.1f Y%.1f, outside the machine's "
                                  "limits: put the board nearer the middle" % (p["x"], p["y"]))
         lowest = min(p["z"] for p in poses)
-        if lowest - ctx["hood_touch_z"] < ctx["min_clearance"]:
-            raise ValueError("the 10W's hood would come within %.1f mm of the bed" % (lowest - ctx["hood_touch_z"]))
+        if lowest < floor - 1e-6:
+            gap = lowest - ctx["hood_touch_z"] - paper_h
+            raise ValueError("the module's lowest point would come %s the %s (it must stay %g mm above it, with a module "
+                             "gap of %g mm): photos from Z%.1f or higher are needed" % (
+                                 "within %.1f mm of" % gap if gap > 0 else "down into",
+                                 "board" if stage == "board" else "paper",
+                                 ctx["min_clearance"], config["module_gap"], floor))
         self._door_shut("the calibration photos")
         self._closeup_settle(config, ctx)
         session = time.strftime("%Y%m%d-%H%M%S")
@@ -4050,7 +4084,8 @@ class LaserHeightProbePlugin(
             self._progress = None
             self._last_error = None
             self._on_message(dict(type="started", mode="closeup_calib",
-                                  message="Close-up calibration (%s): %d photos, session %s." % (stage, len(tiles), session)))
+                                  message="Close-up calibration (%s): %d photos, session %s.%s" % (
+                                      stage, len(tiles), session, " " + note if note else "")))
             self._hold(True)
             if self._grbl is not None:
                 self._grbl.lock_out("taking calibration photos")
@@ -4062,8 +4097,10 @@ class LaserHeightProbePlugin(
             except Exception:
                 self._closeup_finished()
                 raise
+        if note:
+            self._log_line(note)
         return dict(started=True, session=session, photos=len(tiles), lowest_z=lowest,
-                    highest_z=max(p["z"] for p in poses))
+                    highest_z=max(p["z"] for p in poses), note=note)
 
     def _calib_paper(self, value):
         """The calibration board's thickness in mm, checked."""
@@ -4199,8 +4236,8 @@ class LaserHeightProbePlugin(
         if (data or {}).get("dry") is True:
             return dict(started=False, clear_height=clear_height, z=args["z"], overview=list(overview))
         if (data or {}).get("clear") is not True:
-            raise ValueError("the head crosses the bed at Z%.0f: say the bed is clear (clear: true), with nothing "
-                             "on it more than %d mm high" % (args["z"], clear_height))
+            raise ValueError("the head crosses the bed at Z%.0f: press Find sheet markers and answer OK when it asks "
+                             "whether the bed is clear, with nothing on it more than %d mm high" % (args["z"], clear_height))
         self._door_shut("the marker search")
         self._closeup_settle(config, ctx)
         session = time.strftime("%Y%m%d-%H%M%S")
@@ -4427,7 +4464,7 @@ class LaserHeightProbePlugin(
         thick = model.residuals.get("thickness") or {}
         if thick.get("refuse") and (data or {}).get("thickness_ok") is not True:
             raise ValueError("%s. Correct the thickness and press Solve the lens again. If the camera really was "
-                             "moved on the head, confirm that when asked (thickness_ok: true)"
+                             "moved on the head, press Use this calibration and answer OK when it asks whether the camera was moved"
                              % (thick["text"][:1].upper() + thick["text"][1:]))
         # the one in use is kept first, and the new one must be on disk before the candidate goes
         kept = self._model_keep()
@@ -5040,7 +5077,7 @@ class LaserHeightProbePlugin(
         if job.get("focus_z") is None:
             raise ValueError("the job's focus height is not known")
         config = self._checked_loose()
-        bed, _ = self._dot_bed_focus(config)
+        bed, _ = self._bed_focus(config, job.get("module"))
         h = burns.surface_height(job["focus_z"], bed)
         hi = config_module.RANGES["closeup_height"][1]
         if h > hi:
@@ -6014,12 +6051,12 @@ class LaserHeightProbePlugin(
     def _obstacles(self):
         return list(self._read_json(OBSTACLES_FILE) or [])
 
-    def _active_obstacles(self, config, focus_z):
+    def _active_obstacles(self, config, focus_z, module=None):
         """The obstacles the module cannot clear at this focus: taller than the burn surface plus
         the module's height above it at focus (module_gap), less a margin. An object whose own
         red-dot map is loaded is skipped: the printer's mesh already lifts the head over it."""
         try:
-            bed_focus = self._dot_bed_focus(config)[0]
+            bed_focus = self._bed_focus(config, module)[0]
             surface = focus_z - bed_focus
         except ValueError:
             surface = 0.0                              # unknown: assume burning on the bed
@@ -6422,7 +6459,7 @@ class LaserHeightProbePlugin(
         name = bedmesh.clean_name(data.get("name"))
         if data.get("confirm") is not True:
             raise ValueError("not written: putting a stored mesh back replaces the printer's bed mesh, so it has "
-                             "to be confirmed (confirm: true)")
+                             "to be confirmed: press Put back and answer OK")
         self._hold(True)
         try:
             result = self._bed_restore(name)

@@ -140,7 +140,7 @@ multi-point job, probed height maps and measuring a rotary object need it.
 2. Tell the plugin where the laser is in focus on the bare laser platform. It keeps this as two
    numbers, the **Bed height** and the laser module's **focus offset**, and focuses at their sum.
    Without the probe only the sum matters: set the focus offset to 0 (Calibrate pane, Focus
-   offset, "Or type it") and type the focus Z as the Bed height (Settings > OctoBurn > Heights).
+   offset, "Or type it") and type the focus Z as the Bed height (Settings > OctoBurn > The bed and the laser module).
 3. To find that Z: home from OctoPrint (G28), and with the laser off jog Z down over the bare
    platform, slowly, until a card of known thickness just drags under the module's lowest point.
    The focus Z is the Z OctoPrint's Control tab shows then, minus the card's thickness, plus the
@@ -1123,8 +1123,8 @@ through the whole calibration for a user: choosing a board, each row of the resu
 message the solve can give, and when to calibrate again.
 
 A calibration covers the head heights its board was photographed from, and a close-up outside
-them is refused. The **Stand-off** setting (how high the head goes above the work for a close-up,
-default 50 mm) must therefore be inside that range: a calibration from the large board or the two
+them is refused. The **Stand-off** setting (the head's Z for a close-up of the bare bed, raised by
+the object's height over an object; default 50 mm) must therefore be inside that range: a calibration from the large board or the two
 Letter sheets starts at Z80. The Camera pane shows the range beside its Stand-off field; when the
 setting is outside it, the pane and the calibration card say so and offer a button that sets it to
 the nearest height that works (nothing changes it without that button), and the refusal itself

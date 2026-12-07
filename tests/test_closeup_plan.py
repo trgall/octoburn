@@ -27,6 +27,17 @@ def test_board_poses_cover_every_height_and_hold_some_out():
     assert len([p for p in poses if not p["holdout"]]) >= 40
 
 
+def test_board_levels_below_the_modules_floor_are_taken_from_the_floor_and_still_hold_a_level_out():
+    poses = cp.calib_poses("board", (160.0, 175.0), Offset(), floor=45.8)   # module gap 2 mm: Z40 and Z45 too low
+    zs = sorted(set(p["z"] for p in poses))
+    assert zs == [46.0, 50.0, 60.0, 80.0, 120.0, 200.0, 290.0]
+    assert len(poses) == 4 * 9 + 5 + 3 + 3                               # the two low levels met at Z46: taken once
+    assert all(p["holdout"] for p in poses if p["z"] == 46.0)          # and that level is still the held-out one
+    low = [p for p in poses if p["z"] == 46.0 and p["dx"] == 0 and p["dy"] == 0][0]
+    assert (low["x"], low["y"]) == pytest.approx((160.0 + 57.0, 168.1))       # aimed for Z46 (168.08), not Z40 (168.2)
+    assert cp.calib_poses("board", (160.0, 175.0), Offset(), floor=37.7) == cp.calib_poses("board", (160.0, 175.0), Offset())
+
+
 def test_a_pose_puts_the_view_centre_on_the_target_plus_its_offset():
     poses = cp.calib_poses("board", (160.0, 175.0), Offset())
     centre = [p for p in poses if p["z"] == 50.0 and p["dx"] == 0 and p["dy"] == 0][0]

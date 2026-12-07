@@ -158,14 +158,15 @@ First guess of the focus height = touch height + gap.
 1. **Focus offset 0.** **Calibrate** pane, **Focus offset**, line "Or type it": enter `0` and press
    **Save offset**.
 2. **Bed height = your focus height.** OctoPrint **Settings**, **OctoBurn**, group **The bed and
-   the laser module**: type it in **Bed height** and save. (Some messages call this group
-   "Heights".)
+   the laser module**: type it in **Bed height** and save.
 3. **Module gap**, same group: the gap from 3b (0 to 30 mm, default 10). If you are not sure,
    enter the smaller figure. A gap that is too big lets OctoBurn bring the module closer to things
    than it really can: close-ups, the marker search and the obstacle guard all keep clear by it.
 
 **You should see** on the Burn pane, under the focus choices, a line like
-"Focus Z 37.70 = bed Z37.70 + 10W offset 0.00".
+"Focus Z 37.70 = bed Z37.70 + 10W offset 0.00". The offset is the fitted module's: each module
+keeps its own (Calibrate pane, **Focus offset**, with that module fitted), and with no offset for
+the fitted module the Burn pane says so instead of borrowing another module's.
 
 #### 3d. Check the focus by burning (after step 5, the first time)
 
@@ -334,7 +335,8 @@ means, is in [CALIBRATION.md](CALIBRATION.md). In short:
 2. Print it at 100 %, check its 100 mm line with a ruler, tape it flat in the middle of the bare
    bed, type its thickness.
 3. Tick the box that says the bed holds nothing but the board. Press **Photograph the board**:
-   56 photos, the card estimates about 25 minutes, and the head comes down to Z40.
+   56 photos, the card estimates about 25 minutes, and the head comes down to Z40 (with a small
+   module gap the lowest photos are taken higher, and the message under the buttons says from where).
 4. Press **Solve the lens**.
 5. Take the board off, tape plain paper down, burn the four crosses from LightBurn, tick the box
    again, press **Photograph the crosses (about 7 min)**, then **Line the camera up with the
@@ -347,17 +349,18 @@ large board or the two Letter sheets (step 12) instead: their photos stop at Z80
 
 ### Step 8. Put the Stand-off inside the calibrated range
 
-A close-up is taken with the head a set height over the work: the **Stand-off** (a setting, 50 by
-default; the Camera pane has a field to override it once). A calibration covers only the head
+A close-up is taken with the head at a set Z: the **Stand-off** (a setting, 50 by default; the
+Camera pane has a field to override it once). It is the head's Z for a close-up of the bare bed;
+over an object the head goes up by the object's height. A calibration covers only the head
 heights its photos were taken from, and a close-up outside them is refused. On one machine the
 A4 board was not found below Z60, so its calibration started at 60 and every close-up at 50 was
 refused.
 
 **You should see** on the Camera pane, beside the Stand-off field: "The camera calibration covers
-... to ... mm above the bed."
+a Stand-off of ... to ... mm."
 
 **If it differs:** an orange line says "The Stand-off setting is 50 mm, but the camera calibration
-in use covers ... to ... mm above the bed: close-ups are refused until the setting is changed.",
+in use covers a Stand-off of ... to ... mm: close-ups are refused until the setting is changed.",
 with a button **Set Stand-off to ... mm**. Press it. Nothing changes the setting without that
 button.
 

@@ -1230,6 +1230,7 @@ def test_a_head_photo_lifts_first_moves_to_the_photo_spot_and_keeps_the_jpeg(mod
     rig = Rig()
     rig.machine.rotary = False
     p = make_plugin(module, rig, tmp_path)
+    p._homed = True                                          # as after a G28 since connecting
     screen = HeadcamScreen(rig.machine)
     p._headcam_get = screen.get
     with pytest.raises(ValueError, match="headcam_url"):
@@ -1258,6 +1259,7 @@ def test_a_head_photo_needs_the_10w_and_an_idle_machine(module, tmp_path):
     rig = Rig()
     rig.machine.rotary = False
     p = make_plugin(module, rig, tmp_path)
+    p._homed = True                                          # as after a G28 since connecting
     p._headcam_get = HeadcamScreen().get
     p._settings.values["headcam_url"] = "http://screen.test:8080"
     rig.machine.toolhead = "2W RED LASER"
@@ -1280,6 +1282,7 @@ def test_the_head_photo_is_served_from_memory_so_a_reader_cannot_lock_it(module,
     rig = Rig()
     rig.machine.rotary = False
     p = make_plugin(module, rig, tmp_path)
+    p._homed = True                                          # as after a G28 since connecting
     p._settings.values["headcam_url"] = "http://screen.test:8080"
     p._headcam_get = HeadcamScreen(rig.machine).get
     with pytest.raises(module.flask.Abort):
@@ -1307,6 +1310,7 @@ def test_the_camera_macro_is_the_head_photo(module, tmp_path):
     rig = Rig()
     rig.machine.rotary = False
     p = make_plugin(module, rig, tmp_path)
+    p._homed = True                                          # as after a G28 since connecting
     screen = HeadcamScreen(rig.machine)
     p._headcam_get = screen.get
     p._settings.values["headcam_url"] = "http://screen.test:8080"

@@ -212,7 +212,9 @@ On the photo, yellow is your box, dashed red is where the module will go and red
 obstacles. Close-ups cannot reach the strip about 60 mm wide down the right of the bed, because the camera
 sits to the left of the beam.
 
-A close-up is taken with the head a set height above the work, the **Stand-off**. It must be a
+A close-up is taken with the head at a set Z, the **Stand-off**: the head's Z for a close-up of the
+bare bed, raised by the object's height over an object. It is a head height, not the distance from
+the camera to the work. It must be a
 height the camera calibration covers. The pane shows that range beside the Stand-off field, and
 when the setting is outside it the pane says so and offers a button that sets it to the nearest
 height that works.

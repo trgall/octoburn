@@ -869,8 +869,8 @@ def screen(cmd):
 
     Stopped: `M420` with a fade height above 0 (`Z`) or `C`; `G29` without `W` (stock Marlin
     probing, which throws the Snapmaker grid away); `G1029 W` (moves to absolute Z 13); `G27` (parks
-    outside the travel). Let through: `M420 S`, `M420 V`, `M420 Z0` (fade off), `G29 W I J Z`,
-    `G1029 P / A / S / D`."""
+    outside the travel). Let through: `M420 S`, `M420 V`, `M420 Z0` or a negative Z (the firmware
+    takes both as fade off), `G29 W I J Z`, `G1029 P / A / S / D`."""
     words = _words(cmd)
     code = _code(words)
     if code == "M420":
@@ -878,7 +878,7 @@ def screen(cmd):
         for letter, value in words[1:]:
             if letter == "C":
                 bad.append("C would subtract the middle of the mesh (about the bed's whole height) from every node")
-            elif letter == "Z" and value and _number(value) != 0:
+            elif letter == "Z" and _number(value) > 0:          # 0 or below: fade off (planner.h:452-456)
                 bad.append("Z%s would set a fade height, which scales the whole height of the bed away with Z" % value)
             else:
                 keep.append(letter + value)

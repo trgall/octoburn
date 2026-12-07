@@ -212,3 +212,39 @@ def test_every_button_has_one_name_in_the_page_the_messages_and_the_documents():
     assert source.count('Rotary tab, \\"Measure a new object\\"') == 3 and source.count('Rotary tab, \\"Measure again\\"') == 2
     assert 'press \\"Measure a new object\\" (Rotary tab)' in source
     assert source.count("Load into the printer") >= 2 and "Calibrate tab, Close-up camera and red dot, step 4" in source
+
+
+def test_every_pointer_to_a_settings_group_names_a_group_the_settings_page_has():
+    page = _read("templates", "laserheightprobe_settings.jinja2")
+    groups = [re.sub(r"\s*\(.*\)$", "", g).strip() for g in re.findall(r"<h4>(.*?)</h4>", page)]
+    assert "The bed and the laser module" in groups and "Probe board" in groups
+    spoken = [_read("templates", name) for name in sorted(os.listdir(os.path.join(ROOT, "templates")))] + [js()]
+    spoken += [_read(name) for name in sorted(os.listdir(ROOT)) if name.endswith(".py")]
+    for name in ("README.md", os.path.join("docs", "USER_GUIDE.md"), os.path.join("docs", "TROUBLESHOOTING.md"),
+                 os.path.join("docs", "CALIBRATION.md"), os.path.join("docs", "FIRST_SETUP.md")):
+        with open(os.path.join(ROOT, os.pardir, name)) as handle:
+            spoken.append(handle.read())
+    # one line of text however it is split: Python's adjacent strings, HTML entities, line breaks
+    text = re.sub(r"\s+", " ", re.sub(r"\"\s*\n\s*\"", "", "\n".join(spoken)).replace("&gt;", ">"))
+    pointers = re.findall(r"Settings > OctoBurn > ([^.,;)\"]+)", text)
+    assert len(pointers) >= 8
+    for pointer in pointers:
+        assert any(pointer.startswith(group) for group in groups), pointer
+
+
+def test_a_refusal_names_the_box_or_the_question_the_owner_answers_never_an_api_argument(module, tmp_path):
+    source = _read("__init__.py")
+    messages = re.findall(r'raise ValueError\((.*?)\)\n', source, re.S)
+    for message in messages:
+        assert not re.search(r"\(\w+: (true|false)\)", message), message
+    # the box the calibration refusals name is the box on the page
+    label = re.search(r'checked: closeupCalibClear">(.*?)</label>', tab(), re.S).group(1)
+    assert re.sub(r"\s+", " ", label).strip().startswith(module.CALIB_CLEAR_BOX + ":")
+    p, _, _ = __import__("test_closeup_plugin").ready(module, tmp_path)
+    for refused in (lambda: p._api_closeup_calib_capture(dict(stage="board")), lambda: p._api_dot_calibrate(dict(x=1, y=1))):
+        try:
+            refused()
+        except ValueError as exception:
+            assert 'tick "%s"' % module.CALIB_CLEAR_BOX in str(exception) and "clear:" not in str(exception)
+        else:
+            raise AssertionError("not refused")

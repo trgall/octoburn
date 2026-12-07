@@ -1207,17 +1207,16 @@ $(function () {
             var s = self.closeupStandoffInfo();
             if (!s) return "";
             return "Empty: the setting, " + s.value + " mm." + (s.lo === null ? "" :
-                " The camera calibration covers " + s.lo + " to " + s.hi + " mm above the bed" +
-                (self.uiPlatform() ? " (the top of what is fitted on it)." : "."));
+                " The camera calibration covers a Stand-off of " + s.lo + " to " + s.hi + " mm (the head's Z over the bare bed" +
+                (self.uiPlatform() ? "; the head goes higher by what is fitted on it)." : ")."));
         });
         self.closeupStandoffWarning = ko.pureComputed(function () {
             var s = self.closeupStandoffInfo();
             if (!s || s.ok) return "";
             if (s.lo === null) return "The Stand-off setting cannot reach the heights the camera calibration in use covers: " +
                 "close-ups are refused. Calibrate with a board that is photographed from the height you work at.";
-            return "The Stand-off setting is " + s.value + " mm, but the camera calibration in use covers " + s.lo + " to " +
-                s.hi + " mm above the bed" + (self.uiPlatform() ? " (the top of what is fitted on it)" : "") +
-                ": close-ups are refused until the setting is changed.";
+            return "The Stand-off setting is " + s.value + " mm, but the camera calibration in use covers a Stand-off of " +
+                s.lo + " to " + s.hi + " mm: close-ups are refused until the setting is changed.";
         });
         self.closeupStandoffFix = function () {
             var to = self.closeupStandoffSuggest();
@@ -1610,7 +1609,7 @@ $(function () {
             }
             command("closeup_calib_capture", ask).done(function (out) {
                 self.closeupCalibClear(false);
-                self.closeupCalibMessage(out.photos + " photos started; the head comes back up at the end.");
+                self.closeupCalibMessage(out.photos + " photos started; the head comes back up at the end." + (out.note ? " " + out.note : ""));
             }).fail(fail(self.closeupCalibMessage));
         };
         self.closeupCalibSolve = function () {

@@ -71,6 +71,7 @@ def words(line):
 
 def test_after_a_head_photo_lightburns_next_move_goes_up_and_across_before_it_comes_down(module, tmp_path):
     p, rig, printer = flat_bridge(module, tmp_path)
+    p._homed = True                                          # as after a G28 since connecting
     assert send(p, "G90", "G0 X10 Y10") == ["ok", "ok"]
     m = rig.machine
     assert (m.x, m.y, m.z) == pytest.approx((15.6, 15.7, 37.7))
@@ -103,6 +104,7 @@ def test_after_a_head_photo_lightburns_next_move_goes_up_and_across_before_it_co
 
 def test_a_failed_head_photo_still_lets_lightburn_back_in(module, tmp_path):
     p, rig, printer = flat_bridge(module, tmp_path)
+    p._homed = True                                          # as after a G28 since connecting
 
     def get(url, timeout):
         raise IOError("the touchscreen did not answer")

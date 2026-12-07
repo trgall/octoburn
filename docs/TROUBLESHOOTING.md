@@ -93,7 +93,7 @@ message appears under the mode buttons.
 | "Off was pressed: pick a mode (press Flat mode) before LightBurn can move the head. Nothing sets it by itself until then, also after OctoPrint restarts." | You pressed **Off**. It stays off across a restart | Press **Flat mode** or **Rotary mode** |
 | "No mode set: press Flat mode." | "Set the mode by itself" is off | Press the mode button |
 | "the 10W focus offset is not set" | No focus offset for that module | Calibrate pane, **Focus offset**. Without the probe: type 0 at "Or type it" ([first-time setup](FIRST_SETUP.md#step-3-tell-octoburn-where-the-laser-is-in-focus-on-the-bare-bed)) |
-| "the bed's focus is not known yet: set the Bed height (Settings > OctoBurn > Heights) and the 10W's focus offset (Calibrate tab, Focus offset), or load a height map" | No bed height | The same step of first-time setup. On the settings page, **Bed height** is under "The bed and the laser module" |
+| "the bed's focus is not known yet: set the Bed height (Settings > OctoBurn > The bed and the laser module) and the 10W's focus offset (Calibrate tab, Focus offset), or load a height map" (with the fitted module's name in place of 10W) | No bed height, or no focus offset for the fitted module | The same step of first-time setup. With the 2W infrared fitted, flat mode uses the 2W's own focus offset, so it needs one too |
 | "the ... beam offset (dx, dy) is not measured: the bridge cannot put its beam where the probe measured" | That module has no dx, dy in the **Modules** setting | Without the probe, enter 0, 0 for it, as in `10W = , 0, 0`. With the probe, measure it (README, "The probe XY offset, for each module") |
 | "the rotary module is attached (M114 reports B): take it off the bed for a flat job, or pick rotary" / "the printer does not report the rotary module (no B in M114): plug it in and power-cycle, or pick flat" | The mode does not match whether the rotary is plugged in | As it says |
 | "the rotary is plugged in but its measurement is stale: measure the object on the Rotary tab" (or "missing") | Rotary mode needs a current measurement of the object | Rotary pane: **Measure again**, or **Measure a new object** |
@@ -226,8 +226,8 @@ burns and OctoBurn's own routines are.
 
 | Message | Cause | What to do |
 |---|---|---|
-| Orange line: "The Stand-off setting is ... mm, but the camera calibration in use covers ... to ... mm above the bed: close-ups are refused until the setting is changed." | The **Stand-off** is outside the heights the calibration was photographed from. The usual case: Stand-off 50 mm after a calibration with the large board or the two Letter sheets, which starts at 80 mm | Press **Set Stand-off to ... mm** beside the line |
-| "the camera is calibrated for the head from Z... to Z..., and this close-up would put it at Z... (Stand-off ... mm above ...): set Stand-off to ... mm or more (...)" | The same, said when a close-up was tried | Set the Stand-off as it says |
+| Orange line: "The Stand-off setting is ... mm, but the camera calibration in use covers a Stand-off of ... to ... mm: close-ups are refused until the setting is changed." | The **Stand-off** is outside the heights the calibration was photographed from. The usual case: Stand-off 50 mm after a calibration with the large board or the two Letter sheets, which starts at 80 mm | Press **Set Stand-off to ... mm** beside the line |
+| "the camera is calibrated for the head from Z... to Z..., and this close-up would put it at Z... (Stand-off ... + the object's ... mm): set Stand-off to ... mm or more (...)" | The same, said when a close-up was tried | Set the Stand-off as it says |
 | "...: no Stand-off from ... to ... mm fits this height with this calibration" | No Stand-off the setting allows puts the head inside the heights the calibration covers, for an object this tall | Calibrate with a board that is photographed from the heights you work at |
 | "The Stand-off setting cannot reach the heights the camera calibration in use covers: close-ups are refused. ..." | The same, for flat work | The same |
 | "the 10W's hood would be ... mm above the object (minimum clearance ... mm): ..." | The module would come too close to the height you typed | Raise the Stand-off, or correct the height |
@@ -236,7 +236,7 @@ burns and OctoBurn's own routines are.
 | "the box needs ... tiles at this stand-off (maximum ...): make it smaller or ..." | Too many photos | A smaller box, a higher Stand-off, or raise "Most tiles" |
 | "a tile needs head X ..., beyond the machine's X limit (...): the ..." | The camera sits about 60 mm left of the beam, so it cannot see a strip down the right of the bed | Move the work left |
 | "the rotary is fitted: close-ups go down to about Z..., which is not safe above the rotary" | The rotary is plugged in | Close-ups are for flat work |
-| "The bed height is not set. Type it in Settings > OctoBurn > Heights > Bed height, or, with the probe board, ..." | No bed height | [First-time setup, step 3](FIRST_SETUP.md#step-3-tell-octoburn-where-the-laser-is-in-focus-on-the-bare-bed). **Bed height** is under "The bed and the laser module" on the settings page |
+| "The bed height is not set. Type it in Settings > OctoBurn > The bed and the laser module > Bed height, or, with the probe board, ..." | No bed height | [First-time setup, step 3](FIRST_SETUP.md#step-3-tell-octoburn-where-the-laser-is-in-focus-on-the-bare-bed) |
 | "the printer has a work origin set (...): home the machine from OctoPrint (G28) to clear it, then try again" | A work origin is active | See [the touchscreen's work origin](#the-touchscreens-work-origin) |
 | "the red-dot map puts the object's top at up to ... mm under this box: state a ..." | A height map says the object is taller than the height you typed | Type the real height |
 | "... (... mm tall) is under the close-up's path: take the close-up by hand ..." | An obstacle you marked lies under the automatic close-up after a burn | Take the close-up yourself with the right height, or clear the obstacle |
@@ -250,7 +250,7 @@ The messages of the calibration card, with causes and what to do, are in
 
 | Message | What to do |
 |---|---|
-| "tick the box to confirm the bed is clear first (clear: true): it may hold only the ..." | Tick the box at step 2 of the card. It clears itself after every run |
+| "tick \"The bed holds nothing but the board (or the crosses' paper)\" first (Calibrate tab, Close-up camera and red dot): the head goes down to Z..." | Tick the box at step 2 of the card. It clears itself after every run |
 | "only ... calibration photos found the board: need at least 6" (or "... found sheet ... of the board: need at least ...") | The board was not found in the photos. Use better, even light, with no glare. Check you picked the board you printed, and that it is taped flat |
 | "the new calibration is not lined up with the laser yet ..." | Burn the crosses, photograph them, press **Line the camera up with the laser** |
 | "... Correct the thickness and press Solve the lens again. ..." | Measure the board's thickness and correct the field |
@@ -281,7 +281,7 @@ The messages of the calibration card, with causes and what to do, are in
 | A marker's side is more than 2 % from the size you entered | The print is not at true size, or **Marker size** is wrong | Measure a marker's black square with a ruler and enter that. Print at 100 % |
 | The sheet is more than 0.3 mm rms from the layout it was compared with | The paper stretched, moved during the search, or does not lie flat | Tape it flat and search again. Check **Paper thickness** |
 | A note that a marker "was seen ... mm off the photo's centre" | The marker is near the right-hand edge of the bed, where the camera cannot be centred over it | Not an error. Move the sheet left if you want it better |
-| "the head crosses the bed at Z...: say the bed is clear (clear: true), with nothing ..." | The question before the search was not answered with OK | Press **Find sheet markers** again and answer the question |
+| "the head crosses the bed at Z...: press Find sheet markers and answer OK when it asks whether the bed is clear, ..." | The question before the search was not answered with OK | Press **Find sheet markers** again and answer the question |
 | "at Z... the 10W's hood would be ... mm above the bed (minimum clearance ... mm)" | The photo height is too low for your module | Raise "Advanced: photo height Z" |
 | The **Find sheet markers** button is grey | No camera calibration is in use, or a routine is running | [CALIBRATION.md](CALIBRATION.md) |
 
