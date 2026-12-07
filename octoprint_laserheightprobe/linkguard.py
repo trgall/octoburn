@@ -27,6 +27,7 @@ from __future__ import absolute_import, division
 
 import collections
 import re
+import threading
 import time
 
 PLANNER_MOVES = 32     # at most this many moves sit in the firmware's queue (Marlin's block buffer is 16;
@@ -34,6 +35,7 @@ PLANNER_MOVES = 32     # at most this many moves sit in the firmware's queue (Ma
 POWER_RETRY_S = 5.0    # a power cut that failed is tried again this often...
 POWER_RETRY_SLOW_S = 60.0   # ...and after POWER_QUICK_TRIES of those, this often (the log stays readable)
 POWER_QUICK_TRIES = 6
+EVENTS_KEPT = 200      # how many of the guard's actions are remembered
 
 _POWER_RE = re.compile(r"\bS(\d+(?:\.\d+)?)")
 _WORD_RE = re.compile(r"([XYZBF])\s*(-?\d+(?:\.\d+)?)")
@@ -51,6 +53,11 @@ def is_burn(cmd):
 
 
 class LinkGuard(object):
+    """sent() is called on OctoPrint's sending thread, received() on its serial reader and step() on
+    the guard's own thread, so the state they share is changed only under one lock. The actions
+    (fake_ack, stop, power_off) and the log are called with the lock released: they take time (the
+    power switch is an HTTP call) and they lead back into sent() and received()."""
+
     def __init__(self, fake_ack, stop, power_off=None, log=None, clock=time.monotonic,
                  ok_s=2.0, power_s=3.0, power_retry_s=POWER_RETRY_S):
         self.fake_ack, self.stop, self.power_off = fake_ack, stop, power_off
@@ -65,7 +72,8 @@ class LinkGuard(object):
         self.power_retry_s = float(power_retry_s)
         self.power_tries = 0         # power cuts tried since the last stop
         self.power_retry_at = None   # when a failed power cut is tried again
-        self.events = []             # what the guard did, for the status and the tests
+        self.events = collections.deque(maxlen=EVENTS_KEPT)   # what the guard did: (time, kind)
+        self._lock = threading.Lock()
         self.pos = {}                # last commanded X/Y/Z/B (absolute mode), for the motion estimate
         self.feed = None             # modal F (mm/min, or deg/min for a B-only move)
         self.relative = False
@@ -108,71 +116,91 @@ class LinkGuard(object):
 
     # -- the hooks ---------------------------------------------------------------------------
     def sent(self, cmd):
-        now = self.clock()
-        seconds = self.move_seconds(cmd)
-        if seconds > 0:
-            self.recent.append(seconds)
-            # the queue cannot hold more than the last PLANNER_MOVES moves: a long run of short
-            # moves must not push the deadline out (23:54 on 2026-11-23: a real lost ok waited 6 s)
-            self.busy_until = min(max(now, self.busy_until or now) + seconds, now + sum(self.recent))
-        if self.waiting is None:
-            self.waiting = (now, cmd)
+        with self._lock:
+            now = self.clock()
+            seconds = self.move_seconds(cmd)
+            if seconds > 0:
+                self.recent.append(seconds)
+                # the queue cannot hold more than the last PLANNER_MOVES moves: a long run of short
+                # moves must not push the deadline out (23:54 on 2026-11-23: a real lost ok waited 6 s)
+                self.busy_until = min(max(now, self.busy_until or now) + seconds, now + sum(self.recent))
+            if self.waiting is None:
+                self.waiting = (now, cmd)
 
     def received(self, line):
         if line is None:
             return
-        if line.strip().lower().startswith("ok"):
-            self.waiting = None
-            self.faked = 0
-            self.stopped_at = None
-        elif line.strip():
-            self.alive_at = self.clock()
+        text = line.strip()
+        with self._lock:
+            if text.lower().startswith("ok"):
+                self.waiting = None
+                self.faked = 0
+                self.stopped_at = None
+            elif text:
+                self.alive_at = self.clock()
 
     # -- the check (called a few times a second) ---------------------------------------------
     def step(self):
-        now = self.clock()
+        with self._lock:
+            todo = self._decide(self.clock())
+        if todo is None:
+            return
+        kind, text = todo
+        self.log("Link guard: " + text)
+        if kind == "fake_ack":
+            self.fake_ack()
+        elif kind == "stop":
+            self.stop()
+        elif self.power_off is not None:
+            self._cut_power()
+
+    def _decide(self, now):
+        """What to do now, as (kind, text), or None: the state is updated for it here, under the
+        lock, and step() then acts with the lock released."""
         if (self.stopped_at is not None and not self.powered_off and now - self.stopped_at > self.power_s
                 and (self.power_retry_at is None or now >= self.power_retry_at)):
             self.power_tries += 1
-            self._act("power", "no real ok %.1f s after stopping the burn: cutting the power%s"
-                      % (now - self.stopped_at, " (try %d)" % self.power_tries if self.power_tries > 1 else ""))
             if self.power_off is None:
                 self.powered_off = True                            # nothing to switch
-                return
-            try:
-                self.power_off()
-                self.powered_off = True
-            except Exception as exception:                         # noqa: BLE001
-                # not done: the beam may still be on, so try again rather than give up
-                wait = self.power_retry_s if self.power_tries < POWER_QUICK_TRIES else max(self.power_retry_s,
-                                                                                         POWER_RETRY_SLOW_S)
-                self.power_retry_at = now + wait
-                self.log("Link guard: cutting the power failed (%s): trying again in %.0f s. Switch the "
-                         "printer off by hand." % (exception, wait))
-            return
+            else:
+                # tried again after this long unless the cut works (_cut_power then marks it done)
+                self.power_retry_at = now + (self.power_retry_s if self.power_tries < POWER_QUICK_TRIES
+                                             else max(self.power_retry_s, POWER_RETRY_SLOW_S))
+            return self._act("power", "no real ok %.1f s after stopping the burn: cutting the power%s"
+                             % (now - self.stopped_at, " (try %d)" % self.power_tries if self.power_tries > 1 else ""))
         if self.waiting is None:
-            return
+            return None
         since, cmd = self.waiting
         start = max(since, self.busy_until or since)      # the ok may wait for the queued motion
         if not is_burn(cmd) or now - start <= self.ok_s:
-            return
+            return None
         alive = self.alive_at is not None and self.alive_at > since
         if alive and self.faked == 0:
-            self._act("fake_ack", "a burn line waited %.1f s for its ok while the printer kept talking: "
-                                  "the ok was lost, faking it (%s)" % (now - since, cmd.strip()))
             self.faked += 1
             self.waiting = None
-            self.fake_ack()
-            return
+            return self._act("fake_ack", "a burn line waited %.1f s for its ok while the printer kept talking: "
+                                         "the ok was lost, faking it (%s)" % (now - since, cmd.strip()))
         why = ("the printer has gone silent" if not alive else
                "another ok was lost before any real one")
-        self._act("stop", "a burn line waited %.1f s for its ok and %s: stopping the burn, beam off (%s)"
-                  % (now - since, why, cmd.strip()))
         self.waiting = None
         self.stopped_at = now
         self.powered_off, self.power_tries, self.power_retry_at = False, 0, None   # a new stop: its own power cut
-        self.stop()
+        return self._act("stop", "a burn line waited %.1f s for its ok and %s: stopping the burn, beam off (%s)"
+                         % (now - since, why, cmd.strip()))
+
+    def _cut_power(self):
+        try:
+            self.power_off()
+        except Exception as exception:                         # noqa: BLE001
+            # not done: the beam may still be on, so it is tried again rather than given up
+            with self._lock:
+                wait = max(0.0, (self.power_retry_at or 0.0) - self.clock())
+            self.log("Link guard: cutting the power failed (%s): trying again in %.0f s. Switch the "
+                     "printer off by hand." % (exception, wait))
+            return
+        with self._lock:
+            self.powered_off = True
 
     def _act(self, kind, text):
         self.events.append((self.clock(), kind))
-        self.log("Link guard: " + text)
+        return kind, text

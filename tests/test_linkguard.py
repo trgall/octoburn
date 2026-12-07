@@ -265,3 +265,97 @@ def test_with_no_power_switch_the_cut_is_noted_once():
         clock.t = t
         g.step()
     assert [k for _, k in g.events] == ["stop", "power"]
+
+
+# -- three threads share the guard (E15) ---------------------------------------------------------
+
+def test_the_guards_checks_survive_lines_being_sent_and_answered_on_other_threads():
+    # OctoPrint's sender thread calls sent(), its serial reader calls received(), and the guard's own
+    # thread calls step(). Without a lock, step() could find a line waiting and have it answered
+    # before reading it (a TypeError that costs the check). Whether a thread switch can fall there
+    # depends on the interpreter (CPython 3.12 has none between the two reads), so this is a guard
+    # for the lock, not a test that failed before it.
+    import sys
+    import threading
+    acts, errors = [], []
+    g = linkguard.LinkGuard(fake_ack=lambda: acts.append("fake_ack"), stop=lambda: acts.append("stop"),
+                            power_off=lambda: acts.append("power"), ok_s=1e9)   # never due: only the race
+    done = threading.Event()
+
+    def sender():
+        while not done.is_set():
+            g.sent("G1 X1 B10 S46 F2000")
+
+    def reader():
+        while not done.is_set():
+            g.received("ok")
+
+    threads = [threading.Thread(target=sender), threading.Thread(target=reader)]
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for t in threads:
+            t.start()
+        for _ in range(60000):
+            try:
+                g.step()
+            except Exception as exception:                     # noqa: BLE001
+                errors.append(repr(exception))
+                break
+    finally:
+        done.set()
+        sys.setswitchinterval(old)
+        for t in threads:
+            t.join(5)
+    assert errors == [] and acts == []
+
+
+def test_the_guard_never_holds_its_lock_while_it_acts():
+    # The actions take time (the power switch is an HTTP call) and call back into OctoPrint, whose
+    # threads call sent() and received(): if the guard held its lock meanwhile, the serial reader
+    # would wait behind a power cut, and a stop that sends M5 would wait for itself.
+    import threading
+    clock = Clock()
+    seen = []
+
+    def hooks_from_another_thread(name):
+        def act():
+            def other():
+                g.sent("M5")
+                g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+                seen.append(name)
+            t = threading.Thread(target=other)
+            t.start()
+            t.join(2.0)
+            assert not t.is_alive(), "%s: the hooks waited for the guard" % name
+            g.sent("M5")                                       # and on its own thread, as a stop does
+        return act
+    g = linkguard.LinkGuard(fake_ack=hooks_from_another_thread("fake_ack"), stop=hooks_from_another_thread("stop"),
+                            power_off=hooks_from_another_thread("power"), clock=clock)
+    g.sent("G1 X1 B10 S46 F2000")
+    clock.t = 1.0
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+    clock.t = 2.5
+    g.step()                                                   # fakes the lost ok
+    g.waiting = None
+    g.sent("G1 X2 B11 S46 F2000")
+    clock.t = 3.5
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+    clock.t = 6.0
+    g.step()                                                   # stops
+    clock.t = 10.0
+    g.step()                                                   # cuts the power
+    assert seen == ["fake_ack", "stop", "power"] and g.powered_off
+
+
+def test_the_guards_record_of_what_it_did_is_bounded():
+    clock = Clock()
+    g = linkguard.LinkGuard(fake_ack=lambda: None, stop=lambda: None, clock=clock)
+    for n in range(5000):                                      # a lost ok faked, a real ok, and again
+        g.sent("G1 X%d B10 S46 F2000" % n)
+        clock.t += 1.0
+        g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+        clock.t += 1.5
+        g.step()
+        g.received("ok")
+    assert 0 < len(g.events) <= linkguard.EVENTS_KEPT and g.events[-1][1] == "fake_ack"
