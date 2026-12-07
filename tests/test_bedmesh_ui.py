@@ -70,7 +70,7 @@ def test_put_back_asks_first_and_the_question_says_what_will_be_written():
     assert "confirm: true" in body[sent:]
     question = body[asked:sent]
     for part in ("replaces the printer's bed mesh", "are written (M421), read back and checked",
-                 "levelling is switched on", "Nothing moves", "m.range[0]", "m.bed_temp", "m.plate", "m.date",
+                 "levelling is switched on", "Nothing moves", "m.range[0]", "m.bed_temp", "m.plate", "bedSaved(m)",
                  "check the first layer", "saved to the printer's flash (M500)",
                  "after a power cycle the printer has its old mesh again"):
         assert part in question, part
@@ -169,7 +169,7 @@ def test_the_words_the_numbers_and_the_stored_meshes_temperature_plate_and_date_
     head = re.search(r"<thead>(.*?)</thead>", pane, re.S).group(1)
     assert re.findall(r"<th>(.*?)</th>", head) == ["Name", "Bed", "Plate", "Saved", "Mesh", ""]
     rows = _function(JS, "bedStoredRows")
-    for field in ("m.bed_temp", "m.plate", "m.date", "m.notes", "m.firmware", "m.in_use", "m.auto"):
+    for field in ("m.bed_temp", "m.plate", "bedSaved(m)", "m.notes", "m.firmware", "m.in_use", "m.auto"):
         assert field in rows, field
     assert "Save one for each plate and bed temperature" in pane and "erases the printer's own mesh" in pane
 
@@ -221,3 +221,31 @@ def test_the_documents_warn_that_the_laser_erases_the_print_mesh_and_list_what_i
     assert "brings the print mesh back from flash" not in readme
     header = _read("meshload.py").split('"""')[1]
     assert "module_base.cpp:311-330" in header and "50.0" in header and "placeholder" in header
+
+
+# -- found on the live page, 2026-12-07 ----------------------------------------------------------------
+
+def test_saved_is_shown_in_the_readers_own_time_from_the_moment_itself():
+    # the text kept with a mesh is the server's clock (UTC in a container): hours off for the person reading it
+    saved = _function(JS, "bedSaved")
+    assert "new Date(m.saved * 1000)" in saved and "toLocaleDateString(" in saved and "toLocaleTimeString(" in saved
+    assert 'if (!m.saved) return m.date || "";' in saved            # an entry with no moment keeps its text
+    assert "when: bedSaved(m)," in _function(JS, "bedStoredRows") and "when: m.date" not in JS
+    from lhp_pkg import bedmesh
+    import inspect
+    assert "saved=now" in inspect.getsource(bedmesh)                # the moment is stored with every mesh
+
+
+def test_the_stored_meshes_table_fits_its_card_and_scrolls_inside_it_if_it_must():
+    # its four buttons were kept on one line, which pushed Compare, Put back and Delete past the card's right edge
+    pane, css = _pane(), _read("static", "css", "laserheightprobe.css")
+    wrap = pane[pane.index('<div class="lhp-table-wrap" data-bind="visible: bedStoredRows().length">'):]
+    assert '<table class="table table-condensed lhp-bed-stored">' in wrap[:200]
+    assert re.search(r"\.lhp-table-wrap, \.lhp-mesh-wrap \{[^}]*overflow-x: auto;[^}]*max-width: 100%;", css)
+    buttons = re.search(r"\.lhp-bed-buttons \{([^}]*)\}", css).group(1)
+    assert "white-space: normal" in buttons and "nowrap" not in buttons
+    assert re.search(r"\.lhp-bed-stored \{[^}]*width: 100%", css)
+    assert re.search(r"\.lhp-bed-stored td, \.lhp-bed-stored th \{[^}]*overflow-wrap: anywhere", css)
+    cell = re.search(r'<td class="lhp-bed-buttons">(.*?)</td>', pane, re.S).group(1)
+    assert [re.sub(r"<[^>]+>", "", b).strip() for b in re.findall(r"<button\b.*?</button>", cell, re.S)] == [
+        "Show", "Compare", "Put back", "Delete"]

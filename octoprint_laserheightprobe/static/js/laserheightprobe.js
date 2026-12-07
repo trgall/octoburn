@@ -2416,6 +2416,15 @@ $(function () {
         });
 
         // the stored meshes
+        // "Saved", in this browser's own time, from the moment itself: the text kept with the mesh was
+        // written by the server's clock (UTC in a container), hours off for the person reading it. An
+        // entry with no moment (none is written so) keeps its text.
+        function bedSaved(m) {
+            if (!m.saved) return m.date || "";
+            var d = new Date(m.saved * 1000);
+            return d.toLocaleDateString([], {year: "numeric", month: "short", day: "numeric"}) + ", " +
+                d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+        }
         self.bedStoredRows = ko.pureComputed(function () {
             return self.bedStored().map(function (m) {
                 var s = m.summary || {}, st = s.stats;
@@ -2423,7 +2432,7 @@ $(function () {
                     id: m.name, label: m.name,
                     value: m.bed_temp === null || m.bed_temp === undefined ? "?" : m.bed_temp + " C",
                     text: m.plate || "-",
-                    when: m.date || "",
+                    when: bedSaved(m),
                     detail: m.n[0] + " x " + m.n[1] + (st ? ", " + st.min.toFixed(2) + " to " + st.max.toFixed(2) + " mm, flat to " +
                         st.rms_plane.toFixed(2) + " mm" : ", " + (s.kind === "placeholder" ? "a placeholder" : "not a levelled bed")),
                     status: m.in_use ? "the one last saved or put back" : (m.auto ? "kept automatically" : ""),
@@ -2503,7 +2512,7 @@ $(function () {
                     (m.n[0] * m.n[1]) + " heights from " + m.range[0].toFixed(3) + " to " + m.range[1].toFixed(3) +
                     " mm are written (M421), read back and checked, and levelling is switched on. Nothing moves.\n\n" +
                     "It was measured at a bed temperature of " + (m.bed_temp === null ? "?" : m.bed_temp) + " C" +
-                    (m.plate ? " on the plate \"" + m.plate + "\"" : "") + ", saved " + m.date + ". " +
+                    (m.plate ? " on the plate \"" + m.plate + "\"" : "") + ", saved " + bedSaved(m) + ". " +
                     "A head that was taken off and refitted may sit at a slightly different height: check the first layer.\n\n" +
                     (save ? "It is then saved to the printer's flash (M500)."
                           : "It is not saved to the printer's flash: after a power cycle the printer has its old mesh again."))) return;

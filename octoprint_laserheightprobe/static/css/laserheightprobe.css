@@ -241,7 +241,7 @@
 .lhp-closeup-none i { display: block; font-size: 26px; opacity: 0.5; margin-bottom: 6px; }
 .lhp-closeup svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: crosshair; }
 
-.lhp-table-wrap, .lhp-mesh-wrap { overflow-x: auto; }
+.lhp-table-wrap, .lhp-mesh-wrap { overflow-x: auto; max-width: 100%; }
 
 /* log drawer */
 .lhp-log-drawer { margin-top: 6px; border-top: 1px solid rgba(128, 128, 128, 0.2); padding-top: 6px; }
@@ -337,8 +337,14 @@
 .lhp-bed-save label { margin: 0; font-size: 12px; }
 .lhp-bed-save input { margin: 0 0 0 4px; }
 .lhp-bed-save p { flex-basis: 100%; margin: 0; }
-.lhp-bed-stored td { vertical-align: middle; font-size: 12px; }
-.lhp-bed-buttons { white-space: nowrap; }
+/* Stored meshes: the table fits the card at the tab's normal width. Its four buttons were kept on one line, which
+   pushed Compare, Put back and Delete past the card's right edge; they wrap now (two by two at most), long names
+   and plates break, and whatever is still too wide scrolls inside the card (.lhp-table-wrap). */
+.lhp-bed-stored { width: 100%; margin-bottom: 8px; }
+.lhp-bed-stored td, .lhp-bed-stored th { vertical-align: middle; font-size: 12px; padding: 4px 5px; overflow-wrap: anywhere; }
+.lhp-bed-stored td:nth-child(4) { overflow-wrap: normal; }
+.lhp-bed-buttons { white-space: normal; width: 1%; min-width: 118px; }
+.lhp-bed-buttons .btn { margin: 1px 0; }
 
 /* the settings page: rarely changed fields fold away, and a line under a heading */
 .lhp-settings-advanced { margin: 0 0 14px; padding: 6px 10px; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 4px; }
