@@ -52,6 +52,9 @@ def test_every_name_a_binding_uses_exists():
         "text", "colour", "title", "label", "icon", "level", "value", "id", "view_lb", "box", "tone", "fix", "key",
         # foreach: burnRows (Recent burns)
         "src", "when", "detail", "status",
+        # foreach: guideLevels and their steps (the Setup page)
+        "name", "what", "progress", "steps", "state", "word", "why", "hasGo", "where", "needsText", "tickId",
+        "tickLabel", "tickDone", "tickDate",
     }
     javascript = {"function", "return", "true", "false", "null", "undefined", "typeof", "new", "this", "var",
                   "Math", "String", "Number", "parseFloat", "parseInt", "window", "document", "event"}

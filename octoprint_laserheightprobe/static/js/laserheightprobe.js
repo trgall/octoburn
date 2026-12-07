@@ -40,6 +40,7 @@ $(function () {
         self.loginState = parameters[0];
         self.access = parameters[1];
         self.printerState = parameters[2];
+        self.settingsVM = parameters[3];            // OctoPrint's settings dialog: the Setup page's "Go there" opens it
 
         self.running = ko.observable(false);
         self.mode = ko.observable("");
@@ -879,6 +880,7 @@ $(function () {
             put(self.flatFocus, data.flat_focus || {});
             platformSeen(data.platform_height);
             put(self.uiReady, data.ready || []);
+            self.guideLeft(data.setup_left === undefined ? null : data.setup_left);
             self.uiAutoFrame(!!data.focus_after_frame);
             put(self.uiAutoMode, data.auto_mode || {});
             self.uiHomedHead(data.homed_head || null);
@@ -947,6 +949,7 @@ $(function () {
                     self.obstacles(data.obstacles || []);
                     self.burnHistory(data.burns || {});
                     put(self.bedInfo, data.printing || {});
+                    put(self.guideInfo, data.setup || null);
                     if (data.closeup && data.closeup.last && data.closeup.last.time !== before) self.closeupT(Date.now());
                 } finally {
                     refreshing = false;
@@ -1885,6 +1888,8 @@ $(function () {
                 .fail(fail(self.laserMessage));
             return true;
         };
+        self.guideInfo = ko.observable(null);       // the full status' "setup"
+        self.guideLeft = ko.observable(null);       // the polled status' "setup_left": Minimum steps not done
         var UI_TABS = {
             burn: {label: "Burn", icon: "fas fa-fire"},
             camera: {label: "Camera", icon: "fas fa-camera"},
@@ -1892,13 +1897,16 @@ $(function () {
             rotary: {label: "Rotary", icon: "fas fa-sync-alt"},
             probe: {label: "Probe", icon: "fas fa-crosshairs"},
             setup: {label: "Calibrate", icon: "fas fa-sliders-h"},
-            printing: {label: "Printing", icon: "fas fa-cube"}
+            printing: {label: "Printing", icon: "fas fa-cube"},
+            guide: {label: "Setup", icon: "fas fa-list-ol"}
         };
         self.uiTabs = ko.pureComputed(function () {
             if (!self.isLaser()) return [];
             var ids = self.rotaryOn() ? ["burn", "rotary", "setup", "printing"]
                                       : ["burn", "camera", "surface", "probe", "setup", "printing"];
             if (!self.uiHasCamera()) ids = ids.filter(function (id) { return id !== "camera"; });
+            // the guided setup: first while a first burn still needs a step, last after that
+            if (self.guideLeft() > 0) ids.unshift("guide"); else ids.push("guide");
             return ids.map(function (id) { return {id: id, label: UI_TABS[id].label, icon: UI_TABS[id].icon}; });
         });
         self.uiActive = ko.pureComputed(function () {
@@ -1909,6 +1917,157 @@ $(function () {
         self.uiSelect = function (id) {
             self.uiTab(id);
             try { window.localStorage.setItem(UI_TAB_KEY, id); } catch (e) { /* private window */ }
+        };
+
+        // -- the Setup page (setup_guide.py on the server) ---------------------------------
+        // What OctoBurn knows of the setup, step by step. It only shows where to go: nothing here moves
+        // the machine, sets a mode or arms the laser. The ticks are what OctoBurn cannot see for itself.
+        self.guideMessage = ko.observable("");
+        var GUIDE_STATES = {
+            done: {word: "Done", icon: "fas fa-check-circle text-success"},
+            todo: {word: "To do", icon: "far fa-circle"},
+            attention: {word: "Needs attention", icon: "fas fa-exclamation-triangle text-warning"},
+            optional: {word: "Optional", icon: "far fa-dot-circle muted"},
+            not_applicable: {word: "Does not apply", icon: "fas fa-minus-circle muted"}
+        };
+        function guideItem(step, titles) {
+            var st = GUIDE_STATES[step.state] || GUIDE_STATES.todo, t = step.tick || null;
+            var waiting = (step.needs || []).filter(function (id) { return titles[id] && titles[id].state !== "done"; });
+            return {
+                id: step.id, state: step.state, title: step.title, why: step.why, detail: step.detail,
+                word: st.word, icon: st.icon, go: step.go || null, hasGo: !!step.go,
+                where: step.go ? step.go.where : "",
+                needsText: (step.state === "done" || step.state === "not_applicable" || !waiting.length) ? "" :
+                    "First: " + waiting.map(function (id) { return titles[id].title; }).join("; ") + ".",
+                tickId: t ? t.id : "", tickLabel: t ? t.label : "", tickDone: !!(t && t.done),
+                tickDate: t && t.done && t.date ? "(ticked " + t.date + ")" : ""
+            };
+        }
+        self.guideLevels = ko.pureComputed(function () {
+            var info = self.guideInfo();
+            if (!info) return [];
+            var titles = {};
+            (info.steps || []).forEach(function (s) { titles[s.id] = s; });
+            return (info.levels || []).map(function (lv) {
+                return {
+                    id: lv.id, name: lv.name, what: "For " + lv.what + ".",
+                    progress: lv.total ? lv.done + " of " + lv.total + " done" : "nothing to do on this machine",
+                    steps: (info.steps || []).filter(function (s) { return s.level === lv.id; })
+                        .map(function (s) { return guideItem(s, titles); })
+                };
+            });
+        });
+        self.guideSummary = ko.pureComputed(function () {
+            var info = self.guideInfo();
+            if (!info) return "";
+            return (info.levels || []).map(function (lv) { return lv.name + ": " + lv.done + " of " + lv.total; }).join(", ");
+        });
+        self.guideNextStep = ko.pureComputed(function () {
+            var info = self.guideInfo(), next = info && info.next;
+            if (!next) return null;
+            var found = null;
+            self.guideLevels().forEach(function (lv) {
+                lv.steps.forEach(function (s) { if (s.id === next.id) found = s; });
+            });
+            return found;
+        });
+        self.guideNextText = ko.pureComputed(function () {
+            var info = self.guideInfo();
+            if (!info) return "";
+            var next = self.guideNextStep();
+            if (next) return "Next: " + next.title + ".";
+            return "Every step that applies to this machine is done.";
+        });
+        // one line under the status strip while a first burn still needs a step (no pop-up)
+        self.guideLineText = ko.pureComputed(function () {
+            var n = self.guideLeft();
+            if (!self.isLaser() || !n) return "";
+            return "Setup: " + n + " step" + (n === 1 ? "" : "s") + " left for a first burn";
+        });
+        self.guideOpen = function () { self.uiSelect("guide"); };
+        // The Ready to burn line whose fix is a setup step not yet done: that step, or null
+        self.guideReadyStep = function (key) {
+            var info = self.guideInfo();
+            if (!info) return null;
+            var steps = (info.steps || []).filter(function (s) {
+                return (s.ready || []).indexOf(key) >= 0 && (s.state === "todo" || s.state === "attention");
+            });
+            return steps.length ? steps[0].id : null;
+        };
+        self.guideOpenStep = function (id) {
+            self.uiSelect("guide");
+            guideShowCard("lhp-step-" + id);
+        };
+        function guideShowCard(id) {
+            window.setTimeout(function () {
+                var el = id ? document.getElementById(id) : null;
+                if (!el) return;
+                if (el.tagName === "DETAILS") el.open = true;
+                el.scrollIntoView({block: "start"});
+                if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
+                try { el.focus({preventScroll: true}); } catch (e) { el.focus(); }
+                $(el).addClass("lhp-go-here");
+                window.setTimeout(function () { $(el).removeClass("lhp-go-here"); }, 2500);
+            }, 50);
+        }
+        function guideOpenSettings(field) {
+            var settings = self.settingsVM;
+            if (settings && typeof settings.show === "function") settings.show("#settings_plugin_laserheightprobe");
+            else $("#navbar_show_settings").click();
+            var tries = 0, timer = window.setInterval(function () {
+                var el = document.getElementById(field), shown = !!el && $(el).is(":visible");
+                if (shown || ++tries > 50) {
+                    window.clearInterval(timer);
+                    if (shown) { el.scrollIntoView({block: "center"}); el.focus(); }
+                }
+            }, 100);
+        }
+        // "Go there": switch to the page and show the card, or open the settings at the field. Only navigates.
+        self.guideGo = function (item) {
+            var go = (item && item.go) || {};
+            self.guideMessage("");
+            if (go.tab) {
+                var shown = self.uiTabs().map(function (t) { return t.id; });
+                if (shown.indexOf(go.tab) < 0) {
+                    self.guideMessage("That page is not shown just now (" + go.where + "): it needs the laser with a camera, " +
+                                      "or the rotary unplugged.");
+                    return;
+                }
+                self.uiSelect(go.tab);
+                guideShowCard(go.card);
+            } else if (go.settings) {
+                guideOpenSettings(go.settings);
+            } else if (go.octoprint === "control") {
+                $("#tabs a[href='#control']").tab("show");
+            }
+        };
+        self.guideGoNext = function () { self.guideGo(self.guideNextStep()); };
+        function guideSendTick(id, done) {
+            self.guideMessage("");
+            command("setup_tick", {id: id, done: done}).done(function (data) {
+                if (data && data.setup) self.guideInfo(data.setup);
+                self.refreshStatus();
+            }).fail(function (response) {
+                self.guideMessage("The tick was not saved: " + errorText(response));
+                self.refresh();
+            });
+        }
+        // a tick box: the box's new state is what is sent (the click has already changed it)
+        self.guideTick = function (item, event) {
+            guideSendTick(item.tickId, !!(event && event.target && event.target.checked));
+            return true;
+        };
+        self.guidePrinting = ko.pureComputed(function () {
+            var info = self.guideInfo();
+            return (info && info.printing) || {label: "", done: false, date: null};
+        });
+        self.guidePrintingDate = ko.pureComputed(function () {
+            var p = self.guidePrinting();
+            return p.done && p.date ? "(ticked " + p.date + ")" : "";
+        });
+        self.guidePrintingTick = function (data, event) {
+            guideSendTick("printing", !!(event && event.target && event.target.checked));
+            return true;
         };
 
         function uiClock(seconds) {
@@ -2910,7 +3069,7 @@ $(function () {
 
     OCTOPRINT_VIEWMODELS.push({
         construct: LaserHeightProbeViewModel,
-        dependencies: ["loginStateViewModel", "accessViewModel", "printerStateViewModel"],
+        dependencies: ["loginStateViewModel", "accessViewModel", "printerStateViewModel", "settingsViewModel"],
         elements: ["#laserheightprobe_tab", "#laserheightprobe_control", "#laserheightprobe_state"]
     });
 });

@@ -67,3 +67,18 @@ def finite(value, what):
     if isinstance(value, bool) or not math.isfinite(found):
         raise ValueError("%s is %s, which is not a number the machine can use" % (what, value))
     return found
+
+
+def boolean(value, what):
+    """value when it is True or False, else ValueError: 1, "yes", "true" and None are not answers here, so
+    a caller that sends the wrong thing is told so rather than read as yes or no."""
+    if not isinstance(value, bool):
+        raise ValueError("%s must be true or false, not %r" % (what, value))
+    return value
+
+
+def choice(value, what, allowed):
+    """value when it is one of allowed (strings), else ValueError naming them."""
+    if not isinstance(value, str) or value not in allowed:
+        raise ValueError("%s is %r: it must be one of %s" % (what, value, ", ".join(sorted(allowed))))
+    return value

@@ -114,4 +114,4 @@ def test_the_filament_code_in_the_plugin_class_is_one_block_plus_marked_lines():
     stray = [line for line in lines if "# filament:" not in line and "import filament as filament_mod" not in line
              and "paused for a filament" not in line and "change (filament.py)" not in line]   # the module's docstring
     assert stray == []
-    assert len([line for line in lines if "# filament:" in line]) == 10
+    assert len([line for line in lines if "# filament:" in line]) == 11      # 11: the Setup page reads its three measurements
