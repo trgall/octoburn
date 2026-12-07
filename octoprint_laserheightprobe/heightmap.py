@@ -124,9 +124,16 @@ MODEL = "a350-catmull-rom-3"            # maps fitted through this model carry t
 _VIRT_CACHE = {}
 
 
+def node_pitch(spacing):
+    """How far apart the A350 really lays the mesh's nodes for a stated spacing: whole-mm // 3 * 3
+    (28 -> 27 mm). Whatever places a height at a node must use this, not the stated spacing."""
+    return tuple(float((int(spacing[k]) // SUBDIVISIONS) * SUBDIVISIONS) for k in (0, 1))
+
+
 def effective_end(start, spacing, grid):
     """Where the A350's subdivided grid really ends (its spacing is whole-mm // 3 * 3)."""
-    return tuple(start[k] + (int(spacing[k]) // SUBDIVISIONS) * SUBDIVISIONS * (grid - 1) for k in (0, 1))
+    pitch = node_pitch(spacing)
+    return tuple(start[k] + pitch[k] * (grid - 1) for k in (0, 1))
 
 
 def _cr(t):

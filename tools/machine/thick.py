@@ -13,15 +13,28 @@ import cam
 
 Z_STOP = 60.0
 X_MIN, X_MAX, Y_MIN, Y_MAX = 0.0, 320.0, 10.0, 340.0
+OFFSET_TOLERANCE = 0.02       # mm: more work - machine than this is a work origin
 
 
-def main():
-    out = sys.argv[1]
-    pts = [tuple(round(float(v), 1) for v in a.split(",")) for a in sys.argv[2:]]
+def refuse_work_offset():
+    """The touchscreen takes the points in work coordinates and the limits above are the
+    machine's, so the two frames must be the same one. Reads the position (sends only M400 and
+    M114) and stops, before anything is asked of the touchscreen, when a work origin is active."""
+    cam.position()                                 # refreshes cam.OFFSET (work - machine)
+    if max(abs(v) for v in cam.OFFSET) > OFFSET_TOLERANCE:
+        raise SystemExit("ABORT: a work offset is active (work - machine = X%+.2f Y%+.2f Z%+.2f): home with G28 "
+                         "from OctoPrint first (nothing moved)" % tuple(cam.OFFSET))
+
+
+def main(argv=None):
+    argv = sys.argv if argv is None else argv
+    out = argv[1]
+    pts = [tuple(round(float(v), 1) for v in a.split(",")) for a in argv[2:]]
     for x, y in pts:
         if not (X_MIN <= x <= X_MAX and Y_MIN <= y <= Y_MAX):
             raise SystemExit("ABORT: point %s outside limits (nothing moved)" % ((x, y),))
     cam.check_idle()
+    refuse_work_offset()
     new = not os.path.exists(out)
     with open(out, "a") as f:
         if new:
