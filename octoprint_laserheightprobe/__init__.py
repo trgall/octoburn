@@ -1966,16 +1966,22 @@ class LaserHeightProbePlugin(
                              % (head or "fitted head"))
         x, y, z = config["headcam_x"], config["headcam_y"], config["headcam_z"]
         a = config["closeup_approach_mm"]                 # from -X, -Y: the X axis has backlash
-        lines = self._bridge.run(["G90", "G0 Z%.1f F1500" % z, "G0 X%.1f Y%.1f F4000" % (x - a, y - a),
-                                  "G0 X%.1f Y%.1f F4000" % (x, y)], 120.0)
-        where = gcode.position(lines)
-        if where is None or max(abs(where[0] - x), abs(where[1] - y), abs(where[2] - z)) > 0.5:
-            raise ValueError("the head did not reach the photo spot X%.1f Y%.1f Z%.1f (M114: %s)"
-                             % (x, y, z, where))
-        jpeg = headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"])
-        after = gcode.position(self._bridge.run([], 15.0))
-        if after is not None and max(abs(after[0] - x), abs(after[1] - y)) > 0.5:
-            self._log_line("Head photo: the touchscreen moved the head to X%.1f Y%.1f." % after[:2])
+        if self._grbl is not None:
+            self._grbl.lock_out("taking the head photo")  # released with the position read again
+        try:
+            lines = self._bridge.run(["G90", "G0 Z%.1f F1500" % z, "G0 X%.1f Y%.1f F4000" % (x - a, y - a),
+                                      "G0 X%.1f Y%.1f F4000" % (x, y)], 120.0)
+            where = gcode.position(lines)
+            if where is None or max(abs(where[0] - x), abs(where[1] - y), abs(where[2] - z)) > 0.5:
+                raise ValueError("the head did not reach the photo spot X%.1f Y%.1f Z%.1f (M114: %s)"
+                                 % (x, y, z, where))
+            jpeg = headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"])
+            after = gcode.position(self._bridge.run([], 15.0))
+            if after is not None and max(abs(after[0] - x), abs(after[1] - y)) > 0.5:
+                self._log_line("Head photo: the touchscreen moved the head to X%.1f Y%.1f." % after[:2])
+        finally:
+            if self._grbl is not None:
+                self._grbl.lock_release()
         self._headcam_jpeg = jpeg
         self._headcam = dict(bytes=len(jpeg), time=time.time())
         self._headcam_save(jpeg)

@@ -742,7 +742,10 @@ beam on the pin.
 
 The bridge shares one Reader and emitter with the file translator; tests prove the stream
 matches translate() move for move on the four real exports. A G53 preamble goes at each start.
-The head goes up before across, never down outside the body. Moves are split to `bridge_seg_mm` so
+The head goes up before across, never down outside the body. After the plugin has moved the head
+itself (a head photo, a close-up, a red-dot reading) the bridge reads the position again before
+it lets LightBurn back in, and LightBurn's next move starts the same way: M5, up, across, then
+down. Moves are split to `bridge_seg_mm` so
 Stop waits behind little. Z follows the measured top and runout, and X follows
 the eccentric centre (ROT_SIGN), so the beam stays on the true top. Safety: a refused stream line
 latches Alarm, which stops, sends M5 and refuses until LightBurn's Stop. The arm is checked at a

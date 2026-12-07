@@ -402,8 +402,15 @@ class Bridge(object):
             self.locked = reason
 
     def lock_release(self):
-        with self.cond:
-            self.locked = None
+        """The plugin has finished moving the head. It is not where the bridge last sent it, so the
+        last point is forgotten and the position read again BEFORE LightBurn is let back in: its
+        next move then starts with the preamble and goes up, across and down, instead of one
+        straight line from wherever the head was left down to the work."""
+        try:
+            self.resync()
+        finally:
+            with self.cond:
+                self.locked = None
 
     def _refuse_if_locked(self):
         if self.locked:
@@ -590,6 +597,7 @@ class Bridge(object):
         if self.emitter.prev is not None:
             return []
         self.emitter.start_z = self.machine_z
+        self.emitter.laser_off()                               # the preamble's M5: a burn after it re-arms (M3 S0)
         return self.emitter.preamble()
 
     def fault(self, message):
@@ -762,7 +770,12 @@ class Bridge(object):
             self.resync()
 
     def resync(self):
-        """The head moved outside the bridge (a head photo): read where it is."""
+        """The head moved outside the bridge (a head photo, a close-up, a red-dot reading): forget
+        the last point sent, so the next move starts again with the preamble (M5 first, then up
+        before across, with only the target checked against the obstacles), and read where it is."""
+        with self.cond:
+            if self.emitter is not None:
+                self.emitter.forget()
         self._resync()
 
     def _resync(self):

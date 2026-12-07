@@ -370,6 +370,12 @@ class RotaryEmitter(object):
         """An M5 went out (the end of a burst, or the bridge's starvation guard)."""
         self.armed = False
 
+    def forget(self):
+        """The head is no longer where the last move left it (something else moved it): the next
+        move goes up before it goes across, as the first one does."""
+        self.prev = None
+        self.last_dir = None
+
     def emit(self, mv, check=True):
         y, b = self.machine(mv)
         if mv["fire"] and check:
@@ -511,6 +517,12 @@ class FlatEmitter(object):
 
     def laser_off(self):
         self.armed = False
+
+    def forget(self):
+        """The head is no longer where the last move left it (something else moved it): the next
+        move goes up, across and down like the first one, and nothing is assumed about the path
+        from the old point (the obstacle check, the X slack)."""
+        self.prev = self.prev_uv = self.raw = self.xdir = None
 
     def machine(self, mv):
         return mv["u"] + self.ox, mv["v"] + self.oy
