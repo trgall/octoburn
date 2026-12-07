@@ -36,6 +36,7 @@ from octoprint.events import Events
 from . import linkguard
 from . import calibration, gcode, grbl_bridge, headcam, heightmap, meshload, results, settings as config_module
 from . import bedcam, camera_model, closeup_plan, lightburn_camera
+from . import bedmesh
 from . import air as air_mod, purifier as purifier_mod, redot
 from .closeup_job import CloseupJob
 from .closeup_libs import CloseupError, versions as closeup_versions
@@ -108,6 +109,12 @@ BED_MAP_FILE = "height_map_bed.json"             # the last probed (whole-bed) m
 # and its direction, head-relative in the bed frame
 DOT_RAY = ((19.4, -0.4, 0.0), (-0.5209, 0.0141, -0.8535))
 AIR_TEST_MAX_S = 10.0                  # the Test button: a few seconds of fan, no more (the filter)
+# 3D printing: the bed mesh (bedmesh.py)
+BED_ALLOW_S = 600.0                    # "Print anyway" covers the next print started within this time
+BED_SAME_START_S = 30.0                # the start script hook and the PrintStarted event of one print
+BED_READ_S = 30.0                      # M1006 and M420 V answer at once
+BED_HOME_S = 240.0                     # ... but after the job's G28 only once the home has finished
+BED_JOB_LINES = 20000                  # how far into a job's file its bed temperature is looked for
 
 
 def _float(data, key, required=True):
@@ -264,6 +271,13 @@ class LaserHeightProbePlugin(
         self._bedcam_cache = None             # its calibration (closeup/bedcam.json)
         self._bedcam_jpeg = None              # its last overview photo
         self._bedcam_pose_cache = None        # where the head was parked for it
+        # 3D printing: the bed mesh (bedmesh.py)
+        self._bed_reading = None              # the printer's mesh as last read (bedmesh.parse_m420, head, at, line)
+        self._bed_job = None                  # the print job the guard is looking after
+        self._bed_last = None                 # what the guard last did, for the page
+        self._bed_allow_until = 0.0           # "Print anyway": the next print start before this is not held
+        self._bed_lock = threading.Lock()
+        self._bed_store_cache = None
 
     # -- permissions ------------------------------------------------------
 
@@ -366,6 +380,14 @@ class LaserHeightProbePlugin(
         "map_build": "PROBE",
         "map_load": "PROBE",
         "map_restore": "PROBE",
+        # 3D printing: the bed mesh. Reading sends G-code, so it needs the same permission as writing.
+        "mesh_read": "PROBE",
+        "mesh_save": "PROBE",
+        "mesh_list": "VIEW",
+        "mesh_compare": "VIEW",
+        "mesh_delete": "PROBE",
+        "mesh_restore": "PROBE",
+        "mesh_allow": "PROBE",
     }
 
     @staticmethod
@@ -552,6 +574,7 @@ class LaserHeightProbePlugin(
         if event == Events.PRINT_STARTED and self._mesh:
             threading.Thread(target=self._check_mesh_before_print, name="laserheightprobe-mesh",
                              daemon=True).start()
+        self._bed_event(event)
         if event in (Events.DISCONNECTED, Events.ERROR) and self._air is not None:
             self._air.off("the printer disconnected", stop_policy=True)
         if event in (Events.DISCONNECTED, Events.ERROR):
@@ -584,6 +607,7 @@ class LaserHeightProbePlugin(
         if link is not None and cmd:
             link.sent(cmd)
         tags = kwargs.get("tags") or set()
+        self._bed_sent(cmd, tags)
         if AIR_TAG in tags:
             return                                # a purifier line: not the bridge's, not a burn
         if self._air is not None:
@@ -3786,7 +3810,12 @@ class LaserHeightProbePlugin(
         """With a laser fitted, refuse to heat (the start of any 3D print) and cancel the print:
         laser jobs never heat, and a 3D print would drive the laser head round the bed.
         Also where a waiting purifier gear change goes: straight after a laser-off line, tagged
-        so the sent hook keeps it out of the bridge's count."""
+        so the sent hook keeps it out of the bridge's count.
+        First of all: G-code that is harmful on this firmware, and a print that would move with
+        the bed mesh switched off (_bed_queuing)."""
+        screened = self._bed_queuing(cmd, kwargs.get("tags") or set())
+        if screened is not None:
+            return screened
         if self._air is not None and gcode_ not in self.HEATERS:
             extra = self._air.queuing(cmd)
             if extra:
@@ -4271,6 +4300,7 @@ class LaserHeightProbePlugin(
             mesh=dict(loaded=bool(self._mesh), at=(self._mesh or {}).get("loaded_at"),
                       toolhead=((self._mesh or {}).get("backup") or {}).get("toolhead"),
                       warning=self._mesh_warning),
+            bed_mesh=self._bed_status_light(),
         )
 
     def _status(self):
@@ -4308,6 +4338,7 @@ class LaserHeightProbePlugin(
             headcam=self._headcam_status(),
             closeup=self._closeup_status(),
             burns=self._burns_status(),
+            printing=self._bed_status(),
             here_square_size=raw.get("here_square_size"),
             here_square_n=raw.get("here_square_n"),
             esp_url=raw.get("esp_url"),
@@ -4946,7 +4977,10 @@ class LaserHeightProbePlugin(
                              % exception)
         finally:
             self._hold(False)
-        self._clear_mesh("Print mesh restored.")
+        kind, why = bedmesh.classify(backup.get("grid"))
+        self._clear_mesh("The mesh that was in the printer before the height map is back. It is the firmware's "
+                         "placeholder, not a levelled print mesh (%s)." % why if kind == "placeholder"
+                         else "Print mesh restored.")
         return dict(ok=True)
 
     def _clear_mesh(self, text):
@@ -5000,6 +5034,489 @@ class LaserHeightProbePlugin(
             self._logger.warning("could not check the toolhead at print start: %s", exception)
         finally:
             self._hold(False)
+
+    # -- 3D printing: the bed mesh (bedmesh.py) ----------------------------------
+    #
+    # Reading it (M1006, M420 V), named meshes kept in the data folder, the guard at a print's
+    # start, and the G-code that must never reach this firmware. The only lines written to the
+    # printer are meshload.write_print_mesh's (G1029 P, M420 S, M421, and M500 when
+    # mesh_restore_save is on): with the print head fitted, and after an explicit confirmation or
+    # under the mesh_auto "load" setting. Nothing here moves the head or heats anything.
+    #
+    # The guard: OctoPrint calls bed_script_hook inside its start of a print, before the first
+    # line goes out. The hook takes the job hold without waiting and returns; a thread then reads
+    # the mesh and either lets the job go or cancels it. Cancelling, not pausing: nothing of the
+    # job has run, OctoPrint's cancel script switches the heaters off, and a pause script may move
+    # the head on the very mesh that is in doubt. Levelling being off only counts after the job's
+    # own G28 (the firmware turns it on there), so the mesh is read once more when that G28 has
+    # been sent, again with the job held. No hook ever waits for a reply.
+
+    def _bed_store(self):
+        if self._bed_store_cache is None:
+            self._bed_store_cache = bedmesh.MeshStore(self.get_plugin_data_folder())
+        return self._bed_store_cache
+
+    def _bed_modes(self):
+        """(mesh_guard, mesh_auto). A value that is not one of the choices counts as the careful
+        one for the guard (hold) and as off for the automatic mesh."""
+        guard = str(self._settings.get(["mesh_guard"]) or "").strip().lower()
+        auto = str(self._settings.get(["mesh_auto"]) or "").strip().lower()
+        return (guard if guard in bedmesh.GUARD_MODES else "hold", auto if auto in bedmesh.AUTO_MODES else "off")
+
+    def _bed_temperatures(self):
+        """Bed and nozzle temperatures as OctoPrint has them (no G-code is sent); None where unknown."""
+        try:
+            now = self._printer.get_current_temperatures() or {}
+        except Exception:                                    # noqa: BLE001
+            now = {}
+        bed, tool = now.get("bed") or {}, now.get("tool0") or {}
+        return dict(bed_actual=bed.get("actual"), bed_target=bed.get("target"),
+                    nozzle_actual=tool.get("actual"), nozzle_target=tool.get("target"))
+
+    def _bed_head(self):
+        """The fitted head's M1006 name as last heard, from Detect or from a mesh reading; or None."""
+        detected, reading = self._detected or {}, self._bed_reading or {}
+        seen = [(source.get("at") or 0, name) for source, name in ((detected, detected.get("toolhead")),
+                                                                   (reading, reading.get("head"))) if name]
+        return max(seen)[1] if seen else None
+
+    def _bed_read(self, timeout=BED_READ_S, extra=()):
+        """M1006 and M420 V: what is fitted and the mesh, kept for the status. No motion, no writes."""
+        lines = self._bridge.run(["M1006", "M420 V"] + list(extra), timeout)
+        reading = bedmesh.parse_m420(lines)
+        head = gcode.toolhead(lines)
+        reading.update(head=head, at=time.time(), kind=bedmesh.classify(reading["grid"])[0],
+                       line=bedmesh.one_line(reading, head), firmware=bedmesh.firmware_version(lines))
+        self._bed_reading = reading
+        return reading
+
+    def _bed_status_light(self):
+        reading, last = self._bed_reading, self._bed_last
+        return dict(summary=reading["line"] if reading else bedmesh.one_line(None),
+                    kind=reading["kind"] if reading else None, at=reading["at"] if reading else None,
+                    guard_at=last["at"] if last else None)
+
+    def _bed_status(self):
+        reading = self._bed_reading
+        try:
+            store = self._bed_store()
+            entries, last_used = store.list(), store.last_used()
+        except Exception:                                    # noqa: BLE001
+            self._logger.exception("could not read the stored bed meshes")
+            entries, last_used = [], None
+        machine = None
+        if reading:
+            machine = dict(bedmesh.summary(reading["grid"]), levelling=reading["levelling"], fade=reading["fade"],
+                           invalid=reading["invalid"], head=reading["head"], at=reading["at"], line=reading["line"])
+        head = self._bed_head()
+        guard, auto = self._bed_modes()
+        return dict(machine=machine, head=head, head_kind=bedmesh.head_kind(head),
+                    stored=bedmesh.listing(entries, last_used), last_used=last_used,
+                    guard=dict(mode=guard, auto=auto, window=self._settings.get(["mesh_temp_window"]),
+                               save=bool(self._settings.get_boolean(["mesh_restore_save"])),
+                               block=bool(self._settings.get_boolean(["block_harmful_gcode"])),
+                               last=self._bed_last, allowed_s=max(0, int(self._bed_allow_until - time.time()))),
+                    temperatures=self._bed_temperatures())
+
+    def _api_mesh_read(self, data):
+        """Ask the printer for its bed mesh and what is fitted. Works with any head."""
+        self._mesh_busy()
+        reading = self._bed_read()
+        self._log_line("Bed mesh read. %s" % reading["line"])
+        return dict(ok=True, printing=self._bed_status())
+
+    def _api_mesh_list(self, data):
+        store = self._bed_store()
+        last_used = store.last_used()
+        return dict(stored=bedmesh.listing(store.list(), last_used), last_used=last_used)
+
+    def _api_mesh_save(self, data):
+        """Read the printer's mesh and keep it under a name, with the temperatures of this moment.
+        A placeholder or an absurd mesh is only kept with force: true."""
+        self._mesh_busy()
+        name = bedmesh.clean_name(data.get("name"))
+        plate = bedmesh.clean_text(data.get("plate"), bedmesh.NAME_MAX)
+        notes = bedmesh.clean_text(data.get("notes"))
+        bed_temp = bedmesh.checked_number(data.get("bed_temp"), "the bed temperature", -20.0, 150.0)
+        overwrite = data.get("overwrite") is True
+        store = self._bed_store()
+        if not overwrite and any(m["name"] == name for m in store.list()):
+            raise ValueError("there is already a stored mesh called \"%s\": pick another name, or delete that one "
+                             "first" % name)
+        reading = self._bed_read(extra=["M1005"])
+        kind, why = bedmesh.classify(reading["grid"])
+        if kind == "none":
+            raise ValueError("not saved: the printer reported no bed mesh")
+        if kind != "real" and data.get("force") is not True:
+            raise ValueError("not saved: this is not a levelled bed (%s)" % why)
+        entry = bedmesh.make_entry(name, reading, reading["head"], self._bed_temperatures(), plate=plate, notes=notes,
+                                   firmware=reading["firmware"], bed_temp=bed_temp)
+        store.save(entry, overwrite=overwrite)
+        self._log_line("Bed mesh saved as \"%s\" (%d x %d, bed %s C, plate \"%s\")."
+                       % (name, entry["n"][0], entry["n"][1],
+                          "?" if entry["bed_temp"] is None else "%g" % entry["bed_temp"], plate))
+        return dict(ok=True, saved=name, printing=self._bed_status())
+
+    def _api_mesh_delete(self, data):
+        name = bedmesh.clean_name(data.get("name"))
+        self._bed_store().delete(name)
+        self._log_line("Stored bed mesh \"%s\" deleted." % name)
+        return dict(ok=True, printing=self._bed_status())
+
+    def _api_mesh_compare(self, data):
+        """a minus b. a: a stored mesh's name. b: another stored mesh's name, or left out for the
+        printer's mesh as last read (nothing is sent here: press Read first)."""
+        store = self._bed_store()
+        first = bedmesh.clean_name(data.get("a"))
+        grid_a = bedmesh.entry_grid(store.get(first))
+        if data.get("b") in (None, ""):
+            reading = self._bed_reading
+            if not reading or not reading.get("grid"):
+                raise ValueError("the printer's bed mesh has not been read: press Read first")
+            second, grid_b, label = None, reading["grid"], "the printer's mesh"
+        else:
+            second = bedmesh.clean_name(data.get("b"))
+            grid_b, label = bedmesh.entry_grid(store.get(second)), "\"%s\"" % second
+        difference = bedmesh.difference(grid_a, grid_b)
+        difference["words"] = bedmesh.describe_difference(difference, "\"%s\"" % first, label)
+        return dict(a=first, b=second, difference=difference)
+
+    def _api_mesh_restore(self, data):
+        """Write a stored mesh into the printer: print head fitted, no job, and confirm: true."""
+        self._mesh_busy()
+        name = bedmesh.clean_name(data.get("name"))
+        if data.get("confirm") is not True:
+            raise ValueError("not written: putting a stored mesh back replaces the printer's bed mesh, so it has "
+                             "to be confirmed (confirm: true)")
+        self._hold(True)
+        try:
+            result = self._bed_restore(name)
+        finally:
+            self._hold(False)
+        return dict(ok=True, restored=result, printing=self._bed_status())
+
+    def _api_mesh_allow(self, data):
+        """"Print anyway": the next print started within ten minutes is not held for its bed mesh
+        (allow: false takes that back). Logged."""
+        if data.get("allow") is False:
+            self._bed_allow_until = 0.0
+            self._log_line("\"Print anyway\" taken back: the next print's bed mesh is checked as usual.")
+        else:
+            self._bed_allow_until = time.time() + BED_ALLOW_S
+            last = self._bed_last or {}
+            self._log_line("\"Print anyway\" chosen: the next print started within %d minutes is not held for its "
+                           "bed mesh%s." % (BED_ALLOW_S / 60, " (%s)" % last["title"] if last.get("title") else ""))
+        return dict(ok=True, printing=self._bed_status())
+
+    def _bed_restore(self, name):
+        """Put the stored mesh `name` into the printer and note it as the one in use. Returns
+        dict(name, largest, saved, kept, message). Raises ValueError with the reason."""
+        store = self._bed_store()
+        entry = store.get(name)
+        grid = bedmesh.check_restorable(entry)
+        if self._mesh:
+            raise ValueError("a laser height map is still marked as loaded: press \"Get ready to 3D print\" first")
+        reading = self._bed_read()
+        head = reading.get("head")
+        if not bedmesh.is_print_head(head):
+            raise ValueError("the printer reports a %s toolhead: a stored mesh is only put back with the 3D print "
+                             "head fitted" % (head or "unknown"))
+        kept = None
+        if reading["kind"] == "real" and not any(bedmesh.same(reading["grid"], bedmesh.entry_grid(m))
+                                                 for m in store.list()):
+            # a levelled mesh that is stored nowhere: keep it before it is overwritten
+            kept = "replaced %s" % time.strftime("%Y-%m-%d %H:%M:%S")
+            store.save(bedmesh.make_entry(kept, reading, head, self._bed_temperatures(), auto=True,
+                                          notes="The printer's mesh before \"%s\" was put back." % name),
+                       overwrite=True)
+        save = bool(self._settings.get_boolean(["mesh_restore_save"]))
+        try:
+            result = meshload.write_print_mesh(self._bridge, grid, save=save)
+        except meshload.MeshError as exception:
+            self._bed_reading = None                      # whatever is there now has not been read
+            self._log_line("Stored bed mesh \"%s\" NOT put back: %s." % (name, exception))
+            raise ValueError(str(exception))
+        store.use(name)
+        after = bedmesh.parse_m420([])
+        after.update(result["after"], head=head, at=time.time(), firmware=None, invalid=False)
+        after.update(nx=len(after["grid"]), ny=len(after["grid"][0]), kind=bedmesh.classify(after["grid"])[0],
+                     line=bedmesh.one_line(after, head))
+        self._bed_reading = after
+        message = ("Stored bed mesh \"%s\" (%d x %d%s%s) written to the printer and read back: largest difference "
+                   "%.3f mm, levelling ON. %s%s"
+                   % (name, len(grid), len(grid[0]),
+                      "" if entry.get("bed_temp") is None else ", bed %g C" % entry["bed_temp"],
+                      ", plate \"%s\"" % entry["plate"] if entry.get("plate") else "", result["largest"],
+                      "Saved to the printer's flash (M500)." if result["saved"]
+                      else "Not saved to the printer's flash: after a power cycle the printer has its old mesh again.",
+                      " The mesh it replaced is kept as \"%s\"." % kept if kept else ""))
+        self._log_line(message)
+        return dict(name=name, largest=result["largest"], saved=result["saved"], kept=kept, message=message)
+
+    # the guard at a print's start
+
+    def _bed_event(self, event):
+        if event == Events.PRINT_STARTED:
+            self._bed_print_begin(sync=False)             # in case the start script hook was not called
+        elif event in ("PrintDone", "PrintFailed", "PrintCancelled"):
+            self._bed_job = None
+        elif event in (getattr(Events, "CONNECTED", "Connected"), Events.DISCONNECTED, Events.ERROR):
+            self._bed_job = None
+            self._bed_reading = None                      # a power cycle or a head swap may lie in between
+
+    def bed_script_hook(self, comm_instance, script_type, script_name, *args, **kwargs):
+        """octoprint.comm.protocol.scripts. OctoPrint asks for additions to its "beforePrintStarted"
+        script from inside its start of a print, before a single line is sent: the place to take
+        the job hold. Returns None (nothing is added to the script) and never waits."""
+        try:
+            if script_type == "gcode" and script_name == "beforePrintStarted":
+                self._bed_print_begin(sync=True)
+        except Exception:                                    # noqa: BLE001
+            self._logger.exception("the bed mesh guard could not start")
+        return None
+
+    def _bed_take_hold(self, blocking):
+        """One job hold of our own (OctoPrint counts them). True when taken."""
+        try:
+            return self._printer.set_job_on_hold(True, blocking=blocking) is not False
+        except Exception as exception:                       # noqa: BLE001
+            self._logger.warning("could not hold the print job: %s", exception)
+            return False
+
+    def _bed_release_hold(self):
+        try:
+            self._printer.set_job_on_hold(False)
+        except Exception as exception:                       # noqa: BLE001
+            self._logger.warning("could not release the print job: %s", exception)
+
+    def _bed_print_begin(self, sync):
+        """A print is starting. sync: called from OctoPrint's own start (the script hook), where
+        the hold must be taken at once and without waiting; otherwise from the PrintStarted event."""
+        guard, auto = self._bed_modes()
+        if (guard == "off" and auto == "off") or self._bridge is None:
+            return
+        if bedmesh.head_kind((self._detected or {}).get("toolhead")) in ("laser", "cnc"):
+            return                                        # a laser job through OctoPrint: not a print
+        with self._bed_lock:
+            job, now = self._bed_job, time.time()
+            # the hook and the event of one print are moments apart; the end of a print forgets the job
+            fresh = job is None or now - job["began"] > BED_SAME_START_S
+            if fresh:
+                job = self._bed_job = dict(began=now, over=False, hold=False, checked=False, homed=False,
+                                           print_head=None, levelling_off=False, warned=False,
+                                           allowed=now < self._bed_allow_until)
+                self._bed_allow_until = 0.0               # "Print anyway" is for one print
+            if sync and not job["hold"] and not job["checked"]:
+                job["hold"] = self._bed_take_hold(blocking=False)
+        if fresh:
+            threading.Thread(target=self._bed_check_start, args=(job,), name="laserheightprobe-bedmesh",
+                             daemon=True).start()
+
+    def _bed_check_start(self, job):
+        """Before the job's first line: read the mesh, pick the stored one for the bed temperature
+        if that is asked for, and let the job go or cancel it."""
+        temperatures = self._bed_temperatures()
+        guard, auto = self._bed_modes()
+        try:
+            with self._bed_lock:
+                if not job["hold"]:
+                    job["hold"] = self._bed_take_hold(blocking=True)
+            try:
+                reading = self._bed_read()
+            except Exception as exception:                   # noqa: BLE001
+                self._bed_unreadable(job, guard, exception, temperatures, bedmesh.BEFORE_FIRST_MOVE)
+                return
+            job["print_head"] = bedmesh.is_print_head(reading.get("head"))
+            if not job["print_head"]:
+                job["over"] = True                        # a laser or CNC head: nothing to guard
+                return
+            if auto != "off":
+                reading = self._bed_auto(job, auto, reading, temperatures)
+                if reading is None:
+                    return
+            job["levelling_off"] = reading.get("levelling") is False
+            self._bed_judge(job, guard, reading, temperatures, after_home=False)
+        except Exception:                                    # noqa: BLE001
+            self._logger.exception("the bed mesh guard failed at the start of a print")
+        finally:
+            with self._bed_lock:
+                job["checked"] = True
+                held, job["hold"] = job["hold"], False
+            if held:
+                self._bed_release_hold()
+
+    def _bed_check_home(self, job, held):
+        """After the job's own G28 has been sent: levelling must be on now, and the mesh still a bed."""
+        temperatures = self._bed_temperatures()
+        guard, _ = self._bed_modes()
+        try:
+            if not held:
+                held = self._bed_take_hold(blocking=True)
+            try:
+                reading = self._bed_read(timeout=BED_HOME_S)      # answered once the home has finished
+            except Exception as exception:                   # noqa: BLE001
+                self._bed_unreadable(job, guard, exception, temperatures, bedmesh.AFTER_HOME)
+                return
+            job["print_head"] = bedmesh.is_print_head(reading.get("head"))
+            if job["over"] or not job["print_head"]:
+                return
+            job["levelling_off"] = reading.get("levelling") is False
+            self._bed_judge(job, guard, reading, temperatures, after_home=True)
+        except Exception:                                    # noqa: BLE001
+            self._logger.exception("the bed mesh guard failed after the print's home")
+        finally:
+            if held:
+                self._bed_release_hold()
+
+    def _bed_judge(self, job, guard, reading, temperatures, after_home):
+        problems = bedmesh.guard_problems(reading, after_home=after_home)
+        action = bedmesh.guard_action(guard, problems, allowed=job["allowed"])
+        if action == "pass":
+            return
+        message = bedmesh.guard_message(problems, action, temperatures, stored=len(self._bed_store().list()),
+                                        when=bedmesh.AFTER_HOME if after_home else bedmesh.BEFORE_FIRST_MOVE)
+        if action == "hold":
+            self._bed_stop(job, "Print cancelled: the bed mesh cannot be right", message)
+        elif action == "warn":
+            self._bed_note(job, "warn", "notice", "Bed mesh warning", message)
+        else:
+            self._bed_note(job, "allowed", "notice", "Printing anyway", message)
+
+    def _bed_unreadable(self, job, guard, exception, temperatures, when):
+        what = "The bed mesh could not be read at the start of the print (%s)" % exception
+        if guard == "hold" and not job["allowed"]:
+            self._bed_stop(job, "Print cancelled: the bed mesh could not be checked",
+                           bedmesh.stop_message(what, temperatures, when,
+                                                "Start it again, or press \"Print anyway\" on the OctoBurn tab's "
+                                                "Printing page first."))
+        elif guard == "warn":
+            self._bed_note(job, "warn", "notice", "Bed mesh warning", what + ". The print goes on.")
+
+    def _bed_job_target(self, temperatures):
+        """The bed temperature of the print that is starting: the first one its file sets, else
+        OctoPrint's bed target, else (bed not heated) the bed's temperature now."""
+        lines = []
+        try:
+            info = (self._printer.get_current_job() or {}).get("file") or {}
+            if info.get("path") and info.get("origin") in (None, "local"):
+                with open(self._file_manager.path_on_disk("local", info["path"]), "r", errors="replace") as handle:
+                    for line in handle:
+                        lines.append(line)
+                        if len(lines) >= BED_JOB_LINES:
+                            break
+        except Exception as exception:                       # noqa: BLE001
+            self._logger.info("could not read the start of the job's file: %s", exception)
+        target = bedmesh.bed_target_in(lines)
+        if target is None:
+            target = temperatures.get("bed_target") or temperatures.get("bed_actual")
+        return target
+
+    def _bed_auto(self, job, auto, reading, temperatures):
+        """mesh_auto at a print's start. Returns the reading to judge (a new one after a load), or
+        None when the print was cancelled."""
+        store = self._bed_store()
+        target = self._bed_job_target(temperatures)
+        window = float(self._settings.get(["mesh_temp_window"]) or 0.0)
+        plan = bedmesh.auto_plan(auto, reading.get("grid"), store.list(), store.last_used(), target, window)
+        if plan["action"] in ("none", "same"):
+            self._log_line("Mesh by bed temperature: %s." % plan["why"])
+            return reading
+        name = plan["entry"]["name"]
+        found = "%s. %s" % (plan["why"][:1].upper() + plan["why"][1:], bedmesh.differs_text(plan))
+        if plan["action"] == "ask":
+            if job["allowed"]:
+                self._log_line("Mesh by bed temperature: %s. Printing on the printer's mesh, as you chose." % found)
+                return reading
+            self._bed_stop(job, "Print cancelled: another bed mesh is stored for this bed temperature",
+                           bedmesh.stop_message(found, temperatures, bedmesh.BEFORE_FIRST_MOVE,
+                                                "Put \"%s\" back on the OctoBurn tab's Printing page and start the "
+                                                "print again, or press \"Print anyway\" there to print on the "
+                                                "printer's mesh." % name), ask=name)
+            return None
+        try:
+            result = self._bed_restore(name)
+        except ValueError as exception:
+            self._bed_stop(job, "Print cancelled: the stored bed mesh could not be put back",
+                           bedmesh.stop_message("%s, but writing it failed: %s" % (found, exception), temperatures,
+                                                bedmesh.BEFORE_FIRST_MOVE,
+                                                "Read the mesh on the OctoBurn tab's Printing page before printing."))
+            return None
+        self._bed_note(job, "loaded", "info", "Bed mesh put back for this print", result["message"])
+        return self._bed_reading
+
+    def _bed_stop(self, job, title, message, ask=None):
+        """Cancel the print (nothing of it has run, or only its home) and say why."""
+        job["over"] = True
+        try:
+            self._printer.cancel_print()
+        except Exception as exception:                       # noqa: BLE001
+            self._logger.exception("could not cancel the print")
+            message += " CANCELLING FAILED (%s): stop the print yourself." % exception
+        self._bed_last = dict(at=time.time(), action="held", title=title, message=message, ask=ask)
+        self._log_line("%s. %s" % (title, message))
+        self._plugin_manager.send_plugin_message(self._identifier, dict(type="bed_mesh", level="error", title=title,
+                                                                       message=message))
+
+    def _bed_note(self, job, action, level, title, message):
+        self._bed_last = dict(at=time.time(), action=action, title=title, message=message, ask=None)
+        self._log_line("%s. %s" % (title, message))
+        self._plugin_manager.send_plugin_message(self._identifier, dict(type="bed_mesh", level=level, title=title,
+                                                                       message=message))
+
+    def _bed_own_line(self, tags):
+        return bool(tags) and (gcode.TAG in tags or AIR_TAG in tags
+                               or any(tag.startswith(grbl_bridge.TAG) for tag in tags))
+
+    def _bed_queuing(self, cmd, tags):
+        """The queuing hook's part: None to leave the line alone, else what the hook returns.
+        Decides from what is already known; never asks the printer anything."""
+        if not cmd or self._bed_own_line(tags):
+            return None
+        if self._settings.get_boolean(["block_harmful_gcode"]) and \
+                bedmesh.head_kind(self._bed_head()) in ("print", None):
+            found = bedmesh.screen(cmd)
+            if found is not None:
+                what = "Not sent" if found["send"] is None else "Sent as \"%s\" instead" % found["send"]
+                self._log_line("Harmful G-code stopped. %s. %s." % (found["why"], what))
+                self._plugin_manager.send_plugin_message(self._identifier, dict(
+                    type="refused", title="G-code stopped: harmful on this firmware",
+                    message="%s. %s." % (found["why"], what)))
+                return (found["send"],)
+        job = self._bed_job
+        if job is None or job["over"] or not job["print_head"] or not job["levelling_off"] or job["homed"] \
+                or "source:file" not in tags or not bedmesh.moves_xy(cmd):
+            return None
+        # the job moves across the bed without having homed, and levelling is off: it would print
+        # without the mesh, tens of millimetres from where the bed is
+        guard, _ = self._bed_modes()
+        what = ("Bed levelling is OFF and the job moves (%s) without homing first, so nothing turns it on: the "
+                "print would ignore the bed mesh" % cmd.strip())
+        if guard == "hold" and not job["allowed"]:
+            temperatures = self._bed_temperatures()
+            threading.Thread(target=self._bed_stop, name="laserheightprobe-bedmesh", daemon=True, args=(
+                job, "Print cancelled: bed levelling is off",
+                bedmesh.stop_message(what, temperatures, bedmesh.BEFORE_FIRST_MOVE,
+                                     "Add G28 to the start of the job, or send M420 S1 after homing."))).start()
+            job["over"] = True
+            return (None,)
+        if guard == "warn" and not job["warned"]:
+            job["warned"] = True
+            self._bed_note(job, "warn", "notice", "Bed mesh warning", what + ". The print goes on.")
+        return None
+
+    def _bed_sent(self, cmd, tags):
+        """The sent hook's part: the job's own G28 has gone out, so hold the job (without waiting)
+        and look at levelling once the home has finished."""
+        job = self._bed_job
+        if job is None or job["over"] or job["homed"] or not cmd or not bedmesh.is_home(cmd) \
+                or self._bed_own_line(tags):
+            return
+        job["homed"] = True
+        if self._bed_modes()[0] == "off" or job["print_head"] is False:
+            return
+        held = self._bed_take_hold(blocking=False)
+        threading.Thread(target=self._bed_check_home, args=(job, held), name="laserheightprobe-bedmesh",
+                         daemon=True).start()
 
     def _write_json(self, name, value):
         try:
@@ -5312,6 +5829,8 @@ def __plugin_load__():
             __plugin_implementation__.gcode_sending,
         "octoprint.comm.protocol.gcode.sent":
             __plugin_implementation__.gcode_sent,
+        "octoprint.comm.protocol.scripts":
+            __plugin_implementation__.bed_script_hook,
         "octoprint.access.permissions":
             __plugin_implementation__.get_additional_permissions,
         "octoprint.server.http.routes":

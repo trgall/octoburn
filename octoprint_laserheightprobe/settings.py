@@ -178,6 +178,14 @@ DEFAULTS = dict(
     rotary_max_b_feed=1500.0,
     link_power_s=3.0,
     emergency_power_switch="",
+    # 3D printing: the bed mesh (bedmesh.py). mesh_guard: what happens when a print starts on a mesh
+    # that cannot be right (off, warn, hold). mesh_auto: pick the stored mesh for the print's bed
+    # temperature (off, ask, load). mesh_restore_save: M500 after a stored mesh is put back.
+    mesh_guard="hold",
+    mesh_auto="off",
+    mesh_temp_window=10.0,
+    mesh_restore_save=False,
+    block_harmful_gcode=True,
 )
 
 # (low, high) for each number.
@@ -242,6 +250,7 @@ RANGES = dict(
     closeup_repeat_minutes=(1, 240),
     bedcam_park_x=(0.0, 330.0),
     bedcam_park_y=(0.0, 350.0),
+    mesh_temp_window=(0.0, 50.0),        # C between a print's bed temperature and a stored mesh's
     bedcam_park_z=(200.0, 310.0),        # never below the close-up's travel floor (closeup_plan.TRAVEL_FLOOR)
     closeup_height=(0.0, 150.0),         # an API argument (the object height), not a setting
     purifier_start_j=(0.0, 100000.0),
@@ -260,9 +269,12 @@ INTEGERS = ("samples", "max_samples", "probe_feed", "z_feed", "xy_feed", "here_s
             "bridge_port", "bridge_arm_minutes", "pointer_s_max", "pointer_minutes", "headcam_quality",
             "closeup_max_tiles", "closeup_jpeg_quality", "closeup_repeat_minutes")
 BOOLEANS = ("home_first", "focus_after_frame", "auto_mode", "auto_home", "lightburn_invert", "tap_test", "bridge_enabled", "verify_pin", "closeup_fresh_overview",
-            "purifier_enabled", "purifier_enclosure_fan", "burn_closeup_after")
+            "purifier_enabled", "purifier_enclosure_fan", "burn_closeup_after",
+            "mesh_restore_save", "block_harmful_gcode")
 
 CLOSEUP_BASES = ("headcam", "usb")          # where the close-up image's base comes from
+MESH_GUARDS = ("off", "warn", "hold")       # a print starting on a bed mesh that cannot be right
+MESH_AUTOS = ("off", "ask", "load")         # the stored mesh for the print's bed temperature
 
 # A loose sanity box only. Positions are G-code coordinates, which a work origin can shift,
 # so the real check is the M114 read-back after each move (probe.Prober._verify).
@@ -601,6 +613,11 @@ def routine_config(raw, require_heights=True):
     if base not in CLOSEUP_BASES:
         raise SettingsError("closeup_base is %r. It must be one of: %s" % (raw.get("closeup_base"), ", ".join(CLOSEUP_BASES)))
     config["closeup_base"] = base
+    for key, choices in (("mesh_guard", MESH_GUARDS), ("mesh_auto", MESH_AUTOS)):
+        choice = str(raw.get(key) or "").strip().lower()
+        if choice not in choices:
+            raise SettingsError("%s is %r. It must be one of: %s" % (key, raw.get(key), ", ".join(choices)))
+        config[key] = choice
 
     if None not in (config["safe_z"], config["z_floor"]) and not config["safe_z"] > config["z_floor"]:
         raise SettingsError("safe_z (%g) must be above z_floor (%g)"
