@@ -1,33 +1,43 @@
 """A Snapmaker 2.0 with the 3D print head, and an OctoPrint that streams a job to it through the
 plugin's hooks: for the filament run-out tests.
 
-FakePrintHead is FakeSnapmaker with what a print needs: an extruder (position, M82 / M83, G92,
-the firmware's cold-extrusion guard), heaters that take time on the fake clock, M119 with the
-filament sensor lines as firmware 4.7.2 prints them, a spool that can end after so many
-millimetres, and, when `patched`, the patched firmware's pushed "Filament OUT T0" lines and its
-M115 capability. It records every command the plugin must never send.
+FakePrintHead is the bed mesh tests' print head (fakes.FakePrintHead: M1006, M420 V with the
+levelled mesh recorded from the real printer, a home that turns levelling on) with what a print
+needs: an extruder (position, M82 / M83, G92, the firmware's cold-extrusion guard), heaters that
+take time on the fake clock, M119 with the filament sensor lines as firmware 4.7.2 prints them, a
+spool that can end after so many millimetres, and, when `patched`, the patched firmware's pushed
+"Filament OUT T0" lines and its M115 capability. It records every command the plugin must never
+send.
 
 FilamentPrinter is the part of OctoPrint the plugin sees: the printer interface (pause, resume,
-cancel, commands, temperatures, job on hold) and the serial side (every line goes through the
-plugin's queuing, sending and sent hooks, every reply through the received hook; a resume asks
-the plugin's script hook for lines, as OctoPrint's "beforePrintResumed" does). Everything runs
-at once, in the caller's thread: time passes only on the fake clock.
+cancel, commands, temperatures, the counted job hold) and the serial side (every line goes through
+the plugin's queuing, sending and sent hooks, every reply through the received hook; a start and a
+resume ask the plugin's script hook, as OctoPrint's "beforePrintStarted" and "beforePrintResumed"
+do). One line is on the wire at a time, with its replies, as on the real serial port. The job is
+streamed in the caller's thread and time passes only on the fake clock. The bed mesh guard works
+in threads of its own, as in OctoPrint: the job waits (settle) while one of them is at work, and
+no job line goes out while the job is on hold.
 """
 import logging
+import threading
 
-from fakes import FakeClock, FakeSnapmaker
+from fakes import FakeClock
+from fakes import FakePrintHead as MeshPrintHead
+from lhp_pkg.gcode import TAG as BRIDGE_TAG
 from lhp_pkg.gcode import GcodeBridge
 
 UNSAFE = ("G27", "M600", "M25", "M76")
+GUARD_THREAD = "laserheightprobe-bedmesh"    # the bed mesh guard's threads (__init__.py)
+GUARD_READS = ("M1006", "M420")              # what the guard asks the printer
 M119_HEAD = ["Reporting endstop status", "x_min: open", "x_max: open", "y_min: open", "y_max: open",
              "z_min: open", "z_max: open", "z_probe_proximity_switch: open",
              "z_probe_left_optocoupler: open", "z_probe_right_optocoupler: open"]
 
 
-class FakePrintHead(FakeSnapmaker):
+class FakePrintHead(MeshPrintHead):
 
-    def __init__(self, clock=None, patched=False, **kwargs):
-        FakeSnapmaker.__init__(self, toolhead="3DP", **kwargs)
+    def __init__(self, clock=None, patched=False, mesh="levelled", **kwargs):
+        MeshPrintHead.__init__(self, mesh=mesh, **kwargs)
         self.clock = clock or FakeClock()
         self.patched = patched              # the firmware that pushes "Filament OUT T0" lines
         self.rotary = False
@@ -83,6 +93,9 @@ class FakePrintHead(FakeSnapmaker):
             except ValueError:
                 pass
         extra = []
+        if code in ("M105", "M119", "M114", "M115", "M412"):    # answered here: the base class runs the hooks for the rest
+            for hook in list(self.hooks):
+                hook(self, command)
         if code in UNSAFE:
             self.unsafe.append(command)
         if code in ("G0", "G1"):
@@ -141,7 +154,7 @@ class FakePrintHead(FakeSnapmaker):
             self.sent.append(command)
             return ["echo:Filament runout ON"] + (
                 ["echo:Filament %s T0" % ("IN" if self.filament else "OUT")] if self.patched else []) + ["ok"]
-        replies = FakeSnapmaker.execute(self, command)
+        replies = MeshPrintHead.execute(self, command)
         return replies[:-1] + extra + replies[-1:]
 
 
@@ -176,7 +189,7 @@ class GlobalSettings(object):
 
 class FilamentPrinter(object):
 
-    def __init__(self, machine):
+    def __init__(self, machine, folder=None):
         self.machine = machine
         self.plugin = None
         self.state = "operational"
@@ -184,7 +197,12 @@ class FilamentPrinter(object):
         self.wire = []                      # (command, tags) of every line that reached the printer
         self.dropped = []                   # lines a hook kept back
         self.events = []
-        self.holds = []
+        self.holds = []                     # every set_job_on_hold, in the order asked
+        self.held = 0                       # OctoPrint counts them: the job streams only at 0
+        self.folder = folder                # where the job's file is written (the guard may read its start)
+        self.file = None
+        self.start_scripts = []             # what the plugin's script hook gave for "beforePrintStarted"
+        self._port = threading.RLock()      # the serial line: one command and its replies at a time
         self.scripts = dict(afterPrintPaused=[], beforePrintResumed=[],
                             afterPrintCancelled=["M84", "M104 S0", "M140 S0", "M106 S0"])
         self.between = None                 # called after every job line (the tests' clock and tick)
@@ -214,7 +232,12 @@ class FilamentPrinter(object):
 
     def set_job_on_hold(self, value, blocking=True):
         self.holds.append(value)
+        self.held += 1 if value else -1
+        assert self.held >= 0, "a job hold was released that had not been taken"
         return True
+
+    def get_current_job(self):
+        return dict(file=self.file or {})
 
     def commands(self, commands, tags=None, force=False):
         if isinstance(commands, str):
@@ -262,16 +285,41 @@ class FilamentPrinter(object):
         self.plugin.on_event(name, {})
 
     def start(self, lines):
+        """As OctoPrint starts a print: the plugin's script hook is asked for "beforePrintStarted"
+        from inside the start, before any line of the job, then the PrintStarted event fires."""
         self.job, self.cursor = list(lines), 0
+        if self.folder is not None:
+            with open(str(self.folder / "job.gcode"), "w") as handle:
+                handle.write("\n".join(self.job) + "\n")
+            self.file = dict(path="job.gcode", origin="local", name="job.gcode")
         self.state = "printing"
-        self._event("PrintStarted")
+        with self._port:
+            # OctoPrint queues the PrintStarted event before it asks for the script, and its events
+            # arrive in order: the printer has answered nothing of the guard's before this one is in
+            self.start_scripts.append(self.plugin.gcode_script(self, "gcode", "beforePrintStarted"))
+            self._event("PrintStarted")
+        self.settle()
+
+    def settle(self, timeout=20.0):
+        """Wait until the bed mesh guard's threads have finished what they are doing: in OctoPrint
+        the job is on hold meanwhile, so nothing of the job happens before they are done."""
+        me = threading.current_thread()
+        for thread in threading.enumerate():
+            if thread.name == GUARD_THREAD and thread is not me:
+                thread.join(timeout)
+                assert not thread.is_alive(), "the bed mesh guard did not finish"
 
     def run(self, lines=None):
         """Send job lines until the job pauses or ends. Returns True when it ended."""
         while self.state == "printing" and self.cursor < len(self.job) and (lines is None or lines > 0):
+            self.settle()
+            if self.state != "printing":
+                break                                            # the guard cancelled the print
+            assert self.held == 0, "the job is on hold (%d) with nothing at work: it would never go on" % self.held
             line = self.job[self.cursor]
             self.cursor += 1
             self._send(line, {"source:file", "fileline:%d" % self.cursor})
+            self.settle()
             if lines is not None:
                 lines -= 1
             if self.between is not None and self.state == "printing":
@@ -301,11 +349,12 @@ class FilamentPrinter(object):
             if p.gcode_sending(self, "sending", line, None, code, tags=line_tags) is not None:
                 self.dropped.append(line)
                 continue
-            self.wire.append((line, line_tags))
-            p.gcode_sent(self, "sent", line, None, code, tags=line_tags)       # written to the port ...
-            replies = self.machine.execute(line)                               # ... then the printer acts on it
-            for reply in replies:
-                p.gcode_received(self, reply)
+            with self._port:
+                self.wire.append((line, line_tags))
+                p.gcode_sent(self, "sent", line, None, code, tags=line_tags)   # written to the port ...
+                replies = self.machine.execute(line)                           # ... then the printer acts on it
+                for reply in replies:
+                    p.gcode_received(self, reply)
 
     def push(self, lines):
         """Lines the firmware sends unasked."""
@@ -318,20 +367,53 @@ class FilamentPrinter(object):
     def job_lines(self, since=0):
         return [command for command, tags in self.wire[since:] if "source:file" in tags]
 
+    def guard_reads(self, since=0):
+        """The bed mesh guard's readings of the mesh: each is the bridge's M1006, M420 V, M400, M114
+        and its marker, in one piece. Returns the index in the wire where each began."""
+        return [since + i for i, (command, tags) in enumerate(self.wire[since:])
+                if command == "M420 V" and BRIDGE_TAG in tags]
+
+    def others(self, since=0):
+        """What reached the printer that was neither a line of the job nor one of the guard's
+        readings of the mesh."""
+        skip = set()
+        for at in self.guard_reads():
+            skip.update(range(at - 1, at + 4))
+        return [command for i, (command, tags) in enumerate(self.wire) if i >= since and i not in skip
+                and "source:file" not in tags]
+
+
+class Files(object):
+    """OctoPrint's file manager, as far as the plugin looks: where a job's file is on disk."""
+
+    def __init__(self, folder):
+        self.folder = folder
+
+    def path_on_disk(self, origin, path):
+        return str(self.folder / path)
+
 
 class FilamentRig(object):
     """The plugin on a FilamentPrinter on a FakePrintHead, with the monitor ready to use: polarity
-    learned, lengths set, the print head detected. Spawned work runs at once."""
+    learned, lengths set, the print head detected. Spawned work runs at once.
 
-    def __init__(self, module, tmp_path, patched=False, settings=None, detected="3DP"):
+    Everything else is as shipped, the bed mesh guard included (mesh_guard "hold"): the printer has
+    a levelled bed mesh and, as after every power-up, levelling is off until the job's own G28. A
+    job therefore has to home before it moves, as a sliced file does. `detected` naming a laser
+    fits that laser (and the firmware's placeholder mesh that comes with it)."""
+
+    def __init__(self, module, tmp_path, patched=False, settings=None, detected="3DP", mesh="levelled"):
         from test_plugin import FakeSettings
         self.clock = FakeClock()
-        self.machine = FakePrintHead(clock=self.clock, patched=patched)
-        self.printer = FilamentPrinter(self.machine)
+        self.machine = FakePrintHead(clock=self.clock, patched=patched, mesh=mesh)
+        self.machine.power_cycle()                              # levelling is off until a home
+        if detected and "LASER" in detected:
+            self.machine.fit_laser(detected)
+        self.printer = FilamentPrinter(self.machine, folder=tmp_path)
         self.messages, self.bus = Messages(), Bus()
         p = self.plugin = module.LaserHeightProbePlugin()
         p._settings = FakeSettings(p.get_settings_defaults())
-        p._settings.values.update(esp_url="http://laserprobe.test", mesh_guard="off", filament_monitor=True,
+        p._settings.values.update(esp_url="http://laserprobe.test", filament_monitor=True,
                                   filament_polarity_learned=1.0, filament_lengths_set=True,
                                   filament_poll_timed=1.0, filament_poll_ms=30.0)
         p._settings.values.update(settings or {})
@@ -344,6 +426,8 @@ class FilamentRig(object):
         p.get_plugin_data_folder = lambda: str(tmp_path)
         p._clock = self.clock
         p._bridge = GcodeBridge(self.printer, logging.getLogger("bridge"))
+        p._file_manager = Files(tmp_path)
+        p._note_homed_head = lambda wait=40.0: None             # the sent hook's 40 s look at the laser after a G28
         if detected:
             p._detected = dict(toolhead=detected, laser="LASER" in detected, module=None, rotary=False)
         self.printer.plugin = p
