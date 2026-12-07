@@ -1,3 +1,17 @@
+<!-- The laser's state, on every OctoPrint tab: armed (with Disarm) or safe, the door, the bridge's alarm.
+     The same block is in the Control tab's panel (laserheightprobe_control.jinja2): keep the two alike. -->
+<div id="laserheightprobe_state" class="lhp-state">
+  <div class="lhp-state-armed" role="alert" data-bind="visible: uiArmed">
+    <span><i class="fas fa-exclamation-triangle"></i> <strong>LASER ARMED</strong> <span data-bind="text: uiArmClock"></span> left</span>
+    <button class="btn btn-danger btn-small" data-bind="click: uiDisarm" title="Disarm the laser now"><i class="fas fa-power-off"></i> Disarm</button>
+  </div>
+  <div class="text-warning" data-bind="visible: uiArmed() && uiStatusUnknown()"><i class="fas fa-question-circle"></i> Status unknown: OctoPrint is not answering.</div>
+  <div data-bind="visible: !uiArmed(), css: uiState().tone"><i data-bind="css: uiState().icon"></i> <span data-bind="text: uiState().text"></span></div>
+  <div data-bind="css: {'text-error': doorOpen}"><i class="fas" data-bind="css: doorOpen() ? 'fa-door-open' : 'fa-door-closed'"></i> Door <span data-bind="text: uiDoorText"></span></div>
+  <div class="text-error" data-bind="visible: uiAlarm"><i class="fas fa-bell"></i> <strong>Alarm:</strong> <span data-bind="text: uiAlarm"></span>
+    To clear it: Stop in LightBurn, reconnect LightBurn, or set the mode again.</div>
+  <a href="#" class="lhp-state-link" data-bind="click: uiOpenTab">Open OctoBurn <i class="fas fa-arrow-right"></i></a>
+</div>
 <div id="laserheightprobe_sidebar_slot" class="laserheightprobe-sidebar-slot">
   <!-- The Probe here panel is moved here only if the Control tab's jog panel is not found. -->
 </div>

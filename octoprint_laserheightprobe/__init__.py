@@ -888,6 +888,10 @@ class LaserHeightProbePlugin(
             return checks
         add("lightburn", "ok" if self._grbl_client else "warn",
             "LightBurn is connected." if self._grbl_client else "LightBurn is not connected.")
+        if getattr(b, "error", None):
+            add("alarm", "bad", "LightBurn's job was stopped and the bridge holds an alarm: %s. Press Stop in "
+                                "LightBurn, reconnect it, or set the mode again to clear it (arming does not)."
+                % str(b.error).rstrip("."))
         if not mode:
             home_note = self._auto_home_note()               # auto_home on and a home is due
             if not self._settings.get_boolean(["auto_mode"]):
@@ -1847,7 +1851,8 @@ class LaserHeightProbePlugin(
                 self._log_line("Enclosure door opened: %s." % (
                     "the job in progress was ended in an alarm, beam off" if ended else "laser disarmed"))
                 self._plugin_manager.send_plugin_message(self._identifier, dict(
-                    type="refused", message="The enclosure door opened: %s. Shut it and arm again." % (
+                    type="refused", title="Enclosure door opened",
+                    message="The enclosure door opened: %s. Shut it and arm again." % (
                         "the job was stopped and the laser is disarmed" if ended else "the laser is disarmed")))
 
     def _door_check(self):
@@ -2282,12 +2287,14 @@ class LaserHeightProbePlugin(
 
     @octoprint.plugin.BlueprintPlugin.route("/closeup_preview.jpg", methods=["GET"])
     def closeup_preview(self):
-        """A light copy of the close-up image (1200 px wide) for the OctoPrint tab."""
+        """A light copy of the close-up image (1200 px wide) for the OctoPrint tab. Before the first
+        overview there is none: an empty answer (204), not an error in the browser's console (the tab
+        does not ask until the status says closeup_image)."""
         jpeg = self._closeup_preview
         if jpeg is None:
             full = self._closeup_bytes()                    # after a restart: from the saved image
             if full is None:
-                return flask.abort(404)
+                return flask.make_response("", 204)
             try:
                 from . import cvio
                 jpeg = self._closeup_preview = cvio.encode(cvio.shrink_to(cvio.decode(full), PREVIEW_WIDTH), 85)
@@ -2367,6 +2374,12 @@ class LaserHeightProbePlugin(
             except OSError:
                 return None
         return self._closeup_jpeg
+
+    def _closeup_exists(self):
+        """Whether there is a close-up image to show: the tab asks before it requests the preview."""
+        if self._closeup_preview is not None or self._closeup_jpeg is not None:
+            return True
+        return os.path.exists(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, CLOSEUP_FILE))
 
     def _closeup_status(self):
         if self._closeup_last is None and not self._closeup_disk_read:
@@ -3541,7 +3554,9 @@ class LaserHeightProbePlugin(
             left = max(0, int(c.laser_until - time.monotonic()))
         pointer = b.pointer_state()
         frame = b.frame() if hasattr(b, "frame") else None
-        return dict(enabled=True, client=self._grbl_client, state=b.state(),
+        # alarm: why the bridge latched its alarm (state "Alarm"), or None. LightBurn's Stop, a
+        # reconnect or setting the mode clears it; arming does not.
+        return dict(enabled=True, client=self._grbl_client, state=b.state(), alarm=getattr(b, "error", None) or None,
                     mode=getattr(c, "mode", None), describe=getattr(c, "describe", None),
                     focus_z=getattr(c, "focus_z", None), dry_run=bool(getattr(c, "dry_run", False)),
                     frame=dict(frame, age_s=int(time.time() - frame["time"])) if frame else None,
@@ -3649,7 +3664,8 @@ class LaserHeightProbePlugin(
                "cycle first" % (self._detected.get("module") or "laser", self._detected.get("toolhead"),
                                 cmd.strip(), ", and cancelled the print" if printing else ""))
         self._log_line("Laser fitted: " + why + ".")
-        self._plugin_manager.send_plugin_message(self._identifier, dict(type="refused", message=why))
+        self._plugin_manager.send_plugin_message(self._identifier, dict(
+            type="refused", title="Heating refused: a laser is fitted", message=why))
         if printing:
             threading.Thread(target=self._printer.cancel_print, name="laserheightprobe-cancel",
                              daemon=True).start()
@@ -3659,7 +3675,8 @@ class LaserHeightProbePlugin(
         printing = self._printer.is_printing() or self._printer.is_paused()
         why = "refused \"%s\"%s: %s" % (cmd.strip(), " and cancelled the print" if printing else "", why)
         self._log_line("3D print head: " + why + ".")
-        self._plugin_manager.send_plugin_message(self._identifier, dict(type="refused", message=why))
+        self._plugin_manager.send_plugin_message(self._identifier, dict(
+            type="refused", title="Heating refused: ThermalRunaway is off", message=why))
         if printing:
             threading.Thread(target=self._printer.cancel_print, name="laserheightprobe-cancel",
                              daemon=True).start()
@@ -4069,11 +4086,48 @@ class LaserHeightProbePlugin(
     def on_api_get(self, request):
         if not self._allowed("VIEW"):
             return flask.abort(403)
+        if (getattr(request, "args", None) or {}).get("light"):
+            return flask.jsonify(self._status_light())
         return flask.jsonify(self._status())
 
-    def _status(self):
+    def _status_light(self):
+        """What the safety display shows (the status strip, the armed and alarm bars, the sidebar):
+        the part of the status the page asks for every few seconds (GET ...?light=1). Only state the
+        plugin already holds: no serial traffic, nothing written, and no file read except the short
+        obstacle list while a framed flat job is being checked. _status() is this plus the rest."""
         job = self._job
         running = self._running()
+        return dict(
+            running=running,
+            mode=job.mode if running else None,
+            phase=job.phase if running else None,
+            progress=self._progress if running else None,
+            purifier=self._air.status() if self._air is not None else None,
+            door=dict(state=self._door[1], time=self._door[0]) if self._door else None,
+            swap=self._swap_status(),
+            homed_head=getattr(self, "_homed_head", None),
+            flat_focus=self._flat_focus_status(),
+            ready=self._ready_checks(),
+            focus_after_frame=bool(self._settings.get_boolean(["focus_after_frame"])),
+            auto_mode=dict(enabled=bool(self._settings.get_boolean(["auto_mode"])),
+                           paused=bool(getattr(self, "_auto_paused", False)), why=getattr(self, "_auto_why", None),
+                           flat_height=float(self._settings.get(["flat_focus_height"]) or 0.0)),
+            rotary=dict((self._rotary or {}).get("summary") or {}, complete=(self._rotary or {}).get("complete"),
+                        finished=(self._rotary or {}).get("finished"), stale=(self._rotary or {}).get("stale"),
+                        last_check=(self._rotary or {}).get("last_check"),
+                        last_verify=dict(((self._rotary or {}).get("last_verify") or {}), points=None) or None,
+                        partial=bool(getattr(self, "_rotary_partial", None)))
+            if self._rotary else None,
+            closeup_image=self._closeup_exists(),
+            bridge=self._bridge_status(),
+            detected=self._detected,
+            height_map=self._map_summary(),
+            mesh=dict(loaded=bool(self._mesh), at=(self._mesh or {}).get("loaded_at"),
+                      toolhead=((self._mesh or {}).get("backup") or {}).get("toolhead"),
+                      warning=self._mesh_warning),
+        )
+
+    def _status(self):
         raw = self._config()
         missing = config_module.heights_missing(raw)
         try:
@@ -4084,10 +4138,7 @@ class LaserHeightProbePlugin(
         modules = config["laser_modules"] if config else []
         selected = config_module.find_module(modules, raw.get("selected_module"))
         return dict(
-            running=running,
-            mode=job.mode if running else None,
-            phase=job.phase if running else None,
-            progress=self._progress if running else None,
+            self._status_light(),
             log=list(self._log),
             error=self._last_error,
             settings_error=settings_error,
@@ -4100,26 +4151,10 @@ class LaserHeightProbePlugin(
             calibration=dict(x=raw.get("calib_x"), y=raw.get("calib_y"), z_ref=raw.get("calib_z_ref"),
                              machine_z=raw.get("calib_machine_z"), time=raw.get("calib_time")),
             last=self._last,
-            purifier=self._air.status() if self._air is not None else None,
-            door=dict(state=self._door[1], time=self._door[0]) if self._door else None,
-            swap=self._swap_status(),
-            homed_head=getattr(self, "_homed_head", None),
             obstacles=self._obstacles(),
-            flat_focus=self._flat_focus_status(),
-            ready=self._ready_checks(),
-            focus_after_frame=bool(self._settings.get_boolean(["focus_after_frame"])),
-            auto_mode=dict(enabled=bool(self._settings.get_boolean(["auto_mode"])),
-                           paused=bool(getattr(self, "_auto_paused", False)), why=getattr(self, "_auto_why", None),
-                           flat_height=float(self._settings.get(["flat_focus_height"]) or 0.0)),
             dot=dict(last=self._dot_last, calibrated=self._dot_calibrated()),
             table=self._table(selected, None) if self._last else None,
             here=self._here_table(selected),
-            rotary=dict((self._rotary or {}).get("summary") or {}, complete=(self._rotary or {}).get("complete"),
-                        finished=(self._rotary or {}).get("finished"), stale=(self._rotary or {}).get("stale"),
-                        last_check=(self._rotary or {}).get("last_check"),
-                        last_verify=dict(((self._rotary or {}).get("last_verify") or {}), points=None) or None,
-                        partial=bool(getattr(self, "_rotary_partial", None)))
-            if self._rotary else None,
             session=dict(ok=self._session.ok, at=self._session.at, reason=self._session.reason),
             pin=self._pin,
             here_max_descent=raw.get("here_max_descent"),
@@ -4130,12 +4165,6 @@ class LaserHeightProbePlugin(
             here_square_size=raw.get("here_square_size"),
             here_square_n=raw.get("here_square_n"),
             esp_url=raw.get("esp_url"),
-            bridge=self._bridge_status(),
-            detected=self._detected,
-            height_map=self._map_summary(),
-            mesh=dict(loaded=bool(self._mesh), at=(self._mesh or {}).get("loaded_at"),
-                      toolhead=((self._mesh or {}).get("backup") or {}).get("toolhead"),
-                      warning=self._mesh_warning),
         )
 
     def _map_summary(self):

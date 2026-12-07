@@ -157,6 +157,11 @@
 .lhp-bar-armed .btn-danger { background: #fff; color: #b71c1c; text-shadow: none; border-color: #fff; font-weight: 600; }
 .lhp-bar-run { background: #e8f1f8; color: #1f4e6e; border: 1px solid #b7d3e6; }
 .lhp-bar-tap { background: #fff6dd; color: #6b4e00; border: 1px solid #f0d27a; }
+/* status unknown, and the bridge's alarm: not sticky, so they never lie over the armed bar */
+.lhp-bar-unknown, .lhp-bar-alarm { position: static; }
+.lhp-bar-unknown { background: #fff6dd; color: #6b4e00; border: 1px solid #f0d27a; }
+.lhp-bar-alarm { background: #fdecea; color: #8e1b1b; border: 1px solid #c62828; border-left-width: 6px; }
+.lhp-bar-alarm .lhp-bar-note { flex-basis: 100%; }
 .lhp-progress { flex: 1 1 160px; margin: 0; height: 10px; min-width: 120px; }
 .lhp-alert { margin-bottom: 10px; }
 .lhp-alert h4 { margin-top: 0; }
@@ -210,7 +215,12 @@
 
 /* the close-up image */
 .lhp-closeup { position: relative; max-width: 560px; margin: 4px 0 6px; border-radius: 6px; overflow: hidden; background: #333; }
-.lhp-closeup img { width: 100%; display: block; min-height: 120px; }
+.lhp-closeup img { width: 100%; display: block; aspect-ratio: auto 320 / 350; }   /* the bed's shape until the photo loads */
+.lhp-closeup-none {
+    max-width: 560px; margin: 4px 0 8px; padding: 18px 14px; border-radius: 6px; text-align: center; font-size: 13px;
+    border: 1px dashed rgba(128, 128, 128, 0.5); background: rgba(128, 128, 128, 0.06);
+}
+.lhp-closeup-none i { display: block; font-size: 26px; opacity: 0.5; margin-bottom: 6px; }
 .lhp-closeup svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: crosshair; }
 
 .lhp-table-wrap, .lhp-mesh-wrap { overflow-x: auto; }
@@ -225,6 +235,17 @@
     .lhp-head { flex-direction: column; }
     .lhp-bar { top: 0; }
 }
+
+/* the laser's state, in the sidebar and in the Control tab panel: red block, words and icon when armed */
+.lhp-state { font-size: 13px; line-height: 20px; margin: 0 0 8px; }
+.lhp-state > div { margin-bottom: 3px; }
+.lhp-state i { width: 16px; text-align: center; }
+.lhp-state-armed {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+    padding: 6px 8px; border-radius: 5px; background: #c62828; color: #fff;
+}
+.lhp-state-armed .btn-danger { margin-left: auto; background: #fff; color: #b71c1c; text-shadow: none; border-color: #fff; font-weight: 600; }
+.lhp-state-link { font-size: 12px; }
 
 /* the Control tab panel */
 .lhp-panel { border-top: 1px solid rgba(128, 128, 128, 0.2); margin-top: 10px; }

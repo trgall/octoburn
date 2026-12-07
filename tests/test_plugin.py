@@ -2135,3 +2135,112 @@ def test_a_work_offset_is_refused_in_the_same_words_with_the_automatic_home_off(
     _home_sent(p)
     p._auto_retry_at = 0.0
     assert p._auto_offset is None and p._auto_mode_step() is None and "home with G28 X Y Z first" in p._auto_why
+
+
+# -- the status the page asks for every few seconds (the safety display) ------------------------------
+
+class _Request(object):
+    def __init__(self, **args):
+        self.args = args
+
+
+def test_the_light_status_is_part_of_the_full_status_and_the_page_can_ask_for_it_alone(module, tmp_path):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    light, full = p._status_light(), p._status()
+    assert set(light) < set(full) and "log" not in light and "points" not in light and "table" not in light
+    for key in ("running", "mode", "progress", "bridge", "door", "detected", "ready", "purifier", "mesh", "rotary"):
+        assert key in light, key
+    for key in light:
+        if key not in ("bridge", "ready"):                    # those two count seconds
+            assert full[key] == light[key], key
+    assert set(p.on_api_get(_Request(light="1"))) == set(light)
+    assert set(p.on_api_get(_Request())) == set(full)
+    assert light["bridge"]["laser_seconds_left"] > 0          # the armed state is in it
+
+
+def test_asking_for_the_light_status_again_and_again_reads_no_file_sends_nothing_and_changes_nothing(
+        module, tmp_path, monkeypatch):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    p._status()                                               # whatever is read once and kept has been read
+
+    def no_files(*args, **kwargs):
+        raise AssertionError("the polled status touched the disk: %r" % (args,))
+    monkeypatch.setattr(p, "_read_json", no_files)
+    monkeypatch.setattr(module.os, "listdir", no_files)
+    armed_until, lines, serial = p._grbl.context.laser_until, list(sender.lines), list(p._printer.machine.sent)
+    saves, log, messages = p._settings.saves, list(p._log), list(p._plugin_manager.sent)
+    for _ in range(40):
+        status = p._status_light()
+    assert status["bridge"]["state"] == "Idle" and status["bridge"]["laser_seconds_left"] > 0
+    assert p._grbl.context.laser_until == armed_until         # asking does not arm, disarm or extend
+    assert sender.lines == lines and sender.urgent_lines == [] and p._printer.machine.sent == serial
+    assert p._settings.saves == saves and list(p._log) == log and p._plugin_manager.sent == messages
+
+
+def test_the_status_carries_the_bridges_alarm_and_why_until_it_is_cleared(module, tmp_path):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    b = p._status_light()["bridge"]
+    assert b["state"] == "Idle" and b["alarm"] is None
+    assert not [c for c in p._status_light()["ready"] if c["key"] == "alarm"]
+    head = ["(lhp head=10W mode=flat)", "G90", "M4 S0", "G0 X50Y60", "G1 X60S100F1200", "G1 Y70"]
+    assert stream(head) == ["ok"] * len(head)
+    p._api_bridge_laser(dict(laser=False))                    # Disarm in the middle of the job
+    status = p._status_light()
+    b = status["bridge"]
+    assert b["state"] == "Alarm" and "disarmed in OctoPrint in the middle of the job" in b["alarm"]
+    assert b["laser_seconds_left"] is None
+    check = [c for c in status["ready"] if c["key"] == "alarm"]
+    assert len(check) == 1 and check[0]["level"] == "bad"
+    assert "Stop in LightBurn" in check[0]["text"] and "arming does not" in check[0]["text"]
+    p._api_bridge_laser(dict(laser=True))                     # arming does not clear it
+    assert p._status_light()["bridge"]["state"] == "Alarm" and p._status_light()["bridge"]["alarm"]
+    session.receive(b"\x18")                                  # LightBurn's Stop does
+    status = p._status_light()
+    assert status["bridge"]["state"] == "Idle" and status["bridge"]["alarm"] is None
+    assert not [c for c in status["ready"] if c["key"] == "alarm"]
+
+
+def test_the_door_opening_mid_job_shows_in_the_status_as_an_alarm_with_the_door_as_the_reason(module, tmp_path):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    head = ["(lhp head=10W mode=flat)", "G90", "M4 S0", "G0 X50Y60", "G1 X60S100F1200", "G1 Y70"]
+    stream(head)
+    p._door = (0.0, "closed")
+    p.gcode_received(None, "laser limit: 10")
+    status = p._status_light()
+    assert status["door"]["state"] == "open" and status["bridge"]["state"] == "Alarm"
+    assert "the enclosure door opened in the middle of the job" in status["bridge"]["alarm"]
+    p._api_bridge_mode(dict(mode="flat"))                     # setting the mode again clears it
+    assert p._status_light()["bridge"]["alarm"] is None
+
+
+def test_the_door_and_heater_refusals_pop_up_under_titles_that_say_what_happened(module, tmp_path):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    p._door = (0.0, "closed")
+    p.gcode_received(None, "laser limit: 10")                 # the door opens while armed
+    door = [m for m in p._plugin_manager.sent if m.get("type") == "refused"]
+    assert len(door) == 1 and door[0]["title"] == "Enclosure door opened" and "door opened" in door[0]["message"]
+    p._plugin_manager.sent[:] = []
+    p._api_detect({})
+    assert p.gcode_queuing(None, "queuing", "M104 S210", None, "M104") == (None,)
+    heat = [m for m in p._plugin_manager.sent if m.get("type") == "refused"]
+    assert len(heat) == 1 and heat[0]["title"] == "Heating refused: a laser is fitted"
+    p._plugin_manager.sent[:] = []
+    p._printer.machine.toolhead = "3DP"
+    p._api_detect({})
+    p._thermal_state = lambda: "disabled"
+    assert p.gcode_queuing(None, "queuing", "M104 S210", None, "M104") == (None,)
+    heat = [m for m in p._plugin_manager.sent if m.get("type") == "refused"]
+    assert len(heat) == 1 and heat[0]["title"] == "Heating refused: ThermalRunaway is off"
+    assert all(m["title"] != "Laser fitted" for m in door + heat)
+
+
+def test_before_the_first_overview_the_preview_is_an_empty_answer_and_the_status_says_there_is_no_image(
+        module, tmp_path):
+    p = make_plugin(module, Rig(), tmp_path)
+    assert p._status_light()["closeup_image"] is False
+    assert p.closeup_preview() == ("", 204)                   # not a 404 in the browser's console
+    os.makedirs(os.path.join(str(tmp_path), "closeup"))
+    with open(os.path.join(str(tmp_path), "closeup", "closeup.jpg"), "wb") as handle:
+        handle.write(b"not really a jpeg")
+    assert p._status_light()["closeup_image"] is True
+    assert p.closeup_preview().body == b"not really a jpeg"   # no OpenCV decode of this: the saved file as it is

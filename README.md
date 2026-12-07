@@ -50,9 +50,14 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
 
 - **Status strip** (top, every pane): what is fitted, whether the laser is safe or armed (with
   the time left), LightBurn's connection, the enclosure door, which surface map the printer follows, the rotary
-  measurement and the air purifier.
+  measurement and the air purifier. It refreshes by itself every few seconds while it can be seen,
+  the armed time counts down, and it says "Status unknown" once OctoPrint has not answered for 10 s.
 - **Safety bar**: appears only while the laser is armed (with Disarm), a job runs (with Stop), a
-  tap is needed, or something failed. It stays in view while you scroll.
+  tap is needed, LightBurn's job ended in an alarm (with the reason and how to clear it), or
+  something failed. The armed and running bars stay in view while you scroll.
+- **Sidebar and Control tab**: the OctoBurn entry in OctoPrint's sidebar and the panel in the
+  Control tab show the same state on every OctoPrint tab: "LASER ARMED" with the time left and a
+  Disarm button, or "Laser safe", the door, and any alarm.
 - **Burn**: pick the focus, on the bed or on material of a given thickness, from Probe here, the
   last LightBurn Frame or the red dot. The mode sets itself (setting `auto_mode`): flat with no
   rotary, rotary when the rotary is plugged in and its measurement is current. Setting
@@ -745,8 +750,14 @@ matches translate() move for move on the four real exports. A G53 preamble goes 
 The head goes up before across, never down outside the body. Moves are split to `bridge_seg_mm` so
 Stop waits behind little. Z follows the measured top and runout, and X follows
 the eccentric centre (ROT_SIGN), so the beam stays on the true top. Safety: a refused stream line
-latches Alarm, which stops, sends M5 and refuses until LightBurn's Stop. The arm is checked at a
-job's first burn and held for that job. Stop (0x18) or a disconnect drops the queue, OctoPrint's
+latches Alarm, which stops, sends M5 and refuses until LightBurn's Stop, a reconnect or a new mode
+(arming does not clear it). The arm is checked at a job's first burn and held for that job against
+the arm time running out, never against a disarm: Disarm in OctoPrint, or the door opening, in the
+middle of a job ends it in the same latched Alarm (queue dropped, M410, M5), so LightBurn's
+remaining lines are refused instead of run with the beam off, and a job started after a disarm is
+refused at its first burn. The status carries the alarm and its reason (`bridge.state`,
+`bridge.alarm`); the tab, the sidebar entry and the Control tab's panel show it with the ways to
+clear it. Stop (0x18) or a disconnect drops the queue, OctoPrint's
 sending hook drops older lines still queued, then M410 and M5. Pause stops feeding and sends M5,
 because the firmware leaves the PWM on when its queue runs dry. If LightBurn goes quiet after a
 burn the bridge sends M5 itself.

@@ -65,6 +65,7 @@ $(function () {
         self.hereSquareN = ko.observable(3);
         var hereSquareLoaded = false;
         self.panelPlace = "";
+        self.uiPanelInSidebar = ko.observable(false);   // the panel fell back to the sidebar, under the state line
         var controlTabActive = false;
 
         self.probeStatus = ko.observable({});
@@ -143,6 +144,7 @@ $(function () {
         self.closeupStandoff = ko.observable("");
         self.closeupPlanData = ko.observable(null);
         self.closeupT = ko.observable(Date.now());
+        self.closeupImage = ko.observable(null);        // is there a photo to show? null: not known yet
         self.closeupMessage = ko.observable("");
         self.closeupCalibClear = ko.observable(false);
         self.closeupCalibMessage = ko.observable("");
@@ -454,7 +456,14 @@ $(function () {
             }).fail(fail());
         };
 
-        self.abort = function () { command("abort"); };
+        // Stop is never greyed out; if it does not get through, say so
+        self.abort = function () {
+            command("abort").fail(function (response) {
+                var text = "Stop did not get through: " + errorText(response);
+                self.error(text);
+                new PNotify({title: "OctoBurn", text: text, type: "error", hide: false});
+            });
+        };
 
         // -- results --------------------------------------------------------------
 
@@ -573,7 +582,9 @@ $(function () {
                     self.panelPlace = "sidebar";
                 }
             }
-            if (wrapper) wrapper.style.display = self.panelPlace === "sidebar" ? "" : "none";
+            // the sidebar entry always shows: it carries the laser's state on every OctoPrint tab
+            if (wrapper) wrapper.style.display = "";
+            self.uiPanelInSidebar(self.panelPlace === "sidebar");
             panel.style.display = "";
         };
 
@@ -789,12 +800,58 @@ $(function () {
 
         // -- state from the server ------------------------------------------------------
 
+        // Asked for every few seconds: only a real change redraws (a list drawn again under the
+        // mouse would lose the click on a button in it).
+        function put(target, value) {
+            if (JSON.stringify(target()) !== JSON.stringify(value)) target(value);
+        }
+
+        // The safety display: the status strip, the armed, alarm and running bars, the sidebar and
+        // what the buttons' guards read. refreshStatus copies this in every few seconds, so
+        // nothing here may touch a field the user types in.
+        function applyState(data) {
+            self.running(!!data.running);
+            self.mode(data.mode || "");
+            var p = data.progress;
+            self.waitingForTap(!!(p && p.waiting_for_tap) && !!data.running);
+            self.message(p ? p.message : "");
+            self.done(p && p.done ? p.done : 0);
+            self.total(p && p.total ? p.total : 0);
+            put(self.heightMap, data.height_map || null);
+            put(self.meshState, data.mesh || {});
+            put(self.detected, data.detected || null);
+            put(self.bridge, data.bridge || {});
+            armSync((data.bridge || {}).laser_seconds_left);
+            put(self.purifierInfo, data.purifier || {});
+            put(self.headSwapInfo, data.swap || {});
+            put(self.flatFocus, data.flat_focus || {});
+            put(self.uiReady, data.ready || []);
+            self.uiAutoFrame(!!data.focus_after_frame);
+            put(self.uiAutoMode, data.auto_mode || {});
+            self.uiHomedHead(data.homed_head || null);
+            if (!autoHeightLoaded && data.auto_mode && data.auto_mode.flat_height != null) {
+                self.uiFocusHeight(String(data.auto_mode.flat_height));
+                autoHeightLoaded = true;
+            }
+            put(self.doorInfo, data.door || null);
+            self.closeupImage(data.closeup_image === undefined ? null : !!data.closeup_image);
+            put(self.rotary, data.rotary || null);
+            var rs = data.rotary || {};
+            if (!rotaryGuessed && rs.body_from_y != null && rs.body_to_y != null) {
+                self.rotaryFrom(Math.round(rs.body_from_y));
+                self.rotaryTo(Math.round(rs.body_to_y));
+                rotaryGuessed = true;
+            }
+            self.uiStatusKnown(true);
+        }
+
         self.refresh = function () {
+            var seq = ++statusSeq;
             OctoPrint.simpleApiGet(PLUGIN).done(function (data) {
+                statusAnswered();
                 refreshing = true;
                 try {
-                    self.running(!!data.running);
-                    self.mode(data.mode || "");
+                    if (statusNewer(seq)) applyState(data);
                     self.log((data.log || []).join("\n") + (data.log && data.log.length ? "\n" : ""));
                     self.error(data.error ? "Failed: " + data.error : "");
                     self.settingsError(data.settings_error || "");
@@ -809,7 +866,6 @@ $(function () {
                     self.safeZInput(h.safe_z === null || h.safe_z === undefined ? "" : h.safe_z);
                     self.zFloorInput(h.z_floor === null || h.z_floor === undefined ? "" : h.z_floor);
                     self.tapTestEnabled(data.tap_test !== false);
-                    self.waitingForTap(!!(data.progress && data.progress.waiting_for_tap) && !!data.running);
                     showModuleXy();
                     var session = data.session || {};
                     self.sessionOk(!!session.ok);
@@ -829,39 +885,12 @@ $(function () {
                         self.calibY(data.calibration.y);
                     }
                     self.last(data.last || null);
-                    self.heightMap(data.height_map || null);
-                    self.meshState(data.mesh || {});
-                    self.detected(data.detected || null);
-                    self.bridge(data.bridge || {});
                     var before = (self.closeupInfo().last || {}).time;
                     self.closeupInfo(data.closeup || {});
-                    self.purifierInfo(data.purifier || {});
                     self.dotInfo(data.dot || {});
-                    self.headSwapInfo(data.swap || {});
                     self.obstacles(data.obstacles || []);
-                    self.flatFocus(data.flat_focus || {});
-                    self.uiReady(data.ready || []);
-                    self.uiAutoFrame(!!data.focus_after_frame);
-                    self.uiAutoMode(data.auto_mode || {});
-                    self.uiHomedHead(data.homed_head || null);
-                    if (!autoHeightLoaded && data.auto_mode && data.auto_mode.flat_height != null) {
-                        self.uiFocusHeight(String(data.auto_mode.flat_height));
-                        autoHeightLoaded = true;
-                    }
                     self.burnHistory(data.burns || {});
-                    self.doorInfo(data.door || null);
                     if (data.closeup && data.closeup.last && data.closeup.last.time !== before) self.closeupT(Date.now());
-                    self.rotary(data.rotary || null);
-                    var rs = data.rotary || {};
-                    if (!rotaryGuessed && rs.body_from_y != null && rs.body_to_y != null) {
-                        self.rotaryFrom(Math.round(rs.body_from_y));
-                        self.rotaryTo(Math.round(rs.body_to_y));
-                        rotaryGuessed = true;
-                    }
-                    var p = data.progress;
-                    self.message(p ? p.message : "");
-                    self.done(p && p.done ? p.done : 0);
-                    self.total(p && p.total ? p.total : 0);
                 } finally {
                     refreshing = false;
                 }
@@ -869,6 +898,76 @@ $(function () {
                 showHere(data.here);
             });
         };
+
+        // -- the status keeps itself up to date -----------------------------------------
+        // The strip and the armed bar are the safety display. While the tab, the Control tab's
+        // panel or the sidebar entry can be seen (and the browser tab is not hidden) the page asks
+        // for the light status every few seconds, counts the arm time down itself in between, and
+        // shows "status unknown" instead of the last answer once OctoPrint has stopped answering.
+        var STATUS_POLL_MS = 2500, STATUS_UNKNOWN_MS = 10000, STATUS_TIMEOUT_MS = 8000;
+        var statusBusy = false;                   // a request is out: the next one waits for it
+        var statusFresh = Date.now();             // the last answer (or when the display came back into view)
+        var statusWasShown = false;
+        var statusSeq = 0, statusApplied = 0;     // requests in the order sent, and the newest one shown
+        self.uiNow = ko.observable(Date.now());
+        self.uiArmUntil = ko.observable(null);    // this browser's clock, ms: when the arm runs out
+        self.uiStatusKnown = ko.observable(false);       // a first answer has come
+        self.uiStatusUnknown = ko.observable(false);     // no answer for STATUS_UNKNOWN_MS
+
+        function statusAnswered() {
+            statusFresh = Date.now();
+            self.uiStatusUnknown(false);
+        }
+        // Answers can come back out of order (a poll sent just before Arm, answered just after the
+        // refresh that followed it): an older one never replaces a newer one, or "armed" would
+        // flick back to "safe" until the next poll.
+        function statusNewer(seq) {
+            if (seq < statusApplied) return false;
+            statusApplied = seq;
+            return true;
+        }
+        // The server sends whole seconds left: keep our own count unless the two have drifted apart.
+        function armSync(left) {
+            if (!left) { self.uiArmUntil(null); return; }
+            var until = Date.now() + left * 1000, had = self.uiArmUntil();
+            if (had === null || Math.abs(until - had) > 1500) self.uiArmUntil(until);
+        }
+        self.uiArmLeft = ko.pureComputed(function () {
+            var until = self.uiArmUntil();
+            return until === null ? 0 : Math.max(0, Math.ceil((until - self.uiNow()) / 1000));
+        });
+        function statusShown() {
+            if (document.hidden || !self.loginState.isUser()) return false;
+            return $("#laserheightprobe_tab, #laserheightprobe_control, #laserheightprobe_state").filter(":visible").length > 0;
+        }
+        self.refreshStatus = function () {
+            if (statusBusy) return;               // never two at once: a slow answer is waited for, not stacked
+            statusBusy = true;
+            var seq = ++statusSeq;
+            OctoPrint.simpleApiGet(PLUGIN, {data: {light: 1}, timeout: STATUS_TIMEOUT_MS}).done(function (data) {
+                var was = self.running();
+                statusAnswered();
+                if (!statusNewer(seq)) return;
+                applyState(data);
+                if (was && !self.running()) self.refresh();     // a job ended unseen: fetch its results
+            }).always(function () { statusBusy = false; });
+        };
+        function statusPoll() {
+            if (statusShown()) self.refreshStatus();
+        }
+        // Once a second: the arm time, the "status unknown" flag, and a refresh at once when the
+        // display comes back into view or the arm time has run out.
+        function statusClock() {
+            var now = Date.now(), shown = statusShown();
+            var back = shown && !statusWasShown;
+            statusWasShown = shown;
+            if (!shown) return;                   // hidden: nothing is asked, nothing counts
+            if (back) statusFresh = now;          // the first answer gets its ten seconds
+            self.uiNow(now);
+            self.uiStatusUnknown(now - statusFresh > STATUS_UNKNOWN_MS);
+            var until = self.uiArmUntil();
+            if (back || (until !== null && now >= until)) self.refreshStatus();
+        }
 
         // -- what is fitted -----------------------------------------------------------
 
@@ -1066,6 +1165,7 @@ $(function () {
                 command("closeup_clear").done(function () {
                     self.closeupMessage("Overview taken.");
                     self.closeupT(Date.now());
+                    self.refreshStatus();                  // the first photo: the drawing area appears
                 }).fail(function (r) {
                     self.closeupMessage("Overview taken (" + errorText(r) + ").");
                 });
@@ -1475,11 +1575,36 @@ $(function () {
         }
         self.uiRunTitle = ko.pureComputed(function () {
             var names = {calibrate: "Calibration touch", closeup: "Close-up", rotary: "Measuring the rotary object",
-                         probe: "Measuring the points", here: "Probe here", tap: "Tap test", dot: "Red dot",
-                         markers: "Finding the markers"};
+                         probe: "Measuring the points", job: "Measuring the points", here: "Probe here",
+                         tap: "Tap test", dot: "Red dot", markers: "Finding the markers",
+                         closeup_calib: "Taking the calibration photos"};
             return names[self.mode()] || "Working";
         });
         self.uiArmed = ko.pureComputed(function () { return !!(self.bridge() || {}).laser_seconds_left; });
+        self.uiArmClock = ko.pureComputed(function () { return uiClock(self.uiArmLeft()); });
+        // The bridge's latched alarm: why LightBurn is refused. "" when there is none.
+        self.uiAlarm = ko.pureComputed(function () {
+            var b = self.bridge() || {};
+            if (b.state !== "Alarm") return "";
+            var why = String(b.alarm || "no reason was given").replace(/\.\s*$/, "");
+            return why.charAt(0).toUpperCase() + why.slice(1) + ".";
+        });
+        // One line for the sidebar and the Control tab's panel, while the laser is not armed
+        self.uiState = ko.pureComputed(function () {
+            var b = self.bridge() || {}, d = self.detected();
+            if (self.uiStatusUnknown()) {
+                return {text: "Laser: status unknown (OctoPrint is not answering)", icon: "fas fa-question-circle", tone: "text-warning"};
+            }
+            if (!self.uiStatusKnown()) return {text: "Laser: reading the status...", icon: "fas fa-circle-notch fa-spin", tone: "muted"};
+            if (d && !d.laser) return {text: "No laser fitted", icon: "fas fa-cube", tone: "muted"};
+            if (!b.enabled) return {text: "Laser safe: the LightBurn bridge is off", icon: "fas fa-shield-alt", tone: "muted"};
+            return {text: "Laser safe: not armed" + (self.uiModeName() ? " (" + self.uiModeName() + " mode)" : ""),
+                    icon: "fas fa-shield-alt", tone: "text-success"};
+        });
+        self.uiDoorText = ko.pureComputed(function () {
+            var door = self.doorInfo();
+            return !door ? "not read yet" : (door.state === "open" ? "open" : "shut");
+        });
         self.uiDryRun = ko.pureComputed(function () { return /DRY RUN/.test((self.bridge() || {}).describe || ""); });
         self.uiModeName = ko.pureComputed(function () {
             var m = (self.bridge() || {}).mode;
@@ -1487,10 +1612,15 @@ $(function () {
         });
         self.uiArmedText = ko.pureComputed(function () {
             var b = self.bridge() || {};
-            return "Laser armed: " + (self.uiModeName() || "?") + " mode, " + uiClock(b.laser_seconds_left) + " left";
+            return "Laser armed: " + (self.uiModeName() || "?") + " mode, " + self.uiArmClock() + " left";
         });
         self.uiChips = ko.pureComputed(function () {
             var chips = [];
+            if (self.uiStatusUnknown()) {
+                // not the last answer: it may say "safe" while the laser has been armed since
+                return [{label: "Status", icon: "fas fa-question-circle", value: "Unknown: OctoPrint is not answering",
+                         level: "warn", title: "No answer for more than 10 seconds. The laser may be armed."}];
+            }
             if (self.uiReady().length) {
                 chips.push({label: "Ready", icon: "fas fa-clipboard-check", value: self.uiReadyBad() ? self.uiReadyBad() + " to fix" : "Yes",
                             level: self.uiReadyBad() ? "bad" : "ok", title: "See Ready to burn on the Burn tab"});
@@ -1505,9 +1635,11 @@ $(function () {
             chips.push($.extend({label: "Head", icon: "fas fa-microchip"}, head));
             var b = self.bridge() || {};
             var laser = !b.enabled ? {value: "Bridge off", level: "off", title: "Turn the LightBurn bridge on in the settings"} :
-                (b.laser_seconds_left ? {value: "ARMED " + uiClock(b.laser_seconds_left), level: "bad"} :
+                (b.laser_seconds_left ? {value: self.uiArmedChip, level: "bad"} :      // counts down by itself
+                 (self.uiAlarm() ? {value: "Alarm", level: "bad", title: self.uiAlarm() + " Press Stop in LightBurn, " +
+                                    "reconnect it, or set the mode again to clear it."} :
                  (b.mode ? {value: self.uiModeName() + (self.uiDryRun() ? ", dry run" : ", safe"), level: "info"} :
-                  {value: "Safe", level: "ok", title: "No mode picked: nothing LightBurn sends moves the head"}));
+                  {value: "Safe", level: "ok", title: "No mode picked: nothing LightBurn sends moves the head"})));
             chips.push($.extend({label: "Laser", icon: "fas fa-bolt"}, laser));
             chips.push({label: "LightBurn", icon: "fas fa-link", value: b.client ? "Connected" : "Not connected",
                         level: b.client ? "ok" : "off", title: b.client ? "From " + b.client : "No LightBurn connection"});
@@ -1534,6 +1666,9 @@ $(function () {
                         title: self.purifierText()});
             return chips.map(function (c) { return $.extend({title: ""}, c); });
         });
+        // The strip is worked out again at every answer: draw it again only when it has changed
+        self.uiChips.equalityComparer = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
+        self.uiArmedChip = ko.pureComputed(function () { return "ARMED " + self.uiArmClock(); });
         // the probe board answers: the probe head is (probably) in the bay
         self.uiProbeOnline = ko.pureComputed(function () {
             var p = self.probeStatus() || {};
@@ -1568,7 +1703,16 @@ $(function () {
             self.uiArmPending(false);
             self.bridgeLaser(true, true);
         };
-        self.uiDisarm = function () { self.uiArmPending(false); self.bridgeLaser(false); };
+        // Disarm is never greyed out, and a Disarm that did not get through must not pass unseen
+        // (it can be pressed from the sidebar, far from the tab's own message line)
+        self.uiDisarm = function () {
+            self.uiArmPending(false);
+            command("bridge_laser", {laser: false}).done(self.refresh).fail(function (response) {
+                var text = "The laser was NOT disarmed: " + errorText(response);
+                self.laserMessage(text);
+                new PNotify({title: "OctoBurn", text: text, type: "error", hide: false});
+            });
+        };
 
         // Flat mode: where the focus comes from
         // the red dot and the camera are the 10W's: the 2W IR has neither
@@ -1690,6 +1834,7 @@ $(function () {
             if (plugin !== PLUGIN || !data) return;
             if (data.type === "detected") {
                 self.detected(data.detected);
+                self.refreshStatus();
                 return;
             }
             if (data.type === "burns") {                       // Recent burns changed
@@ -1697,8 +1842,10 @@ $(function () {
                 return;
             }
             if (data.type === "refused") {
-                new PNotify({title: "Laser fitted", text: data.message, type: "error", hide: false});
+                // the door opening, or a heater command refused: the server says which
+                new PNotify({title: data.title || "OctoBurn", text: data.message, type: "error", hide: false});
                 self.append(stamp(data.message));
+                self.refreshStatus();                              // the door opening disarms
                 return;
             }
             if (data.type === "started") {
@@ -1752,12 +1899,14 @@ $(function () {
             self.placePanel();
             controlTabActive = !!document.querySelector("#control.active");
             window.setInterval(poll, 3000);
+            window.setInterval(statusPoll, STATUS_POLL_MS);
+            window.setInterval(statusClock, 1000);
         };
     }
 
     OCTOPRINT_VIEWMODELS.push({
         construct: LaserHeightProbeViewModel,
         dependencies: ["loginStateViewModel", "accessViewModel", "printerStateViewModel"],
-        elements: ["#laserheightprobe_tab", "#laserheightprobe_control"]
+        elements: ["#laserheightprobe_tab", "#laserheightprobe_control", "#laserheightprobe_state"]
     });
 });
