@@ -203,7 +203,23 @@ DEFAULTS = dict(
     block_harmful_gcode=True,
 )
 
-# (low, high) for each number.
+# Settings with no field on the settings page, on purpose, and where each is set instead. Every
+# other key in DEFAULTS has a field there (tests/test_settings_page.py checks both ways, so a new
+# setting cannot go without one unnoticed).
+INTERNAL = dict(
+    points="the Points box on the Probe tab",
+    selected_module="the laser module picked on the Calibrate tab, or read from the printer (M1006)",
+    calib_x="the focus calibration's reference touch, stored by the Calibrate tab",
+    calib_y="the focus calibration's reference touch",
+    calib_z_ref="the focus calibration's reference touch",
+    calib_machine_z="the focus calibration's reference touch",
+    calib_time="the focus calibration's reference touch",
+    flat_focus_height="the material thickness box on the Burn tab (the last one used)",
+    auto_mode_paused="Off was pressed on the Burn tab (kept across a restart)",
+)
+
+# (low, high) for each number. The settings page's min and max are these (the same test), and the
+# number in each field's help.
 RANGES = dict(
     link_ok_s=(0.5, 10.0),
     rotary_max_b_feed=(300.0, 2400.0),

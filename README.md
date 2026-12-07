@@ -1214,6 +1214,16 @@ The buttons are refused while a job runs.
 
 ## Settings
 
+Every setting has a field on the settings page (Settings > OctoBurn), under a heading, with its
+unit and its allowed range in the line below it; rarely changed ones are folded under
+"Advanced". A value outside its range is refused when you save. A few values are kept with the
+settings but set elsewhere: the points list (Probe pane), the picked laser module and the focus
+calibration's reference touch (Calibrate pane), and the last material thickness and Off (Burn
+pane). The table lists the ones most often asked about, by their label on the page (the bed
+mesh ones by their key: their labels are "When a print starts", "Mesh for the bed temperature"
+with its "within" box, "Save to the printer's flash" and "Stop G-code that is harmful on this
+firmware").
+
 | Setting | Default | Meaning |
 |---|---|---|
 | Probe board address (`esp_url`) | `http://laserprobe.local` | The probe board's ESPHome web server. Empty: no probe board, and the probe's buttons say so |
@@ -1225,7 +1235,9 @@ The buttons are refused while a job runs.
 | Max descent | 80 mm | Automatic job: an extra bound below safe Z |
 | Probe here window | 10 mm | Probe here goes at most this far below where you left the head |
 | Stages | `0.5; 0.1, 1.5; 0.02, 1.0` | `step, start_above` for each stage, coarse first. A stage approaches at the coarser step and only takes its own steps over the last bracket |
-| Verify pin | on | The first arm of every point resets the probe and checks the pin position in touch mode |
+| Check the pin before the first touch of every point (`verify_pin`, Advanced) | on | The first arm of every point resets the probe and checks the pin position in touch mode |
+| Set the mode by itself (`auto_mode`) | on | Flat mode with no rotary, rotary mode with the rotary plugged in, once the printer is homed. Never arms. Off on the Burn pane pauses it |
+| Home by itself (`auto_home`) | off | G28 after a connect and to clear a work origin: the head moves unasked |
 | Samples | 2 | Fine measurements that must agree, the first included |
 | Tolerance | 0.05 mm | How closely they must agree |
 | Max samples | 4 | Then the point fails |
@@ -1238,10 +1250,10 @@ The buttons are refused while a job runs.
 | Flip LightBurn sign | off | See above |
 | Module gap (`module_gap`) | 10 mm | How far the laser module's lowest point is above the work at focus (10: the bare 10W hood; a few mm with an air-assist nozzle; 0-30). Close-ups, the marker search, the obstacle guard and the height map's warning all use it. It replaces the separate "Laser focus gap" |
 | What is on the bed (`platform_height`) | 0 mm | How tall the thing fitted on the bare laser platform is (print bed, spoil board, jig; 0-150). Added to flat mode's focus and to the heights the close-ups, the marker search and the red dot work at. Also on the Burn pane. Not used with the rotary plugged in |
-| `rotary_max_b_feed` | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
-| `link_ok_s` | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |
-| `link_power_s` | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |
-| `emergency_power_switch` | empty | Link guard: a Home Assistant switch on the printer's mains, like `switch.laser_printer`. Uses the purifier's Home Assistant URL and token. Empty: no power cut |
+| Fastest rotary turn (`rotary_max_b_feed`) | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
+| Wait for an answer (`link_ok_s`) | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |
+| Then cut the power after (`link_power_s`) | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |
+| Printer power switch (`emergency_power_switch`) | empty | Link guard: a Home Assistant switch on the printer's mains, like `switch.laser_printer`. Uses the purifier's Home Assistant URL and token. Empty: no power cut |
 | `mesh_guard` | hold | A print starting with the print head on a bed mesh that cannot be right: `hold` cancels it before its first move, `warn` only says so, `off` does not look. See [3D printing: the bed mesh](#3d-printing-the-bed-mesh) |
 | `mesh_auto` | off | The stored mesh for the print's bed temperature: `ask` cancels the print and names it, `load` puts it back by itself |
 | `mesh_temp_window` | 10 C | How far a stored mesh's bed temperature may be from the print's (0-50) |

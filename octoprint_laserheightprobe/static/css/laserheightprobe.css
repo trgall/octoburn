@@ -334,3 +334,9 @@
 .lhp-bed-save p { flex-basis: 100%; margin: 0; }
 .lhp-bed-stored td { vertical-align: middle; font-size: 12px; }
 .lhp-bed-buttons { white-space: nowrap; }
+
+/* the settings page: rarely changed fields fold away, and a line under a heading */
+.lhp-settings-advanced { margin: 0 0 14px; padding: 6px 10px; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 4px; }
+.lhp-settings-advanced > summary { cursor: pointer; font-weight: 600; }
+.lhp-settings-advanced[open] > summary { margin-bottom: 10px; }
+.lhp-settings-note { margin: -4px 0 10px; }
