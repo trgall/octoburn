@@ -134,7 +134,7 @@ def test_a_close_up_through_the_plugin_puts_every_dot_in_place(module, tmp_path)
     assert st["tiles"] == len(plan["tiles"]) and st["seam_mm"] <= 0.1
     assert os.path.exists(os.path.join(str(tmp_path), "closeup", "closeup.jpg"))
     assert any("Close-up" in line for line in p._log)
-    assert not p._grbl or p._grbl.locked is None
+    assert p._grbl is None and p._held is False               # no bridge here (the next test has one): the hold is let go
 
 
 # Not marked slow, though it takes a few seconds: the quick run keeps the tests of the lock-out.
@@ -647,8 +647,13 @@ def test_red_dot_uses_the_bed_map_only_where_it_was_probed(module, tmp_path):
     p._map = dict(nodes=nodes, start=[42.0, 34.0], spacing=[27.0, 29.0],
                   base=dict(x=60.0, y=116.0, machine_x=79.0, machine_y=126.0),
                   samples=[dict(x=x, y=y) for x in (60.0, 300.0) for y in (80.0, 260.0)])
+    rise = lambda x: 0.01 * (x + 19.0 - 42.0) / 27.0                   # the map's height at B-frame x (machine = B + 19)
     lift, mapped = p._dot_lift((200.0, 150.0), (160.0, 151.0))
-    assert mapped and lift == pytest.approx(-0.01 * (-40.0 / 27.0) * -1, abs=1e-6) or mapped
+    assert mapped and lift == pytest.approx(-rise(160.0), abs=1e-6)    # map not loaded: only the bed under the dot
+    p._mesh_loaded = lambda: True
+    lift, mapped = p._dot_lift((200.0, 150.0), (160.0, 151.0))
+    assert mapped and lift == pytest.approx(rise(200.0) - rise(160.0), abs=1e-6)     # loaded: the head is lifted too
+    del p._mesh_loaded
     lift, mapped = p._dot_lift((258.0, 36.0), (216.0, 38.0))          # the wood, in front of the map
     assert not mapped
 

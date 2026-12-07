@@ -81,7 +81,9 @@ def test_the_large_board_through_the_plugin_gives_the_print_scale_and_the_bed_sl
     wait(p, 300)
     assert p._last_error is None, p._last_error
     assert min(moves_z(rig.machine.sent)) >= 110.0                 # nothing below the plan's lowest photo
-    assert "M3" not in " ".join(rig.machine.sent) and rig.machine.sent[0] == "M5" or "M5" in rig.machine.sent
+    assert not any(w[:2] in ("M3", "M4") and not w[2:3].isdigit() for line in rig.machine.sent for w in line.split())
+    first_move = min(i for i, line in enumerate(rig.machine.sent) if line.startswith(("G0", "G1")))
+    assert "M5" in rig.machine.sent[:first_move]                   # beam off before the first move
     info = json.load(open(os.path.join(str(tmp_path), "closeup", "calib", out["session"], "poses.json")))
     assert info["board"] == "large" and info["paper_h"] == 0.1
     solved = p._api_closeup_calib_solve({})

@@ -62,7 +62,7 @@ def test_laser_off_lines():
     assert not air.laser_off_line("G1 X10 S01")
     assert not air.laser_off_line("G1 X10 S76")
     assert not air.laser_off_line("G1 X10")
-    assert not air.laser_off_line("G01 X10") or True     # not emitted by the bridge
+    assert not air.laser_off_line("G01 X10")             # not emitted by the bridge; read as a burn, the safe way
     assert not air.laser_off_line("M50")
 
 
