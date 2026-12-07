@@ -1228,8 +1228,8 @@ firmware").
 |---|---|---|
 | Probe board address (`esp_url`) | `http://laserprobe.local` | The probe board's ESPHome web server. Empty: no probe board, and the probe's buttons say so |
 | Bed height (`flat_bed_z`) | none | The bare laser platform's Z. Set by "Use last result as bed" after a Probe here on it, or typed (see [Without the probe](#without-the-probe)). Flat mode, close-ups, sheet markers and the red dot need it |
-| HTTP timeout | 2 s | For each request |
-| Arm wait | 1.0 s | After deploying, before the latch is cleared and checked |
+| Probe board timeout (`http_timeout`, Advanced) | 2 s | For each request to the probe board |
+| Wait after deploying the pin (`arm_wait_s`, Advanced) | 1.0 s | After deploying, before the latch is cleared and checked |
 | Safe Z | none: capture it (automatic job only) | Travel at this height or higher. Must clear the object with the pin out |
 | Z floor | none: capture it (required by the automatic job, used by Probe here if set) | No step goes lower |
 | Max descent | 80 mm | Automatic job: an extra bound below safe Z |
@@ -1244,10 +1244,10 @@ firmware").
 | Probe feed | 300 mm/min | Each probing step |
 | Z travel feed | 600 mm/min | Rises and moves between stages |
 | XY travel feed | 3000 mm/min | Travel at safe Z |
-| Home first | on | `G28` before each job |
+| Home (G28) before each automatic job (`home_first`) | on | `G28` before each job |
 | Tap test | on | A finger tap before every automatic job and calibration. Off only behind a warning. Probe here always needs one per session |
 | Laser modules | `10W = , 0, 0` and `2W IR =` | `name = focus offset, dx, dy`, blank until measured |
-| Flip LightBurn sign | off | See above |
+| Flip the sign of the LightBurn Z offset column (`lightburn_invert`) | off | See above |
 | Module gap (`module_gap`) | 10 mm | How far the laser module's lowest point is above the work at focus (10: the bare 10W hood; a few mm with an air-assist nozzle; 0-30). Close-ups, the marker search, the obstacle guard and the height map's warning all use it. It replaces the separate "Laser focus gap" |
 | What is on the bed (`platform_height`) | 0 mm | How tall the thing fitted on the bare laser platform is (print bed, spoil board, jig; 0-150). Added to flat mode's focus and to the heights the close-ups, the marker search and the red dot work at. Also on the Burn pane. Not used with the rotary plugged in |
 | Fastest rotary turn (`rotary_max_b_feed`) | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |

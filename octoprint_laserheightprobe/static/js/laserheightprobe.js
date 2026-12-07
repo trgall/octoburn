@@ -1188,7 +1188,8 @@ $(function () {
             var s = self.closeupStandoffInfo();
             if (!s) return "";
             return "Empty: the setting, " + s.value + " mm." + (s.lo === null ? "" :
-                " The camera calibration covers " + s.lo + " to " + s.hi + " mm above the bare bed.");
+                " The camera calibration covers " + s.lo + " to " + s.hi + " mm above the bed" +
+                (self.uiPlatform() ? " (the top of what is fitted on it)." : "."));
         });
         self.closeupStandoffWarning = ko.pureComputed(function () {
             var s = self.closeupStandoffInfo();
@@ -1196,7 +1197,8 @@ $(function () {
             if (s.lo === null) return "The Stand-off setting cannot reach the heights the camera calibration in use covers: " +
                 "close-ups are refused. Calibrate with a board that is photographed from the height you work at.";
             return "The Stand-off setting is " + s.value + " mm, but the camera calibration in use covers " + s.lo + " to " +
-                s.hi + " mm above the bare bed: close-ups are refused until the setting is changed.";
+                s.hi + " mm above the bed" + (self.uiPlatform() ? " (the top of what is fitted on it)" : "") +
+                ": close-ups are refused until the setting is changed.";
         });
         self.closeupStandoffFix = function () {
             var to = self.closeupStandoffSuggest();

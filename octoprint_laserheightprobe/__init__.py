@@ -1375,7 +1375,7 @@ class LaserHeightProbePlugin(
         """The saved height for the status and the messages; 0 if it cannot be read (every routine
         takes it from the checked settings instead, which refuse a value that is not a height)."""
         try:
-            return self._platform(self._config())
+            return self._platform(dict(platform_height=self._settings.get(["platform_height"])))
         except (TypeError, ValueError):
             return 0.0
 
