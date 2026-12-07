@@ -567,6 +567,25 @@ def test_with_a_laser_fitted_a_job_printed_from_octoprint_is_sent_as_it_is_and_n
     assert plugin.gcode_script(None, "gcode", "beforePrintResumed") is None and printer.holds == []
 
 
+def test_a_job_started_before_the_head_was_detected_learns_it_from_the_guards_one_reading(module, tmp_path):
+    """Straight after a connect the plugin does not yet know what is fitted. The guard then reads
+    the mesh once (as it did before the filament monitor existed), and its M1006 answer is also
+    the monitor's: no second question, and with a laser nothing more at all."""
+    rig = FilamentRig(module, tmp_path, detected=None)
+    rig.machine.fit_laser("10W LASER")
+    printer = rig.printer
+    printer.start(LASER_JOB)
+    assert printer.run() is True
+    rig.wait(30)
+    assert no_markers(printer.lines()) == READ + LASER_JOB and printer.dropped == []
+    assert printer.holds == [True, False] and rig.messages.sent == [] and rig.fil.head() == "10W LASER"
+    # the print head: the guard's two readings, and the monitor polls without having asked
+    rig = FilamentRig(module, tmp_path, detected=None)
+    hold = run_out(rig)
+    assert rig.printer.lines().count("M1006") == 2 == len(rig.printer.guard_reads())
+    assert rig.fil.head() == "3DP" and hold.phase == "parked" and bed_notes(rig) == []
+
+
 def test_with_a_laser_fitted_the_bridge_and_the_heat_refusal_still_get_their_lines(module, tmp_path):
     from lhp_pkg import grbl_bridge
     rig = FilamentRig(module, tmp_path, detected="10W LASER")
