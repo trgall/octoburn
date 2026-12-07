@@ -17,6 +17,7 @@ G-code the plugin sends, and a test checks it.
 from __future__ import absolute_import
 
 import collections
+import contextlib
 import functools
 import json
 import math
@@ -101,6 +102,10 @@ DOT_Z_HIGH = 170.0                      # the first red-dot reading: high enough
 DOT_STANDOFF = 100.0                    # the second: this far above the first reading's surface
 DOT_AGREE_MM = 0.5                      # the two readings must agree this well
 DOT_CALIB_Z = (100.0, 120.0, 140.0, 160.0, 180.0)
+# The enclosure door, where it gates a head that moves by itself: a "closed" older than this is
+# read again first (M1010). The firmware reports the door when it changes, but only while a laser
+# is fitted, and a report can be lost; an "open" is believed whatever its age.
+DOOR_FRESH_S = 60.0
 DOT_Z_MIN = 90.0                        # no red-dot reading from below this head height (the calibration's floor)
 DOT_ROTARY_CLEAR = 80.0      # mm the head stays above the rotary object's highest top for a red-dot check
 DOT_ROTARY_TRAVEL = 290.0    # head Z for moves across the rotary
@@ -226,6 +231,12 @@ def _bytes_file(name, body):
         return _Bytes()
 
 
+class Stopped(Exception):
+    """A routine that moves the head inside its own request was told to stop (the door opened,
+    Stop, a disconnect). Not a ValueError on purpose: the routines that skip a point on a
+    ValueError must not skip this."""
+
+
 class WorkOffsetError(ValueError):
     """The mode check's refusal of a work offset (dx, dy, dz in .shift): the automatic home tells it
     from the other refusals by its type, not its words."""
@@ -273,6 +284,8 @@ class LaserHeightProbePlugin(
         self._detected = None                 # what the printer says is fitted (_detect)
         self._security_seen = None            # (time, dict) of the last laser safety report
         self._door = None                     # (time, "open" | "closed") from M1010 or the firmware's events
+        self._door_none = None                # when M1010 last answered with no door at all (no enclosure), this connection
+        self._moving = None                   # dict(what, stop, why) while a routine moves the head inside its request
         self._pin = "up"                      # as last commanded by hand; the ESP cannot say
         self._map = None                      # the last heightmap.build() result
         self._mesh = None                     # dict(backup=..., loaded_at=...) while loaded
@@ -573,6 +586,7 @@ class LaserHeightProbePlugin(
         if event in (getattr(Events, "CONNECTED", "Connected"), getattr(Events, "DISCONNECTED", "Disconnected"),
                      getattr(Events, "ERROR", "Error")):
             self._homed = False                   # a reconnect may follow a power cycle: position unknown
+            self._door = self._door_none = None   # and so is the door: a reading from before says nothing now
         if event == getattr(Events, "CONNECTED", "Connected"):
             self._b_frame_reconnected()
             self._detected = None
@@ -731,6 +745,7 @@ class LaserHeightProbePlugin(
         from . import cvio
         url = config["headcam_url"]
         t = [time.time()]
+        self._moving_check()
         self._bridge.run(["M2002 L1"], 30.0)
         t.append(time.time())
         try:
@@ -760,6 +775,7 @@ class LaserHeightProbePlugin(
         if head[2] < DOT_Z_MIN - 1e-6:
             raise ValueError("a red-dot reading from Z%.1f is refused: the head reads from Z%.0f or higher"
                              % (head[2], DOT_Z_MIN))
+        self._moving_check()
         where = ctx["current"]
         moves = ["M5", "G90"]
         if where[2] < travel - 1e-6:
@@ -832,20 +848,22 @@ class LaserHeightProbePlugin(
         z1 = self._dot_z(data, ctx, DOT_Z_HIGH)
         o = ctx["o"]
         target = (lb[0] + o[0], lb[1] + o[1])
+        self._door_shut("the red-dot measurement")
         self._closeup_settle(config, ctx)
         if self._grbl is not None:
             self._grbl.lock_out("measuring a height with the red dot")
         try:
-            first = self._dot_read(config, ctx, model, dm, target, z1, 0.0)
-            readings = [first]
-            z2 = round(max(first["h"] + DOT_STANDOFF, DOT_STANDOFF), 1)
-            if z2 < z1 - 15.0:
-                second = self._dot_read(config, ctx, model, dm, target, z2, first["h"])
-                readings.append(second)
-                if abs(second["h"] - first["h"]) > DOT_AGREE_MM + 0.02 * abs(first["h"]):
-                    raise ValueError("the two red-dot readings disagree (%.2f mm from Z%.0f, %.2f mm from "
-                                     "Z%.0f): something shiny, dark or uneven under the dot?"
-                                     % (first["h"], z1, second["h"], z2))
+            with self._moving_head("the red-dot measurement"):
+                first = self._dot_read(config, ctx, model, dm, target, z1, 0.0)
+                readings = [first]
+                z2 = round(max(first["h"] + DOT_STANDOFF, DOT_STANDOFF), 1)
+                if z2 < z1 - 15.0:
+                    second = self._dot_read(config, ctx, model, dm, target, z2, first["h"])
+                    readings.append(second)
+                    if abs(second["h"] - first["h"]) > DOT_AGREE_MM + 0.02 * abs(first["h"]):
+                        raise ValueError("the two red-dot readings disagree (%.2f mm from Z%.0f, %.2f mm from "
+                                         "Z%.0f): something shiny, dark or uneven under the dot?"
+                                         % (first["h"], z1, second["h"], z2))
         finally:
             if self._grbl is not None:
                 self._grbl.lock_release()
@@ -904,22 +922,24 @@ class LaserHeightProbePlugin(
         if z > rotary_gcode.Z_MAX - 5.0:
             raise ValueError("the reading height Z%.0f is too near the top of Z" % z)
         ctx["travel_floor"] = max(DOT_ROTARY_TRAVEL, ctx["current"][2])
+        self._door_shut("the red-dot check of the rotary object")
         if self._grbl is not None:
             self._grbl.lock_out("checking the rotary object with the red dot")
         points = []
         try:
-            self._bridge.run(["M5", "G90", "G0 Z%.1f F%d" % (ctx["travel_floor"], DOT_Z_FEED)], 120.0)
-            ctx["current"] = gcode.position(self._bridge.run([], 15.0)) or ctx["current"]
-            for k, (y, top) in enumerate(zip(ys, tops)):
-                off = offsets[k] if offsets else 0.0
-                target = (surface.axis_x(y, angle) + off + module["dx"], y + module["dy"])
-                pred = top - bed
-                try:
-                    r = self._dot_read(config, ctx, model, dm, target, z, pred)
-                    points.append(dict(y=y, offset=off, predicted=round(pred, 2), measured=round(r["h"], 2),
-                                       diff=round(r["h"] - pred, 2), head=r["head"]))
-                except (ValueError, CloseupError, headcam.HeadcamError) as exception:
-                    points.append(dict(y=y, predicted=round(pred, 2), error=str(exception)))
+            with self._moving_head("the red-dot check of the rotary object"):
+                self._bridge.run(["M5", "G90", "G0 Z%.1f F%d" % (ctx["travel_floor"], DOT_Z_FEED)], 120.0)
+                ctx["current"] = gcode.position(self._bridge.run([], 15.0)) or ctx["current"]
+                for k, (y, top) in enumerate(zip(ys, tops)):
+                    off = offsets[k] if offsets else 0.0
+                    target = (surface.axis_x(y, angle) + off + module["dx"], y + module["dy"])
+                    pred = top - bed
+                    try:
+                        r = self._dot_read(config, ctx, model, dm, target, z, pred)
+                        points.append(dict(y=y, offset=off, predicted=round(pred, 2), measured=round(r["h"], 2),
+                                           diff=round(r["h"] - pred, 2), head=r["head"]))
+                    except (ValueError, CloseupError, headcam.HeadcamError) as exception:
+                        points.append(dict(y=y, predicted=round(pred, 2), error=str(exception)))
         finally:
             try:
                 self._bridge.run(["M5", "G90", "G0 Z%.1f F%d" % (ctx["travel_floor"], DOT_Z_FEED)], 120.0)
@@ -976,7 +996,9 @@ class LaserHeightProbePlugin(
         else:
             add("head", "ok", "The %s is on the head." % (d.get("module") or "laser"))
         door = self._door
-        if not door:
+        if not door and self._door_none is not None:
+            add("door", "info", "The printer reports no enclosure door.")
+        elif not door:
             add("door", "warn", "The enclosure door has not been read yet.", "detect")
         elif door[1] == "open":
             add("door", "bad", "The enclosure door is open.")
@@ -1166,8 +1188,12 @@ class LaserHeightProbePlugin(
             return "no laser is fitted"
         if d.get("rotary"):
             return "the rotary is plugged in, so the head does not home by itself: home it (G28) yourself"
-        if self._door and self._door[1] == "open":           # no enclosure (never read): not held back
+        if self._door and self._door[1] == "open":
             return "the enclosure door is open"
+        if self._door is None and self._door_none is None:
+            # not "no enclosure": that is known only once the printer has been asked (the
+            # detection asks) and has answered with no door
+            return "the enclosure door has not been read since the printer connected"
         if time.time() - (d.get("at") or 0.0) < self.AUTO_HOME_WAIT_S:
             return "the printer has only just connected"
         return None
@@ -1188,6 +1214,8 @@ class LaserHeightProbePlugin(
         Sends nothing but the home: no mode, no arming."""
         want = self._auto_home_want()
         if want is None or self._auto_home_wait() is not None:
+            return None
+        if self._door_now() not in ("closed", "none"):       # an old "shut" is asked for again before the head moves
             return None
         if want == "connect":
             self._auto_home_tried = True
@@ -1380,28 +1408,30 @@ class LaserHeightProbePlugin(
         for j in range(ny):                          # serpentine, near rows first
             row = [(x0 + i * step, y0 + j * step) for i in range(nx)]
             targets += row if j % 2 == 0 else row[::-1]
+        self._door_shut("the red-dot map")
         self._closeup_settle(config, ctx)
         if self._grbl is not None:
             self._grbl.lock_out("mapping the bed with the red dot")
         points, failed = [], []
         h_guess = 0.0
         try:
-            for n, (lx, ly) in enumerate(targets, 1):
-                try:
-                    r = self._dot_read(config, ctx, model, dm, (lx + o[0], ly + o[1]), z, h_guess)
-                except (ValueError, CloseupError) as exception:
-                    failed.append(dict(lb=[lx, ly], why=str(exception)))
-                    continue
-                bx, by = r["dot_b"]
-                height = r["h"] + (float(raw(bx, by)) if raw is not None else 0.0)   # in the map's frame
-                h_guess = r["h"]
-                points.append(dict(x=round(bx, 2), y=round(by, 2), z=round(z0 + height, 4),
-                                   focus=None if focus0 is None else round(focus0 + height, 4),
-                                   machine_z=None if mz0 is None else round(mz0 + height, 4),
-                                   height=round(height, 4), px=r["px"], head=r["head"], seconds=r.get("seconds")))
-                self._plugin_manager.send_plugin_message(self._identifier, dict(
-                    type="progress", mode="dot_map", done=n, total=len(targets),
-                    message="Red-dot map: point %d of %d." % (n, len(targets))))
+            with self._moving_head("the red-dot map"):
+                for n, (lx, ly) in enumerate(targets, 1):
+                    try:
+                        r = self._dot_read(config, ctx, model, dm, (lx + o[0], ly + o[1]), z, h_guess)
+                    except (ValueError, CloseupError) as exception:
+                        failed.append(dict(lb=[lx, ly], why=str(exception)))
+                        continue
+                    bx, by = r["dot_b"]
+                    height = r["h"] + (float(raw(bx, by)) if raw is not None else 0.0)   # in the map's frame
+                    h_guess = r["h"]
+                    points.append(dict(x=round(bx, 2), y=round(by, 2), z=round(z0 + height, 4),
+                                       focus=None if focus0 is None else round(focus0 + height, 4),
+                                       machine_z=None if mz0 is None else round(mz0 + height, 4),
+                                       height=round(height, 4), px=r["px"], head=r["head"], seconds=r.get("seconds")))
+                    self._plugin_manager.send_plugin_message(self._identifier, dict(
+                        type="progress", mode="dot_map", done=n, total=len(targets),
+                        message="Red-dot map: point %d of %d." % (n, len(targets))))
         finally:
             if self._grbl is not None:
                 self._grbl.lock_release()
@@ -1482,23 +1512,25 @@ class LaserHeightProbePlugin(
         target = (lb[0] + o[0], lb[1] + o[1])
         zs = checks.numbers(data.get("z") or DOT_CALIB_Z, "z (the head heights the red dot calibrates from)",
                             DOT_Z_MIN, self._z_top(ctx.get("z_max")), least=4, most=12, unit="mm")
+        self._door_shut("the red-dot calibration")
         self._closeup_settle(config, ctx)
         if self._grbl is not None:
             self._grbl.lock_out("calibrating the red dot")
         samples = []
         try:
-            for z in sorted(zs, reverse=True):          # from the top down
-                r = self._dot_read(config, ctx, model, None, target, z, 0.0)
-                rel = (r["dot_b"][0] - r["head"][0], r["dot_b"][1] - r["head"][1], -z)
-                lift, mapped = self._dot_lift(r["head"], r["dot_b"])
-                if self._map_raw() is not None and not mapped:
-                    raise ValueError("calibrate the red dot where the bed map was probed (the dot and the "
-                                     "head both inside it): outside it the bed's height is a guess")
-                bed = self._bed_map()
-                bed_here = float(self._raw_of(bed)(r["dot_b"][0], r["dot_b"][1])) if bed else 0.0
-                samples.append(dict(z=z, x=r["px"][0], y=r["px"][1], lift=lift, rel=rel,
-                                    dot_b=[round(float(v), 3) for v in r["dot_b"]],
-                                    at_head=round(lift + bed_here, 4)))
+            with self._moving_head("the red-dot calibration"):
+                for z in sorted(zs, reverse=True):          # from the top down
+                    r = self._dot_read(config, ctx, model, None, target, z, 0.0)
+                    rel = (r["dot_b"][0] - r["head"][0], r["dot_b"][1] - r["head"][1], -z)
+                    lift, mapped = self._dot_lift(r["head"], r["dot_b"])
+                    if self._map_raw() is not None and not mapped:
+                        raise ValueError("calibrate the red dot where the bed map was probed (the dot and the "
+                                         "head both inside it): outside it the bed's height is a guess")
+                    bed = self._bed_map()
+                    bed_here = float(self._raw_of(bed)(r["dot_b"][0], r["dot_b"][1])) if bed else 0.0
+                    samples.append(dict(z=z, x=r["px"][0], y=r["px"][1], lift=lift, rel=rel,
+                                        dot_b=[round(float(v), 3) for v in r["dot_b"]],
+                                        at_head=round(lift + bed_here, 4)))
         finally:
             if self._grbl is not None:
                 self._grbl.lock_release()
@@ -2052,11 +2084,17 @@ class LaserHeightProbePlugin(
                 threading.Thread(target=self._air.off, args=("the enclosure door opened",),
                                  kwargs=dict(stop_policy=True), name="laserheightprobe-air-door",
                                  daemon=True).start()
-        pending = getattr(self, "_burn_pending", None)
-        if state == "open" and before != "open" and pending is not None and self._running():
-            # an automatic close-up moves the head by itself: stop it when the door opens
-            self._log_line("The door opened: stopping the automatic close-up.")
-            self._stop_job("the enclosure door opened")
+        if state in ("open", "closed"):
+            self._door_none = None
+        if state == "open" and before != "open":
+            # whatever the plugin is moving the head for, by itself: stopped (the firmware pauses
+            # only its own jobs). The tap test moves nothing and needs a hand on the pin.
+            job = self._job
+            if self._running() and getattr(job, "mode", None) != "tap":
+                self._log_line("The enclosure door opened: stopping %s." % self.JOB_NAMES.get(
+                    getattr(job, "mode", None), "the routine in progress"))
+                self._stop_job("the enclosure door opened")
+            self._stop_moving("the enclosure door opened")
         if state == "open" and before != "open":
             ctx = self._grbl.context if self._grbl is not None else None
             armed = ctx is not None and bool(getattr(ctx, "laser_until", None))
@@ -2076,14 +2114,111 @@ class LaserHeightProbePlugin(
                     message="The enclosure door opened: %s. Shut it and arm again." % (
                         "the job was stopped and the laser is disarmed" if ended else "the laser is disarmed")))
 
-    def _door_check(self):
-        """Refuse while the enclosure door is open (M1010). No enclosure: allowed."""
+    JOB_NAMES = dict(job="the probe job", here="Probe here", calibrate="the reference touch", rotary="the rotary routine",
+                     closeup="the close-up", closeup_calib="the calibration photos", markers="the marker search")
+
+    def _door_read(self):
+        """Ask the printer for the enclosure door now (M1010) and keep the answer: "open",
+        "closed", or "none" when the printer answers with no door at all (no enclosure fitted, so
+        nothing is held back for it). Raises when the printer does not answer."""
         state = gcode.enclosure_door(self._bridge.run(["M1010"], 30.0))
-        if state is not None:
-            self._door = (time.time(), state)
+        now = time.time()
+        if state is None and self._door is not None:
+            # this printer has a door (it was reported on this connection) and the answer did not
+            # say where it is: a lost line, not "no enclosure". The old reading stays, and ages.
+            raise ValueError("the printer did not say whether the enclosure door is open (M1010)")
+        if state is None:
+            self._door_none = now
+            return "none"
+        self._door, self._door_none = (now, state), None
+        return state
+
+    def _door_known(self):
+        """The door from what the plugin already holds (no serial traffic): "open", "closed",
+        "none" (no enclosure, asked on this connection), or None: never read since the printer
+        connected, or shut when last heard of more than DOOR_FRESH_S ago."""
+        if self._door is not None:
+            if self._door[1] == "open":
+                return "open"
+            return "closed" if time.time() - self._door[0] <= DOOR_FRESH_S else None
+        return "none" if self._door_none is not None else None
+
+    def _door_now(self):
+        """_door_known, with the printer asked (M1010) when that says nothing: for the threads
+        that start a move by themselves. None when the printer does not answer either."""
+        known = self._door_known()
+        if known is not None:
+            return known
+        try:
+            return self._door_read()
+        except Exception as exception:                       # noqa: BLE001
+            self._logger.info("the enclosure door could not be read (M1010): %s", exception)
+            return None
+
+    def _door_check(self):
+        """Refuse while the enclosure door is open (M1010). No enclosure, or no word of the door
+        in the answer: allowed, as before (the firmware itself caps the beam while the door is open)."""
+        try:
+            state = self._door_read()
+        except ValueError:
+            return None
         if state == "open":
             raise ValueError("the enclosure door is open: shut it before the laser is armed")
+        return None if state == "none" else state
+
+    def _door_shut(self, what):
+        """Before a routine moves the head by itself: the door is asked for now (never taken from
+        an old reading) and must not be open. A printer that reports no door has no enclosure and
+        is not held back; one that does not answer is, because then nothing is known."""
+        try:
+            state = self._door_read()
+        except Exception as exception:                       # noqa: BLE001
+            raise ValueError("the enclosure door could not be read (M1010: %s), and %s moves the head by itself: "
+                             "not started" % (exception, what))
+        if state == "open":
+            raise ValueError("the enclosure door is open, and %s moves the head by itself: shut the door first" % what)
         return state
+
+    # -- routines that move the head inside their own request ----------------------------------
+
+    @contextlib.contextmanager
+    def _moving_head(self, what):
+        """Around the moves of a routine that is not a job (the red dot's, the head photo, the bed
+        camera's park): one at a time, and it can be told to stop (_stop_moving: the door opening,
+        Stop, a disconnect). It then ends before its next move with a ValueError that says why."""
+        with self._lock:
+            if self._moving is not None:
+                raise ValueError("%s is still moving the head: wait for it, or press Stop" % self._moving["what"])
+            mine = self._moving = dict(what=what, stop=threading.Event(), why=None)
+        try:
+            yield mine
+        except Stopped:
+            raise ValueError("%s was stopped: %s" % (what, mine["why"]))
+        except RuntimeError:
+            if mine["stop"].is_set():                        # woken out of a wait for the printer
+                raise ValueError("%s was stopped: %s" % (what, mine["why"]))
+            raise
+        finally:
+            self._moving = None
+
+    def _moving_check(self):
+        """Before each batch of moves and each photo of such a routine: stop here if told to."""
+        mine = self._moving
+        if mine is not None and mine["stop"].is_set():
+            raise Stopped(mine["why"])
+
+    def _stop_moving(self, why):
+        """Tell the routine that is moving the head inside its request (if any) to stop: no further
+        move is sent, and a wait for the printer is woken. True if there was one."""
+        mine = self._moving
+        if mine is None or mine["stop"].is_set():
+            return False
+        mine["why"] = why
+        mine["stop"].set()
+        if self._bridge is not None:
+            self._bridge.interrupt()
+        self._log_line("%s stopped: %s." % (mine["what"][:1].upper() + mine["what"][1:], why))
+        return True
 
     def _laser_on_head(self):
         """Ask the laser where it is (M2002 S1) and refuse unless it can fire safely: its safety
@@ -2192,19 +2327,22 @@ class LaserHeightProbePlugin(
                              % (head or "fitted head"))
         x, y, z = config["headcam_x"], config["headcam_y"], config["headcam_z"]
         a = config["closeup_approach_mm"]                 # from -X, -Y: the X axis has backlash
+        self._door_shut("the head photo")
         if self._grbl is not None:
             self._grbl.lock_out("taking the head photo")  # released with the position read again
         try:
-            lines = self._bridge.run(["G90", "G0 Z%.1f F1500" % z, "G0 X%.1f Y%.1f F4000" % (x - a, y - a),
-                                      "G0 X%.1f Y%.1f F4000" % (x, y)], 120.0)
-            where = gcode.position(lines)
-            if where is None or max(abs(where[0] - x), abs(where[1] - y), abs(where[2] - z)) > 0.5:
-                raise ValueError("the head did not reach the photo spot X%.1f Y%.1f Z%.1f (M114: %s)"
-                                 % (x, y, z, where))
-            jpeg = headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"])
-            after = gcode.position(self._bridge.run([], 15.0))
-            if after is not None and max(abs(after[0] - x), abs(after[1] - y)) > 0.5:
-                self._log_line("Head photo: the touchscreen moved the head to X%.1f Y%.1f." % after[:2])
+            with self._moving_head("the head photo"):
+                lines = self._bridge.run(["G90", "G0 Z%.1f F1500" % z, "G0 X%.1f Y%.1f F4000" % (x - a, y - a),
+                                          "G0 X%.1f Y%.1f F4000" % (x, y)], 120.0)
+                where = gcode.position(lines)
+                if where is None or max(abs(where[0] - x), abs(where[1] - y), abs(where[2] - z)) > 0.5:
+                    raise ValueError("the head did not reach the photo spot X%.1f Y%.1f Z%.1f (M114: %s)"
+                                     % (x, y, z, where))
+                self._moving_check()
+                jpeg = headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"])
+                after = gcode.position(self._bridge.run([], 15.0))
+                if after is not None and max(abs(after[0] - x), abs(after[1] - y)) > 0.5:
+                    self._log_line("Head photo: the touchscreen moved the head to X%.1f Y%.1f." % after[:2])
         finally:
             if self._grbl is not None:
                 self._grbl.lock_release()
@@ -2348,24 +2486,28 @@ class LaserHeightProbePlugin(
         if start is None:
             raise ValueError("cannot read the head position (M114)")
         travel = max(z, start[2], closeup_plan.TRAVEL_FLOOR)
+        self._door_shut("the bed camera's photo")
         if self._grbl is not None:
             self._grbl.lock_out("parking for the bed camera photo")
         try:
-            moves = ["M5", "G90", "G0 Z%.1f F1500" % travel]
-            if a > 0 and y - a >= lo[1]:
-                moves.append("G0 X%.1f Y%.1f F4000" % (x, y - a))
-            moves.append("G0 X%.1f Y%.1f F4000" % (x, y))
-            if z < travel:
-                moves.append("G0 Z%.1f F1500" % z)
-            where = gcode.position(self._bridge.run(moves, 120.0))
-            if where is None or max(abs(where[0] - x), abs(where[1] - y)) > BEDCAM_Y_TOLERANCE or abs(where[2] - z) > 0.5:
-                raise ValueError("the head did not reach the bed camera's park pose X%.1f Y%.1f Z%.1f (M114: %s)"
-                                 % (x, y, z, where))
-            jpeg = self._bedcam_fetch(config)
-            after = gcode.position(self._bridge.run([], 15.0))
-            if after is None or abs(after[1] - where[1]) > BEDCAM_Y_TOLERANCE:
-                raise ValueError("the bed moved during the bed camera photo (M114: %s)" % (after,))
-            self._bridge.run(["G0 X%.1f Y%.1f F4000" % (start[0], start[1])], 120.0)
+            with self._moving_head("the bed camera's photo"):
+                moves = ["M5", "G90", "G0 Z%.1f F1500" % travel]
+                if a > 0 and y - a >= lo[1]:
+                    moves.append("G0 X%.1f Y%.1f F4000" % (x, y - a))
+                moves.append("G0 X%.1f Y%.1f F4000" % (x, y))
+                if z < travel:
+                    moves.append("G0 Z%.1f F1500" % z)
+                where = gcode.position(self._bridge.run(moves, 120.0))
+                if where is None or max(abs(where[0] - x), abs(where[1] - y)) > BEDCAM_Y_TOLERANCE or abs(where[2] - z) > 0.5:
+                    raise ValueError("the head did not reach the bed camera's park pose X%.1f Y%.1f Z%.1f (M114: %s)"
+                                     % (x, y, z, where))
+                self._moving_check()
+                jpeg = self._bedcam_fetch(config)
+                after = gcode.position(self._bridge.run([], 15.0))
+                if after is None or abs(after[1] - where[1]) > BEDCAM_Y_TOLERANCE:
+                    raise ValueError("the bed moved during the bed camera photo (M114: %s)" % (after,))
+                self._moving_check()                         # stopped: the head stays where it is
+                self._bridge.run(["G0 X%.1f Y%.1f F4000" % (start[0], start[1])], 120.0)
         finally:
             if self._grbl is not None:
                 self._grbl.lock_release()
@@ -2797,6 +2939,7 @@ class LaserHeightProbePlugin(
             bed_model = self._bedcam_refusals(config) if config["closeup_fresh_overview"] else self._bedcam_model()
             if bed_model is None:
                 raise ValueError("calibrate the bed camera first (bedcam_calibrate), or set closeup_base to headcam")
+        self._door_shut("the close-up")
         if self._closeup_settle(config, ctx):
             plan = closeup_plan.plan(box, h, standoff, ctx, model)
         url = config["headcam_url"]
@@ -3472,6 +3615,7 @@ class LaserHeightProbePlugin(
         lowest = min(p["z"] for p in poses)
         if lowest - ctx["hood_touch_z"] < ctx["min_clearance"]:
             raise ValueError("the 10W's hood would come within %.1f mm of the bed" % (lowest - ctx["hood_touch_z"]))
+        self._door_shut("the calibration photos")
         self._closeup_settle(config, ctx)
         session = time.strftime("%Y%m%d-%H%M%S")
         url = config["headcam_url"]
@@ -3643,6 +3787,7 @@ class LaserHeightProbePlugin(
         if (data or {}).get("clear") is not True:
             raise ValueError("the head crosses the bed at Z%.0f: say the bed is clear (clear: true), with nothing "
                              "on it more than %d mm high" % (args["z"], clear_height))
+        self._door_shut("the marker search")
         self._closeup_settle(config, ctx)
         session = time.strftime("%Y%m%d-%H%M%S")
         url, mesh = config["headcam_url"], self._mesh_loaded()
@@ -4280,9 +4425,10 @@ class LaserHeightProbePlugin(
                     break
                 time.sleep(0.1)
         if laser:
-            door = gcode.enclosure_door(self._bridge.run(["M1010"], 30.0))
-            if door is not None:
-                self._door = (time.time(), door)
+            try:
+                self._door_read()                          # the door, or that there is none (no enclosure)
+            except ValueError as exception:
+                self._logger.info("%s", exception)
         modules = config_module.parse_modules(self._settings.get(["laser_modules"]))
         module = config_module.module_for_toolhead(modules, head)
         if module and module != self._settings.get(["selected_module"]):
@@ -4419,10 +4565,12 @@ class LaserHeightProbePlugin(
             closeup = dict(status="skipped", message="Rotary job: close-ups are for flat work only.")
         elif self._burns_no_camera(job):
             closeup = dict(status="skipped", message="No camera on the %s, so no close-up." % self._burns_no_camera(job))
-        elif not self._door or self._door[1] != "closed":
+        elif self._door_now() != "closed":
             # the head moves by itself: never while the door may be open for someone reaching in
+            # (nor on an old reading: asked again, nor with no enclosure to say it is shut)
             closeup = dict(status="skipped", message="The enclosure door is %s, so no automatic close-up (the head would "
-                                                     "move by itself)." % ("open" if self._door else "not known to be shut"))
+                                                     "move by itself)." % ("open" if self._door_known() == "open"
+                                                                           else "not known to be shut"))
         else:
             closeup = None
         entry = self._burns().add(dict(entry, closeup=closeup or dict(status="starting", message="Starting the close-up."),
@@ -4608,7 +4756,8 @@ class LaserHeightProbePlugin(
             phase=job.phase if running else None,
             progress=self._progress if running else None,
             purifier=self._air.status() if self._air is not None else None,
-            door=dict(state=self._door[1], time=self._door[0]) if self._door else None,
+            door=dict(state=self._door[1], time=self._door[0],
+                      age_s=int(max(0.0, time.time() - self._door[0]))) if self._door else None,
             swap=self._swap_status(),
             homed_head=getattr(self, "_homed_head", None),
             flat_focus=self._flat_focus_status(),

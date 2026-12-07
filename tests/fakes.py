@@ -41,6 +41,7 @@ class FakeSnapmaker(object):
         self.rotary = True              # rotary module online: M114 reports B
         self.security, self.roll = 0x4, -86   # the 10W's safety report: parked in the bay
         self.crosshair = (21.5, -11.0)        # the 2W IR's stored crosshair offset (M2002 T8)
+        self.door = None                      # the enclosure's door, "open" or "closed"; None: no enclosure fitted
         self.z = 200.0
         self.relative = False
         self.soft_endstops = True
@@ -109,6 +110,11 @@ class FakeSnapmaker(object):
             replies += ["Get security status", "Laser security state: 0x%x" % self.security,
                         "Laser temp: 24, imu temp: 28, roll: %d, pitch: 2, pwm_pin_pulldown_state_: 0, "
                         "pwm_pin_pullup_state_: 1" % self.roll, "close Laser control"]
+        elif code == "M1010" and len(words) == 1:
+            # the enclosure's report (a bare M1010): the door line only when an enclosure is fitted
+            replies.append("Enclosure online: %s" % ("On" if self.door else "Off"))
+            if self.door:
+                replies.append("Enclosure door: %s" % self.door.capitalize())
         elif code == "M1006":
             replies.append("echo:Tool Head: %s" % self.toolhead)
             if "LASER" in self.toolhead:

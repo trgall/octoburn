@@ -152,7 +152,8 @@ def plugin_with_bridge(module, tmp_path, focus=22.2, head="10W", **settings):
     """The close-up rig (bed Z13.6, 10W focus offset 8.6: the bed's focus is Z22.2) with a real
     bridge in flat mode at focus."""
     p, rig_, screen = ready(module, tmp_path, **settings)
-    p._door = (0.0, "closed")                                # the auto close-up needs the door shut
+    p._door = (0.0, "closed")                                # the auto close-up needs the door shut:
+    rig_.machine.door = "closed"                             # heard of long ago, so it is asked for again
     clock, bridge, session, tracker = flat(focus=focus, module=head)
     p._grbl = bridge
     p._burn_tracker = tracker
@@ -297,6 +298,8 @@ def test_no_automatic_close_up_with_the_door_open_or_unknown_and_an_opening_door
     for door, needle in (((0.0, "open"), "door is open"), (None, "not known to be shut")):
         p, rig_, screen, clock, bridge, session = plugin_with_bridge(module, tmp_path)
         p._door = door
+        if door is None:
+            rig_.machine.door = None                         # no enclosure: nothing says the door is shut
         calls = fake_closeup(p)
         feed(session, bridge, clock, JOB)
         entry = settle(clock, bridge, p._burns_step)
