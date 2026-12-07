@@ -7,7 +7,7 @@ name = "OctoPrint-LaserHeightProbe"
 version = "0.1.0"
 description = "OctoBurn: OctoPrint as the control room for the Snapmaker 2.0 lasers. Focus by probe and red dot, height maps, rotary measuring, a LightBurn close-up camera and safety interlocks."
 readme = "README.md"
-requires-python = ">=3.7,<4"
+requires-python = ">=3.10,<4"
 license = { text = "MIT" }
 authors = [{ name = "Chris Nesbitt-Smith", email = "chris@cns.me.uk" }]
 keywords = ["octoprint", "plugin", "laser", "focus", "probe", "bltouch", "snapmaker", "lightburn"]
