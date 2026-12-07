@@ -191,6 +191,14 @@
 .lhp-details > summary { cursor: pointer; font-weight: 600; font-size: 14px; outline: none; }
 .lhp-details > summary .muted { font-weight: normal; font-size: 12px; margin-left: 4px; }
 .lhp-details[open] > summary { margin-bottom: 10px; }
+/* a camera calibration that is solved but not in use yet */
+.lhp-calib-new { border-left: 3px solid rgba(58, 135, 173, 0.6); padding: 2px 0 2px 10px; margin: 0 0 10px; }
+.lhp-calib-result { width: auto; margin-bottom: 6px; }
+.lhp-calib-result th { white-space: nowrap; font-weight: 600; }
+.lhp-calib-new details { margin-bottom: 8px; }
+.lhp-calib-new details > summary, .lhp-calib-options > summary { cursor: pointer; }
+.lhp-calib-options { margin: 4px 0; }
+.lhp-calib-options label.checkbox { font-size: 12px; line-height: 17px; margin-bottom: 2px; }
 
 /* rows of controls */
 .lhp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 8px; }
@@ -206,7 +214,9 @@
 }
 .lhp-preview.text-error { background: rgba(198, 40, 40, 0.07); border-left-color: rgba(198, 40, 40, 0.6); }
 .lhp-preview.text-warning { background: rgba(224, 160, 24, 0.08); border-left-color: rgba(224, 160, 24, 0.7); }
-.lhp-describe { font-family: Menlo, Consolas, monospace; font-size: 11px; opacity: 0.85; word-break: break-word; }
+.lhp-describe { font-size: 12px; line-height: 17px; opacity: 0.85; }
+/* a list as wide as its longest line, never wider than the card (input-xlarge cut the board names short) */
+.lhp select.lhp-select-wide { width: auto; max-width: 100%; }
 .lhp-arm-pending { animation: lhp-pulse-btn 0.8s ease-in-out infinite; }
 @keyframes lhp-pulse-btn { 50% { box-shadow: 0 0 0 4px rgba(198, 40, 40, 0.35); } }
 .lhp-status-line { margin: 2px 0 6px; }

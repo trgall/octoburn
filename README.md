@@ -911,13 +911,44 @@ a fresh overview, the photo, the moves and the compose on the OctoPrint host.
   LightBurn's Head photo macro the old photos sit on the new overview.
 
 **Calibrate** once, or after the camera or the module is knocked. Open **Calibrate the close-up
-camera** under the section. Print the board (A4 at 100 %), tape it flat in the middle of the bare
-bed, tick that the bed holds nothing else, **Photograph the board** (56 photos, about 25 min),
-**Solve the lens**. Take the board off, burn the four crosses (16 mm, LightBurn (60, 100),
-(200, 100), (60, 250), (200, 250)) on paper taped to the bed, **Photograph the crosses** (about
-7 min), **Tie to the beam**, and if both numbers are under about 0.3 mm, **Use this calibration**.
-Nothing changes until that last button. The same steps are API commands: `closeup_calib_capture`
-with `clear: true`, `closeup_calib_solve`, `closeup_calib_tie`, `closeup_calib_accept`.
+camera** under the section. Print the board from its PDF at 100 % (actual size, no "fit to
+page"): the card links the A4 board for A4 or Letter paper, the large board for Tabloid or A3,
+and the two Letter sheets one page each (`closeup_board.pdf`, for a logged-in user). Every page
+carries a line that must measure 100 mm with a ruler. Tape the board flat in the middle of the
+bare bed, tick that the bed holds nothing else, **Photograph the board** (56 photos, about
+25 min), **Solve the lens**. Under the button, **How the photos are solved** has three boxes
+(place every printed corner from the photos; also work out each corner's height, for a board that
+does not lie flat; measure the print's size and the bed's slope from the head's moves): they
+start the way that board is normally solved. Take the board off and burn the four crosses (16 mm
+across, centred at LightBurn (60, 100), (200, 100), (60, 250), (200, 250)) on paper taped to the
+bed: the card has them as an SVG to import into LightBurn (`closeup_crosses.svg`). Its blue
+outline is the bed and must lie on LightBurn's work area, with that layer's output switched off;
+OctoBurn never burns them itself. **Photograph the crosses** (about 7 min), **Line the camera up
+with the laser**. The card's title says which calibration is in use
+and whether a new one is waiting. The new one is shown as a short table (camera fit, your print's
+measured size, bed slope, camera to laser) with a verdict for each row and one for the whole;
+good is 0.3 mm or less for the held-back photos and for the crosses, and the full numbers are
+under **Details**. If the verdict is good, **Use this calibration**; **Discard this attempt**
+throws the new one away. Nothing changes until **Use this calibration**, which asks first, says
+what it replaces, and keeps the calibration it replaces (the last five, as
+`camera_model.replaced-<date>-<time>.json` beside `camera_model.json` in the plugin's data
+folder). **Go back to the previous calibration** puts the newest kept one back in use and keeps
+the one it replaces, so pressing it twice ends where it started. A calibration that is not lined
+up with the laser, or whose numbers no camera could have (a focal length or lens centre far
+outside the photo, or not a number), is refused.
+
+A calibration covers the head heights its board was photographed from, and a close-up outside
+them is refused. The **Stand-off** setting (how high the head goes above the work for a close-up,
+default 50 mm) must therefore be inside that range: a calibration from the large board or the two
+Letter sheets starts at Z80. The Camera pane shows the range beside its Stand-off field; when the
+setting is outside it, the pane and the calibration card say so and offer a button that sets it to
+the nearest height that works (nothing changes it without that button), and the refusal itself
+says what to set. The same steps are API commands:
+`closeup_calib_capture` with `clear: true`, `closeup_calib_solve`, `closeup_calib_tie`,
+`closeup_calib_accept`, `closeup_calib_discard`, `closeup_calib_restore`, and `closeup_standoff`
+with `value` for the Stand-off button.
+The photos keep which board they are of and the thickness you gave for it: **Solve the lens**
+uses those, also after the page is reloaded, unless you change the thickness or a box first.
 
 **The bed must not move** relative to the crosses the camera was tied to: on 2026-11-21 every
 cross read about 0.7 mm out in Y although each repeated within 0.04 mm and a G28 within
@@ -932,6 +963,19 @@ camera side (-X) of the beam, 40 mm to +X, 37 mm front and back, plus a margin
 since the printer connected, with a work offset, without the bed height and the 10W's focus
 offset, and when the hood would come within 10 mm of the stated height. LightBurn is locked out
 while the head moves; the head always ends at the travel height.
+
+### Sheet markers: lining a cut or a burn up with a print
+
+The **Sheet markers** card on the Camera pane finds printed registration markers (ArUco 4x4
+squares) on a flat sheet. Enter the markers' printed size and the paper's thickness (16 mm and
+0.1 mm unless you change them; the photo height, Z150, is the advanced field) and press **Find
+sheet markers**. It asks first and says how tall things on the bed may be: the head takes one
+photo from high up, then one over each marker, with the laser off (about a minute and a half for
+four markers). The card then shows each marker's centre in LightBurn millimetres and its measured
+side, and says in words whether the result is usable: a marker more than 2 % from the size you
+entered, or a sheet more than 0.3 mm from the layout it was compared with, is refused. **Download
+marker positions (JSON)** is the file a print-and-cut tool reads: every marker's four corners.
+The API commands are `markers_find` and `markers_last`.
 
 ### Recent burns: a close-up after every burn
 

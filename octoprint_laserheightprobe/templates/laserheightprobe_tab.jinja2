@@ -157,7 +157,7 @@
                 title="The whole job runs with every burn at power 0: watch it trace"><i class="fas fa-eye"></i> Dry run</button>
         <button class="btn" data-bind="click: function () { bridgeMode('off'); }, enable: canProbe() && bridge().mode" title="LightBurn can no longer move the head; the automatic mode waits until you pick a mode again"><i class="fas fa-stop"></i> Off</button>
       </div>
-      <p class="lhp-describe" data-bind="visible: bridge().mode, text: bridge().describe"></p>
+      <p class="lhp-describe" data-bind="visible: bridge().mode, text: bridgeDescribeText"></p>
       <p class="lhp-msg" data-bind="text: dotMessage, visible: dotMessage"></p>
       <p class="muted lhp-small">
         <i class="fas fa-shield-alt"></i> <span data-bind="text: obstaclesText"></span>
@@ -188,7 +188,7 @@
         <button class="btn" data-bind="click: function () { bridgeMode('rotary', {dry_run: true}); }, enable: canProbe() && printerReady() && !running()" title="Every burn goes out at power 0"><i class="fas fa-eye"></i> Dry run</button>
         <button class="btn" data-bind="click: function () { bridgeMode('off'); }, enable: canProbe() && bridge().mode" title="LightBurn can no longer move the head; the automatic mode waits until you pick a mode again"><i class="fas fa-stop"></i> Off</button>
       </div>
-      <p class="lhp-describe" data-bind="visible: bridge().mode, text: bridge().describe"></p>
+      <p class="lhp-describe" data-bind="visible: bridge().mode, text: bridgeDescribeText"></p>
     </div>
     <!-- /ko -->
 
@@ -294,7 +294,12 @@
       <div class="lhp-fields">
         <label>Height of the tallest thing under the dashed area <input type="number" step="0.1" min="0" class="input-mini" data-bind="value: closeupHeight"> mm</label>
         <label class="muted">Stand-off <input type="number" step="1" min="35" class="input-mini" data-bind="value: closeupStandoff"> mm</label>
+        <span class="muted lhp-small" data-bind="text: closeupStandoffHint"></span>
       </div>
+      <p class="text-warning lhp-small" data-bind="visible: closeupStandoffBad">
+        <span data-bind="text: closeupStandoffWarning"></span>
+        <button class="btn btn-mini" data-bind="click: closeupStandoffFix, enable: canProbe() && !running(), visible: closeupStandoffSuggest() !== null">Set Stand-off to <span data-bind="text: closeupStandoffSuggest"></span> mm</button>
+      </p>
       <p class="lhp-msg" data-bind="text: closeupMessage, visible: closeupMessage"></p>
     </div>
 
@@ -314,12 +319,32 @@
 
     <div class="lhp-card">
       <h5><i class="fas fa-qrcode"></i> Sheet markers</h5>
+      <p class="muted lhp-small">Finds the printed registration markers (small black squares with a pattern, ArUco 4x4) on a flat sheet,
+        so that a cut or a burn can be lined up with what is printed on it. The head takes one photo from high up to find them,
+        then one over each marker. The laser stays off.</p>
+      <div class="lhp-fields">
+        <label>Marker size <input type="number" step="0.1" min="1" max="200" class="input-mini" data-bind="value: markersSize, enable: !running()"> mm</label>
+        <label>Paper thickness <input type="number" step="0.05" min="0" max="10" class="input-mini" data-bind="value: markersPaper, enable: !running()"> mm</label>
+        <label class="muted" title="How high the head is for the photo over each marker: 110 to 200, normally 150. Higher leaves more room over things on the bed.">Advanced: photo height Z <input type="number" step="1" min="110" max="200" class="input-mini" data-bind="value: markersZ, enable: !running()"></label>
+      </div>
       <div class="lhp-actions">
         <button class="btn" data-bind="click: markersFind, enable: canProbe() && printerReady() && !running() && closeupInfo().model"
-                title="Printed ArUco markers (4x4, 16 mm) on a flat sheet: one photo from high up to find them, then one over each from Z150; their corners in LightBurn mm (laser off)"><i class="fas fa-search"></i> Find sheet markers</button>
-        <a class="btn" data-bind="attr: {href: markersSeenUrl}, visible: markersSeenUrl" download="seen.json"><i class="fas fa-download"></i> seen.json</a>
+                title="One photo from high up to find the markers, then one over each from the photo height; it asks first and says how tall things on the bed may be (laser off)"><i class="fas fa-search"></i> Find sheet markers</button>
+        <a class="btn" data-bind="attr: {href: markersSeenUrl, download: markersSeenName}, visible: markersSeenUrl"
+           title="Every marker's four corners in LightBurn millimetres: the file a print-and-cut tool reads"><i class="fas fa-download"></i> Download marker positions (JSON)</a>
       </div>
-      <p class="muted lhp-small" data-bind="text: markersText"></p>
+      <p class="lhp-small" data-bind="text: markersText, css: {'text-error': markersBad, muted: !markersBad()}"></p>
+      <table class="table table-condensed lhp-small lhp-calib-result" data-bind="visible: markersRows().length">
+        <thead>
+          <tr><th>Marker</th><th>Centre X (mm)</th><th>Centre Y (mm)</th><th>Side as measured (mm)</th>
+            <th data-bind="visible: markersHasFit">Off its place in the layout (mm)</th></tr>
+        </thead>
+        <tbody data-bind="foreach: markersRows">
+          <tr><td data-bind="text: id"></td><td data-bind="text: x"></td><td data-bind="text: y"></td><td data-bind="text: value"></td>
+            <td data-bind="text: detail, visible: $parent.markersHasFit"></td></tr>
+        </tbody>
+      </table>
+      <p class="muted lhp-small" data-bind="visible: markersRows().length">Positions are in LightBurn millimetres. A marker's side should measure the size you entered.</p>
       <p class="lhp-msg" data-bind="text: markersMessage, visible: markersMessage"></p>
     </div>
 
@@ -661,9 +686,11 @@
       <ol class="laserheightprobe-steps">
         <li>
           With the probe head in the bay, probe a flat reference spot.
-          X <input type="number" step="any" class="input-mini" data-bind="value: calibX">
-          Y <input type="number" step="any" class="input-mini" data-bind="value: calibY">
-          <button class="btn btn-small" data-bind="click: calibrateProbe, enable: canStart">Probe the reference spot</button>
+          <div class="lhp-fields">
+            <label>X <input type="number" step="any" class="input-mini" data-bind="value: calibX"></label>
+            <label>Y <input type="number" step="any" class="input-mini" data-bind="value: calibY"></label>
+            <button class="btn btn-small" data-bind="click: calibrateProbe, enable: canStart">Probe the reference spot</button>
+          </div>
           <div class="muted lhp-small">Tick the setup box on the Probe tab first; this also starts with a tap test. Or Probe here over the spot in the Control tab, then
             <button class="btn btn-mini" data-bind="click: useHereReference, enable: canProbe() && hereRows().length">Use the last Probe here result</button>
           </div>
@@ -703,40 +730,91 @@
 
     <!-- ko ifnot: rotaryOn -->
     <details class="lhp-card lhp-details laserheightprobe-calib" data-bind="visible: uiHasCamera">
-      <summary><i class="fas fa-camera"></i> Close-up camera and red dot <span class="muted" data-bind="text: closeupCalibText"></span></summary>
+      <summary><i class="fas fa-camera"></i> Close-up camera and red dot <span class="muted" data-bind="text: closeupCalibState"></span></summary>
+      <p class="lhp-small" data-bind="text: closeupCalibInUse"></p>
+      <p class="text-warning lhp-small" data-bind="visible: closeupStandoffBad">
+        <span data-bind="text: closeupStandoffWarning"></span>
+        <button class="btn btn-mini" data-bind="click: closeupStandoffFix, enable: canProbe() && !running(), visible: closeupStandoffSuggest() !== null">Set Stand-off to <span data-bind="text: closeupStandoffSuggest"></span> mm</button>
+      </p>
+      <!-- ko if: closeupCalibSummary -->
+      <div class="lhp-calib-new">
+        <p><strong>New calibration, not in use yet.</strong>
+          <span data-bind="text: closeupCalibSummary().verdict, css: {'text-success': closeupCalibSummary().tone === 'good', 'text-error': closeupCalibSummary().tone === 'redo'}"></span></p>
+        <table class="table table-condensed lhp-small lhp-calib-result">
+          <tbody data-bind="foreach: closeupCalibSummary().rows">
+            <tr>
+              <th scope="row" data-bind="text: label"></th>
+              <td data-bind="text: value"></td>
+              <td data-bind="text: status, css: {'text-success': tone === 'good', 'text-warning': tone === 'check' || tone === 'todo', 'text-error': tone === 'redo'}"></td>
+            </tr>
+          </tbody>
+        </table>
+        <ul class="lhp-small" data-bind="foreach: closeupCalibSummary().notes, visible: closeupCalibSummary().notes.length">
+          <li data-bind="text: $data"></li>
+        </ul>
+        <details class="lhp-small">
+          <summary>Details (the numbers behind this)</summary>
+          <p class="muted" data-bind="text: closeupCalibText"></p>
+        </details>
+        <button class="btn btn-small" data-bind="click: closeupCalibDiscard, enable: canProbe() && !running()">Discard this attempt</button>
+      </div>
+      <!-- /ko -->
       <p class="muted lhp-small">Only needed once, or after the camera or the module is knocked. Each step uses the newest photos; nothing is used until the last button.</p>
       <ol>
         <li>Board:
-          <select class="input-xlarge" data-bind="value: closeupCalibBoard, enable: !running()">
-            <option value="a4">A4: 13 x 18 squares of 15 mm (close-ups, Z40 to Z290)</option>
-            <option value="large">Large: 13 x 17 squares of 20 mm, 260 x 340 mm (Z80 to Z330)</option>
-            <option value="split">Two Letter sheets: 13 x 10 and 13 x 6 squares of 20 mm, side by side (Z80 to Z330)</option>
+          <select class="lhp-select-wide" data-bind="value: closeupCalibBoard, enable: !running()">
+            <option value="a4">A4 board, 195 x 270 mm (head Z40 to Z290)</option>
+            <option value="large">Large board, 260 x 340 mm (head Z80 to Z330)</option>
+            <option value="split">Two Letter sheets side by side (head Z80 to Z330)</option>
           </select>
-          <a href="plugin/laserheightprobe/closeup_board.png" target="_blank" data-bind="visible: closeupCalibBoard() === 'a4'">Print the board</a>
-          <a href="plugin/laserheightprobe/closeup_board.png?board=large" target="_blank" data-bind="visible: closeupCalibBoard() === 'large'">Print the board</a>
-          <span data-bind="visible: closeupCalibBoard() === 'split'">Print
-            <a href="plugin/laserheightprobe/closeup_board.png?board=split&amp;sheet=a" target="_blank">sheet A</a> and
-            <a href="plugin/laserheightprobe/closeup_board.png?board=split&amp;sheet=b" target="_blank">sheet B</a>
-            (or their two PDFs) on Letter card, landscape, 600 dpi; cut sheet B's page to 144 mm so the pair fits the bed,</span>
-          <span data-bind="visible: closeupCalibBoard() === 'a4'">on A4</span><span data-bind="visible: closeupCalibBoard() === 'large'">on Tabloid (11 x 17 in), 600 dpi,</span>
-          at 100 % (no scaling) and tape it flat in the middle of the bare bed. It need not print true to size: the head's own moves measure it.
+          <span data-bind="visible: closeupCalibBoard() === 'a4'">Print it from its PDF, for
+            <a href="plugin/laserheightprobe/closeup_board.pdf" target="_blank">A4 paper</a> or for
+            <a href="plugin/laserheightprobe/closeup_board.pdf?paper=letter" target="_blank">Letter paper</a>,</span>
+          <span data-bind="visible: closeupCalibBoard() === 'large'">Print it from its PDF, for
+            <a href="plugin/laserheightprobe/closeup_board.pdf?board=large" target="_blank">Tabloid (11 x 17 in) paper</a> or for
+            <a href="plugin/laserheightprobe/closeup_board.pdf?board=large&amp;paper=a3" target="_blank">A3 paper</a>
+            (it needs a printer that takes paper that big: with any other, pick the A4 board or the two Letter sheets),</span>
+          <span data-bind="visible: closeupCalibBoard() === 'split'">Print the PDFs of
+            <a href="plugin/laserheightprobe/closeup_board.pdf?board=split&amp;sheet=a" target="_blank">sheet A</a> and
+            <a href="plugin/laserheightprobe/closeup_board.pdf?board=split&amp;sheet=b" target="_blank">sheet B</a>
+            on Letter card, landscape, and cut sheet B along its dashed line so the pair fits the bed; print</span>
+          at 100 % (actual size, no "fit to page"): each page has a line that must measure 100 mm with a ruler.
+          Tape it flat in the middle of the bare bed. A print a little off true size is fine: the head's own moves measure it.
           <span data-bind="visible: closeupCalibBoard() === 'split'">Lay the two sheets next to each other, long edges together, not overlapping,
             the pair in the middle of the bed. How exactly they lie to each other does not matter: each sheet is measured on its own.</span>
+          <span data-bind="visible: closeupCalibLarge">This board is photographed from Z80 up, so close-ups afterwards need a Stand-off of 80 mm or more
+            (the default is 50): the page offers to change that setting once the calibration is in use.</span>
           Its thickness: <input type="number" class="input-mini" step="0.05" min="0" max="10" data-bind="value: closeupCalibPaper, enable: !running()"> mm (paper 0.1).</li>
         <li><label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibClear">
           The bed holds nothing but the board (or the crosses' paper): the head goes down to
           <span data-bind="text: closeupCalibLarge() ? 'Z80 for the large board or the two sheets' : 'Z40'"></span>.</label>
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('board'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the board (<span data-bind="text: closeupCalibLarge() ? '63 photos, about 10 min' : 'about 25 min'"></span>)</button>
           <button class="btn btn-small" data-bind="click: closeupCalibSolve, enable: canProbe() && !running() && closeupCalibInfo().board">Solve the lens</button>
-          <label class="checkbox inline"><input type="checkbox" data-bind="checked: closeupCalibRefine, enable: !running()"> uneven or rippled print (place every corner, and its height, from the photos)</label></li>
-        <li>Take the board off. Burn the four alignment crosses (16 mm, at LightBurn (60, 100), (200, 100), (60, 250), (200, 250)) on
-          fresh paper, and photograph them before anything moves:
+          <div class="muted lhp-small" data-bind="text: closeupCalibPhotosText"></div>
+          <details class="lhp-small lhp-calib-options">
+            <summary>How the photos are solved (the boxes start the way this board is normally solved)</summary>
+            <label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibRefine, enable: !running()">
+              The print looks uneven or stretched: work out where every printed corner really is from the photos (slower, more careful fit)</label>
+            <label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibHeights, enable: !running() && closeupCalibRefine()">
+              The board does not lie flat: also work out how high each corner stands (only with the box above; thin paper that ripples needs it, card does not)</label>
+            <label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibRuler, enable: !running()">
+              Measure the print's real size and the bed's slope from the head's own moves (normally on; off takes the print as exactly true size and the bed as level)</label>
+          </details></li>
+        <li>Take the board off and tape fresh paper flat on the bed. Burn the four alignment crosses from LightBurn:
+          <a href="plugin/laserheightprobe/closeup_crosses.svg" download="octoburn-crosses.svg"><i class="fas fa-download"></i> download the crosses (SVG)</a>
+          and import the file. Its blue outline is the bed (320 x 350 mm): it must lie exactly on LightBurn's work area, and its layer's
+          output must be switched off so that only the crosses burn. Each cross is 16 mm across; their centres are at LightBurn
+          (60, 100), (200, 100), (60, 250) and (200, 250): check one before you burn. Burn them as thin lines, just dark enough to see.
+          OctoBurn never burns them for you. Then photograph them before anything moves:
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('cross'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the crosses (about 7 min)</button>
-          <button class="btn btn-small" data-bind="click: closeupCalibTie, enable: canProbe() && !running() && closeupCalibInfo().cross && closeupCalibInfo().candidate">Tie to the beam</button></li>
+          <button class="btn btn-small" data-bind="click: closeupCalibTie, enable: canProbe() && !running() && closeupCalibInfo().cross && closeupCalibInfo().candidate">Line the camera up with the laser</button></li>
         <li>For the red dot: draw a box on flat paper on the Camera tab with nothing tall to its right (the dot's light comes in from
           the right), tick the box above, then
           <button class="btn btn-small" data-bind="click: dotCalibrate, enable: canProbe() && printerReady() && !running() && closeupBox() && closeupCalibClear() && !dotBusy()">Calibrate the red dot there (about 3 min)</button></li>
-        <li><button class="btn btn-small btn-primary" data-bind="click: closeupCalibAccept, enable: canProbe() && !running() && closeupCalibReady()">Use this calibration</button></li>
+        <li><button class="btn btn-small btn-primary" data-bind="click: closeupCalibAccept, enable: canProbe() && !running() && closeupCalibReady()">Use this calibration</button>
+          It asks first, and keeps the calibration it replaces (the last five are kept).
+          <div><button class="btn btn-small" data-bind="click: closeupCalibRestore, enable: canProbe() && !running() && closeupCalibInfo().previous">Go back to the previous calibration</button>
+            <span class="muted lhp-small" data-bind="text: closeupCalibPreviousText"></span></div></li>
       </ol>
       <p data-bind="text: closeupCalibMessage, visible: closeupCalibMessage"></p>
     </details>

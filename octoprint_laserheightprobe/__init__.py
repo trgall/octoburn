@@ -87,6 +87,10 @@ AIR_STATS_FILE = "purifier_stats.json"   # the purifier fan's running time, kept
 AIR_FILTER_EVERY_S = 600.0              # how often the filter's life is read (only while idle)
 CALIB_PAPER_H = 0.1          # mm: a calibration board printed on paper
 CALIB_PAPER_MAX = 10.0       # card or foam board; nothing thicker lies flat enough
+# The camera calibrations that were in use before, kept beside the one in use under the time each
+# was replaced (camera_model.replaced-20261207-153012.json), the newest few.
+CAMERA_MODEL_KEPT = re.compile(r"^camera_model\.replaced-(\d{8}-\d{6})\.json$")
+CAMERA_MODELS_KEPT = 5
 DOT_MODEL_FILE = "dot_model.json"       # the red autofocus dot's calibration (redot.py)
 DOT_Z_HIGH = 170.0                      # the first red-dot reading: high enough for 60 mm objects
 DOT_STANDOFF = 100.0                    # the second: this far above the first reading's surface
@@ -312,6 +316,9 @@ class LaserHeightProbePlugin(
         "closeup_calib_mark": "PROBE",
         "closeup_calib_tie": "PROBE",
         "closeup_calib_accept": "PROBE",
+        "closeup_calib_discard": "PROBE",
+        "closeup_calib_restore": "PROBE",
+        "closeup_standoff": "PROBE",
         "markers_find": "PROBE",
         "markers_last": "VIEW",
         "bedcam_calibrate": "PROBE",
@@ -782,7 +789,7 @@ class LaserHeightProbePlugin(
         config, model, ctx = self._closeup_setup()
         dm = self._dot_model()
         if dm is None:
-            raise ValueError("calibrate the red dot first (dot_calibrate over flat paper)")
+            raise ValueError("calibrate the red dot first: Calibrate tab, Close-up camera and red dot, step 4")
         lb = (float(data["x"]), float(data["y"]))
         o = ctx["o"]
         target = (lb[0] + o[0], lb[1] + o[1])
@@ -830,7 +837,8 @@ class LaserHeightProbePlugin(
             raise ValueError("there is no complete rotary measurement to check against")
         dm = self._dot_model()
         if dm is None:
-            raise ValueError("calibrate the red dot first (dot_calibrate over flat paper, rotary off)")
+            raise ValueError("calibrate the red dot first, with the rotary off: Calibrate tab, Close-up camera and red "
+                             "dot, step 4")
         from . import rotary_gcode
         module = ctx["module"]
         surface = rotary_gcode.Surface(self._rotary, module.get("focus_offset"))
@@ -1308,7 +1316,7 @@ class LaserHeightProbePlugin(
         config, model, ctx = self._closeup_setup()
         dm = self._dot_model()
         if dm is None:
-            raise ValueError("calibrate the red dot first (dot_calibrate over flat paper)")
+            raise ValueError("calibrate the red dot first: Calibrate tab, Close-up camera and red dot, step 4")
         old = self._map or {}
         base = old.get("base") or {}
         if not base or base.get("machine_x") is None:
@@ -2462,8 +2470,9 @@ class LaserHeightProbePlugin(
 
     # -- close-up camera ------------------------------------------------------
 
-    def _save_json(self, name, data):
-        """A JSON file in the data folder (folders made as needed), written whole (.part then replace), best effort."""
+    def _save_json(self, name, data, must=False):
+        """A JSON file in the data folder (folders made as needed), written whole (.part then
+        replace). Best effort, unless must: then a file that could not be written is a ValueError."""
         path = os.path.join(self.get_plugin_data_folder(), name)
         try:
             folder = os.path.dirname(path)
@@ -2472,8 +2481,10 @@ class LaserHeightProbePlugin(
             with open(path + ".part", "w") as handle:
                 json.dump(data, handle, indent=1)
             os.replace(path + ".part", path)
-        except Exception:                                    # noqa: BLE001
+        except Exception as exception:                       # noqa: BLE001
             self._logger.exception("could not write %s", path)
+            if must:
+                raise ValueError("could not write %s (%s)" % (os.path.basename(path), exception))
 
     def _write_bytes(self, name, data):
         """A file in the data folder, best effort: a reader holding it open on Windows makes the
@@ -2499,6 +2510,13 @@ class LaserHeightProbePlugin(
             if data:
                 self._camera_model = camera_model.CameraModel.from_dict(data)
         return self._camera_model
+
+    def _closeup_model_since(self):
+        """When the calibration in use was put in use: its file's time (None if that cannot be read)."""
+        try:
+            return os.path.getmtime(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, CAMERA_MODEL_FILE))
+        except OSError:
+            return None
 
     def _overview_pose(self):
         if self._headcam_pose is None:
@@ -2543,11 +2561,35 @@ class LaserHeightProbePlugin(
         return dict(
             available=bool(libs.get("numpy") and libs.get("cv2")), versions=libs, dpm=dpm,
             model=None if model is None else dict(created=model.created, z_range=list(model.z_range or []),
-                                                  residuals=model.residuals, t=list(model.t)),
+                                                  residuals=model.residuals, t=list(model.t),
+                                                  since=self._closeup_model_since()),
             last=self._closeup_last, request=self._closeup_request, calib=self._calib_status(),
+            standoff=self._standoff_status(model),
             markers=self._markers_status(),
             base=str(self._config().get("closeup_base") or "headcam"),
             bedcam=self._bedcam_summary(self._bedcam_model()))
+
+    def _standoff_status(self, model):
+        """The Stand-off setting against the calibration in use, for flat work
+        (closeup_plan.standoff_check): what the tab shows beside the field, and what it offers
+        to change the setting to. None with no calibration, or a setting that is not a number."""
+        if model is None:
+            return None
+        try:
+            value = float(self._settings.get(["closeup_standoff"]))
+            bed = self._settings.get(["flat_bed_z"])
+            d_bed = float(bed) - model.bed_ref if (bed is not None and model.bed_ref is not None) else 0.0
+        except (TypeError, ValueError):
+            return None
+        return closeup_plan.standoff_check(value, model.z_range, d_bed, config_module.RANGES["closeup_standoff"])
+
+    def _api_closeup_standoff(self, data):
+        """Save the Stand-off setting from the tab (value, mm): the button the tab offers when the
+        setting is outside what the calibration in use covers. Nothing moves."""
+        value = config_module.number("closeup_standoff", (data or {}).get("value"))
+        self._store(dict(closeup_standoff=value))
+        self._log_line("Close-up Stand-off set to %g mm." % value)
+        return dict(ok=True, value=value, standoff=self._standoff_status(self._closeup_model()))
 
     def _closeup_setup(self, need_model=True, own_lock=False, allow_rotary=False):
         """Everything a close-up needs, checked in order. Moves nothing: a job calls
@@ -3032,6 +3074,55 @@ class LaserHeightProbePlugin(
         return flask.Response(cvio.board_page(sheets[names.index(which)], name="Sheet %s. " % which.upper()),
                               mimetype="image/png")
 
+    # The paper a one-sheet board's PDF can be asked for on (portrait, mm): ?paper=letter
+    BOARD_PAPERS = dict(a4=(210.0, 297.0), letter=(215.9, 279.4), tabloid=(279.4, 431.8), a3=(297.0, 420.0))
+
+    @octoprint.plugin.BlueprintPlugin.route("/closeup_board.pdf", methods=["GET"])
+    def closeup_board_pdf(self):
+        """The calibration board as a true-size page to print (cvio.board_pdf): ?board=a4 (the
+        default), large or split, with &sheet=a or b for split (sheet B's page is cut to
+        144.1 mm after printing: its dashed line), and for a one-sheet board &paper=a4, letter,
+        tabloid or a3 instead of its own paper. Needs the VIEW permission."""
+        from . import calib_solve, cvio
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
+        name = (flask.request.args.get("board") or "a4").lower()
+        if name not in calib_solve.BOARDS:
+            return flask.abort(404)
+        sheets = calib_solve.sheets_of(calib_solve.BOARDS[name])
+        spec, label, page, keep = sheets[0], "", None, None
+        if len(sheets) > 1:
+            names = [calib_solve.sheet_name(k).lower() for k in range(len(sheets))]
+            which = (flask.request.args.get("sheet") or "").lower()
+            if which not in names:
+                return flask.make_response("This board is %d sheets, each printed on its own page: ask for sheet=%s."
+                                           % (len(sheets), " or sheet=".join(names)), 400)
+            spec, label, page = sheets[names.index(which)], "Sheet %s" % which.upper(), sheets[0]["page"]
+            keep = spec["page"][1] if spec["page"][1] < page[1] - 0.05 else None    # printed whole, then cut
+            name = "%s-%s" % (name, which)
+        elif flask.request.args.get("paper"):
+            paper = flask.request.args.get("paper").lower()
+            if paper not in self.BOARD_PAPERS:
+                return flask.make_response("paper must be one of: %s." % ", ".join(sorted(self.BOARD_PAPERS)), 400)
+            page, name = self.BOARD_PAPERS[paper], "%s-on-%s" % (name, paper)
+        try:
+            pdf = cvio.board_pdf(spec, name=label, page_mm=page, keep_mm=keep)
+        except CloseupError as exception:                    # it does not fit that paper, or no OpenCV here
+            text = str(exception)
+            return flask.make_response(text[:1].upper() + text[1:] + ".", 400)
+        return flask.Response(pdf, mimetype="application/pdf",
+                              headers={"Content-Disposition": "inline; filename=octoburn-board-%s.pdf" % name})
+
+    @octoprint.plugin.BlueprintPlugin.route("/closeup_crosses.svg", methods=["GET"])
+    def closeup_crosses(self):
+        """The four alignment crosses, where the cross photos expect them (CROSSES_LB), as a file
+        to import into LightBurn and burn from there (closeup_plan.crosses_svg). The plugin never
+        burns them. Needs the VIEW permission."""
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
+        return flask.Response(closeup_plan.crosses_svg(self.CROSSES_LB), mimetype="image/svg+xml",
+                              headers={"Content-Disposition": "attachment; filename=octoburn-crosses.svg"})
+
     @octoprint.plugin.BlueprintPlugin.route("/closeup_calib/<session>/<int:n>.jpg", methods=["GET"])
     def closeup_calib_photo(self, session, n):
         path = self._calib_path(session, "%03d.jpg" % n)
@@ -3075,12 +3166,126 @@ class LaserHeightProbePlugin(
                 break
         return found
 
+    def _calib_photos(self, session):
+        """What the tab shows of the newest board photos, and fills its form from after a reload:
+        which board they are of, the thickness given for it, when they were taken, and how that
+        board is solved unless asked otherwise. None with no board photos."""
+        from . import calib_solve
+        info = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "poses.json")) if session else None
+        if not info:
+            return None
+        board = info.get("board") or "a4"
+        try:
+            taken = time.mktime(time.strptime(session, "%Y%m%d-%H%M%S"))
+        except ValueError:
+            taken = None
+        return dict(session=session, board=board, paper_h=info.get("paper_h", 0.0), time=taken,
+                    photos=len(info.get("poses") or []), defaults=calib_solve.solve_defaults(board))
+
+    def _calib_candidate(self):
+        """The candidate for the tab: the kept reports of its steps, where it puts the camera,
+        the head heights it covers, and what all that comes to in plain words (summary)."""
+        from . import calib_solve
+        candidate = self._read_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate.json"))
+        if not candidate:
+            return None
+        reports = self._read_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate_report.json")) or {}
+        z_range = candidate.get("z_range")
+        try:
+            summary = calib_solve.summary(reports.get("board"), reports.get("cross"), z_range)
+        except Exception:                                    # noqa: BLE001 - a report from another version: the
+            self._logger.exception("the candidate calibration's report could not be put in words")   # status still answers
+            summary = None
+        # crosses photographed before the board: lined up with the laser as it was then
+        sessions = [(reports.get(stage) or {}).get("session") for stage in ("board", "cross")]
+        older = bool(sessions[0] and sessions[1] and sessions[1] < sessions[0])
+        if older and summary:
+            summary["notes"].append("The crosses were photographed before the board. If the camera or the laser "
+                                    "module was moved in between, photograph fresh crosses and line the camera up "
+                                    "again.")
+        return dict(reports, t=candidate.get("t"), z_range=z_range, summary=summary, crosses_older=older)
+
     def _calib_status(self):
         found = self._calib_sessions()
-        candidate = self._read_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate.json"))
-        reports = self._read_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate_report.json")) or {}
-        return dict(board=found.get("board"), cross=found.get("cross"),
-                    candidate=dict(reports, t=candidate.get("t")) if candidate else None)
+        return dict(board=found.get("board"), cross=found.get("cross"), photos=self._calib_photos(found.get("board")),
+                    candidate=self._calib_candidate(), previous=self._model_previous())
+
+    # -- the calibrations that were in use before ------------------------------------------------
+    def _models_kept(self):
+        """The kept earlier calibrations' file names, newest first."""
+        try:
+            names = os.listdir(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR))
+        except OSError:
+            return []
+        return sorted((n for n in names if CAMERA_MODEL_KEPT.match(n)), reverse=True)
+
+    def _model_previous(self):
+        """The calibration "Go back to the previous calibration" would bring back, for the tab:
+        when it was made and replaced, the head heights it covers, where it puts the camera.
+        None when none is kept."""
+        kept = self._models_kept()
+        data = self._read_json(os.path.join(CLOSEUP_DIR, kept[0])) if kept else None
+        if not isinstance(data, dict):
+            return None
+        replaced = time.mktime(time.strptime(CAMERA_MODEL_KEPT.match(kept[0]).group(1), "%Y%m%d-%H%M%S"))
+        return dict(name=kept[0], replaced=replaced, created=data.get("created"), z_range=data.get("z_range"),
+                    t=data.get("t"), kept=len(kept))
+
+    def _model_keep(self):
+        """Keep a copy of the calibration in use before it is replaced, and only the newest
+        CAMERA_MODELS_KEPT copies. Returns the copy's name, None with no calibration in use.
+        ValueError if the copy cannot be written: the caller then replaces nothing."""
+        folder = os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR)
+        current = os.path.join(folder, CAMERA_MODEL_FILE)
+        if not os.path.exists(current):
+            return None
+        when, kept = time.time(), self._models_kept()
+        if kept:                                             # two in one second: the names stay in order
+            newest = time.mktime(time.strptime(CAMERA_MODEL_KEPT.match(kept[0]).group(1), "%Y%m%d-%H%M%S"))
+            when = max(when, newest + 1.0)
+        name = "camera_model.replaced-%s.json" % time.strftime("%Y%m%d-%H%M%S", time.localtime(when))
+        try:
+            with open(current, "rb") as handle:
+                content = handle.read()
+            with open(os.path.join(folder, name + ".part"), "wb") as handle:
+                handle.write(content)
+            os.replace(os.path.join(folder, name + ".part"), os.path.join(folder, name))
+        except OSError as exception:
+            raise ValueError("could not keep a copy of the calibration in use (%s): nothing was changed" % exception)
+        for old in self._models_kept()[CAMERA_MODELS_KEPT:]:
+            try:
+                os.remove(os.path.join(folder, old))
+            except OSError:
+                pass
+        return name
+
+    def _api_closeup_calib_restore(self, data):
+        """Go back to the calibration that was in use before: the newest kept copy becomes the
+        one in use, and the one it replaces is kept in its turn (so doing this twice ends where
+        it started). A waiting candidate is left alone."""
+        kept = self._models_kept()
+        if not kept:
+            raise ValueError("there is no earlier calibration to go back to")
+        back = self._read_json(os.path.join(CLOSEUP_DIR, kept[0]))
+        try:
+            model = camera_model.CameraModel.from_dict(back)
+            wrong = model.problems()
+        except Exception as exception:                       # noqa: BLE001 - whatever is wrong with the file
+            wrong = [str(exception)]
+        if wrong:
+            raise ValueError("the kept calibration %s cannot be used (%s): nothing was changed" % (kept[0], "; ".join(wrong)))
+        replaced = self._model_keep()
+        self._save_json(os.path.join(CLOSEUP_DIR, CAMERA_MODEL_FILE), back, must=True)
+        try:
+            os.remove(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, kept[0]))
+        except OSError:
+            pass
+        self._camera_model = model
+        self._closeup_base = None
+        self._log_line("Close-up camera: back to the calibration made %s (the one it replaces is kept%s)."
+                       % (time.strftime("%Y-%m-%d %H:%M", time.localtime(model.created)),
+                          " as %s" % replaced if replaced else ""))
+        return dict(ok=True, model=model.to_dict(), restored=kept[0], kept=replaced)
 
     def _calib_report(self, stage, report):
         name = os.path.join(CLOSEUP_DIR, "camera_model_candidate_report.json")
@@ -3088,6 +3293,11 @@ class LaserHeightProbePlugin(
         keep = dict((k, v) for k, v in report.items() if isinstance(v, (int, float, str, type(None))))
         if report.get("sheets"):
             keep["sheets"] = report["sheets"]                # each sheet's size and place
+        if report.get("options"):
+            keep["options"] = report["options"]              # how it was solved, for the tab's boxes
+        if stage == "board":
+            keep["heights"] = report.get("heights")          # how well it holds at each head height
+            keep["warnings"] = report.get("warnings")
         if report.get("flatness"):
             keep["flatness"] = report["flatness"]            # the corners' heights, for the tab to show
         elif stage == "board" and "flatness" in report:
@@ -3116,8 +3326,8 @@ class LaserHeightProbePlugin(
             raise ValueError("board must be one of: %s" % ", ".join(sorted(calib_solve.BOARDS)))
         large = stage == "board" and name != "a4"
         if (data or {}).get("clear") is not True:
-            raise ValueError("say the bed is clear (clear: true): nothing taller than the calibration board or "
-                             "paper under the head, which goes down to Z%.0f"
+            raise ValueError("tick the box to confirm the bed is clear first (clear: true): it may hold only the "
+                             "calibration board or the crosses' paper, and the head goes down to Z%.0f"
                              % (calib_solve.BOARDS[name]["lowest_z"] if large else 40.0))
         paper_h = self._calib_paper((data or {}).get("paper_h", CALIB_PAPER_H))
         config, model, ctx = self._closeup_setup(need_model=False)
@@ -3321,7 +3531,7 @@ class LaserHeightProbePlugin(
         if seen is None:
             return flask.abort(404)
         return flask.Response(json.dumps(seen), mimetype="application/json",
-                              headers={"Content-Disposition": "attachment; filename=seen.json"})
+                              headers={"Content-Disposition": "attachment; filename=marker-positions-%s.json" % session})
 
     def _api_markers_find(self, data):
         """Find the printed ArUco markers on the bed (in the background): a high photo to locate
@@ -3412,12 +3622,18 @@ class LaserHeightProbePlugin(
             raise ValueError("no board photos in session %r" % session)
         guess = camera_model.CameraModel.from_dict(info["guess"])
         board = info.get("board") or "a4"
-        paper_h = self._calib_paper((data or {}).get("paper_h", info.get("paper_h", 0.0)))
-        refine = (data or {}).get("refine")
+        # what the request leaves out is the session's own: the thickness given when its photos
+        # were taken, and that board's way of solving (a page that was reloaded knows neither)
+        paper_h = (data or {}).get("paper_h")
+        paper_h = self._calib_paper(info.get("paper_h", 0.0) if paper_h in (None, "") else paper_h)
+        options = calib_solve.solve_defaults(board)
+        for key in options:
+            if isinstance((data or {}).get(key), bool):
+                options[key] = data[key]
         model, pose, report = calib_solve.solve_board(
-            obs, guess, board=board, paper_h=paper_h, refine=board != "a4" if refine is None else refine is True,
-            heights=(data or {}).get("heights", board != "split") is not False,
-            ruler_fit=False if (data or {}).get("ruler") is False else None)
+            obs, guess, board=board, paper_h=paper_h, refine=options["refine"], heights=options["heights"],
+            ruler_fit=None if options["ruler"] else False)
+        report["options"] = options
         tilt = report["bed"]["tilt"]             # kept in the model (bed_plane) by the solve
         model.bed_ref = info["flat_bed_z"]
         # the camera has not moved on the head since the calibration in use: its height says how
@@ -3430,8 +3646,8 @@ class LaserHeightProbePlugin(
             model.residuals["thickness"] = thick             # closeup_calib_accept looks here
             if thick["warn"]:
                 report["warnings"].append(thick["text"] + (
-                    ": correct the thickness and solve again (this calibration is not accepted as it is)"
-                    if thick["refuse"] else ""))
+                    ": measure the board, correct its thickness and press Solve the lens again (this calibration is "
+                    "not accepted as it is)" if thick["refuse"] else ""))
         report["warning"] = "; ".join(report["warnings"]) or None
         report["session"], report["board_name"] = session, board
         raw = self._map_raw()
@@ -3471,7 +3687,7 @@ class LaserHeightProbePlugin(
         for line in report["warnings"]:
             self._log_line("Calibration: %s." % line)
         self._calib_report("board", report)
-        return dict(report=report, model=model.to_dict())
+        return dict(report=report, model=model.to_dict(), summary=(self._calib_candidate() or {}).get("summary"))
 
     def _api_closeup_calib_mark(self, data):
         """Move one cross mark by hand (a click on the photo), refined to the cross."""
@@ -3517,30 +3733,58 @@ class LaserHeightProbePlugin(
         self._save_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate.json"), fit.to_dict())
         self._log_line("Close-up calibration stage B: camera at X%+.2f Y%+.2f from the beam, crosses %.3f mm RMS, "
                        "leave-one-out %.3f mm max." % (fit.t[0], fit.t[1], report["rms_mm"], report["loo_max_mm"] or -1))
+        report["session"] = session
         self._calib_report("cross", report)
-        return dict(report=report, model=fit.to_dict())
+        return dict(report=report, model=fit.to_dict(), summary=(self._calib_candidate() or {}).get("summary"))
 
-    def _api_closeup_calib_accept(self, data):
-        """Use the candidate camera model for close-ups. thickness_ok: true accepts one whose
-        board looked much thicker or thinner than its stated thickness (the camera was moved on
-        the head, so the calibration in use no longer says where it is)."""
-        model = self._read_candidate()
-        if model is None or not model.residuals or "stage_b" not in model.residuals:
-            raise ValueError("finish both calibration stages first (board, then crosses)")
-        thick = model.residuals.get("thickness") or {}
-        if thick.get("refuse") and (data or {}).get("thickness_ok") is not True:
-            raise ValueError("%s: correct the thickness field and solve again (thickness_ok: true accepts it as it "
-                             "is, for a camera that was moved on the head)" % thick["text"])
-        self._save_json(os.path.join(CLOSEUP_DIR, CAMERA_MODEL_FILE), model.to_dict())
-        self._camera_model = model
-        self._closeup_base = None
+    def _api_closeup_calib_discard(self, data):
+        """Throw the candidate away (the calibration in use, and the photos, stay as they are)."""
+        had = os.path.exists(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, "camera_model_candidate.json"))
+        self._calib_forget()                                 # whatever is in it: a damaged one can be thrown away too
+        if had:
+            self._log_line("Close-up calibration: the new attempt was discarded.")
+        return dict(ok=True, discarded=had)
+
+    def _calib_forget(self):
         for name in ("camera_model_candidate.json", "camera_model_candidate_report.json"):
             try:
                 os.remove(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, name))
             except OSError:
                 pass
-        self._log_line("Close-up camera model accepted.")
-        return dict(ok=True, model=model.to_dict())
+
+    def _api_closeup_calib_accept(self, data):
+        """Use the candidate camera model for close-ups. thickness_ok: true accepts one whose
+        board looked much thicker or thinner than its stated thickness (the camera was moved on
+        the head, so the calibration in use no longer says where it is). Refused for a candidate
+        that is not tied to the beam, or whose numbers no camera could have
+        (CameraModel.problems). The calibration it replaces is kept (_model_keep);
+        closeup_calib_restore brings it back."""
+        model = self._read_candidate()
+        if model is None:
+            raise ValueError("there is no new calibration to use: photograph the board and press Solve the lens first")
+        if not model.residuals or "stage_b" not in model.residuals:
+            raise ValueError("the new calibration is not lined up with the laser yet, so burns and close-ups would be "
+                             "placed with a guess: burn the crosses, photograph them and press Line the camera up "
+                             "with the laser first")
+        wrong = model.problems()
+        if wrong:
+            raise ValueError("this calibration cannot be right and was not put in use: %s. Photograph the board and "
+                             "solve again" % "; ".join(wrong))
+        thick = model.residuals.get("thickness") or {}
+        if thick.get("refuse") and (data or {}).get("thickness_ok") is not True:
+            raise ValueError("%s. Correct the thickness and press Solve the lens again. If the camera really was "
+                             "moved on the head, confirm that when asked (thickness_ok: true)"
+                             % (thick["text"][:1].upper() + thick["text"][1:]))
+        # the one in use is kept first, and the new one must be on disk before the candidate goes
+        kept = self._model_keep()
+        self._save_json(os.path.join(CLOSEUP_DIR, CAMERA_MODEL_FILE), model.to_dict(), must=True)
+        self._camera_model = model
+        self._closeup_base = None
+        self._calib_forget()
+        self._log_line("Close-up camera: the new calibration is in use%s."
+                       % (" (the one before is kept as %s)" % kept if kept else ""))
+        # the stand-off setting may now be outside what the camera covers: said, never changed here
+        return dict(ok=True, model=model.to_dict(), kept=kept, standoff=self._standoff_status(model))
 
     def is_blueprint_protected(self):
         return False                      # the blueprint is only the head photo (see above)

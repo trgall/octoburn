@@ -203,7 +203,7 @@ class Finder(object):
                                    % (i, self.poses[i]["off_mm"]))
         for i in self.missing:
             report["flags"].append("marker %d was not found in its close photo" % i)
-        report.update(session=self.session, time=time.time(), z=a["z"], paper_h=a["paper_h"],
+        report.update(session=self.session, time=time.time(), z=a["z"], paper_h=a["paper_h"], size=_keys(a["size"]),
                       dictionary=a["dictionary"], ids=[m["id"] for m in seen], skipped=sorted(self.skipped),
                       missing=sorted(unseen + self.missing), photos=len(self.shots), seen_file=report["ok"])
         if report["fit"]:
@@ -246,8 +246,47 @@ def sentence(report):
     return text + "." + (" %s." % "; ".join(report["flags"]) if report["flags"] else "")
 
 
+def rows(report):
+    """One row per marker for the tab's table: id, its centre x, y in LightBurn mm, side (the
+    mean of its four sides as measured, mm), size (what it was said to be printed at), and miss
+    (how far it lies from the layout it was fitted to, mm; None without a layout)."""
+    residuals = (report.get("fit") or {}).get("residuals") or {}
+    out = []
+    for m in report.get("markers") or []:
+        corners = m.get("corners") or []
+        if len(corners) != 4:
+            continue
+        out.append(dict(id=m["id"], x=round(sum(c[0] for c in corners) / 4.0, 2), y=round(sum(c[1] for c in corners) / 4.0, 2),
+                        side=round(sum(m["sides"]) / 4.0, 2), size=m.get("size"),
+                        miss=None if residuals.get(str(m["id"])) is None else round(residuals[str(m["id"])], 2)))
+    return out
+
+
+def quality(report):
+    """The result in plain words, judged by markers.LIMITS (what check() refuses by) and nothing
+    else: dict(tone, text), tone "good" or "redo"."""
+    n = len(report.get("ids") or [])
+    found = "%d marker%s found" % (n, "" if n == 1 else "s")
+    if not report.get("ok"):
+        why = "; ".join(report.get("refusals") or []) or "the search did not finish"
+        return dict(tone="redo", text="Not usable: %s. (%s.)" % (why, found))
+    fit, limits = report.get("fit"), markers.LIMITS
+    if fit:
+        text = ("Good: %s, within %.2f mm of the layout (%.2f mm at worst; up to %g mm is accepted). The print is "
+                "%.2f %% and %.2f %% off true size across and along."
+                % (found, fit["rms"], fit["max"], limits["rms"], abs(fit["scale_x"] - 1.0) * 100.0,
+                   abs(abs(fit["scale_y"]) - 1.0) * 100.0))
+    else:
+        worst = max([abs(m["side_error"]) for m in report.get("markers") or []] or [0.0])
+        text = ("Good: %s, each within %.1f %% of the size you entered (up to %g %% is accepted)."
+                % (found, worst * 100.0, limits["side"] * 100.0))
+    notes = report.get("flags") or []
+    return dict(tone="good", text=text + (" Note: %s." % "; ".join(notes) if notes else ""))
+
+
 def summary(report):
-    """What the status keeps of a report: enough for the tab's result line."""
+    """What the status keeps of a report: the tab's result line (quality), its table (rows), and
+    what the search was asked for."""
     if not report:
         return None
     fit = report.get("fit") or {}
@@ -256,4 +295,5 @@ def summary(report):
                 missing=report.get("missing") or [], skipped=report.get("skipped") or [],
                 rms=fit.get("rms"), max=fit.get("max"), scale_x=fit.get("scale_x"), scale_y=fit.get("scale_y"),
                 rotation_deg=fit.get("rotation_deg"), message=report.get("message"), seen=bool(report.get("seen_file")),
-                z=report.get("z"), paper_h=report.get("paper_h"))
+                z=report.get("z"), paper_h=report.get("paper_h"), size=report.get("size"),
+                rows=rows(report), quality=quality(report))

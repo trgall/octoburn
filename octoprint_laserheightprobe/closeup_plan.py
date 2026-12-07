@@ -102,6 +102,33 @@ def _spread(lo, hi, size, step):
     return [first + (last - first) * i / (n - 1) for i in range(n)]
 
 
+STANDOFF_WHERE = "Camera tab, or Settings > OctoBurn > Head camera and close-ups"
+
+
+def standoff_span(z_range, h, d_bed, limits):
+    """(lo, hi) in whole mm: the stand-offs that keep the head inside the heights the camera was
+    calibrated at (z_range) over an object h high, and inside the setting's own limits. None when
+    no stand-off does. A model that does not say its heights allows the whole of limits."""
+    import math
+    if not z_range:
+        return float(limits[0]), float(limits[1])
+    lo = max(limits[0], math.ceil(z_range[0] - 0.05 - h - d_bed - 1e-9))
+    hi = min(limits[1], math.floor(z_range[1] + 0.05 - h - d_bed + 1e-9))
+    return (float(lo), float(hi)) if lo <= hi else None
+
+
+def standoff_check(standoff, z_range, d_bed, limits):
+    """The stand-off setting against a calibration, for flat work (the height most close-ups are
+    taken at): dict(value, lo, hi, ok, suggest). suggest is the nearest stand-off that works, None
+    when the setting already does or none can."""
+    span = standoff_span(z_range, 0.0, d_bed, limits)
+    if span is None:
+        return dict(value=standoff, lo=None, hi=None, ok=False, suggest=None)
+    ok = span[0] <= standoff <= span[1]
+    return dict(value=standoff, lo=span[0], hi=span[1], ok=ok,
+                suggest=None if ok else (span[0] if standoff < span[0] else span[1]))
+
+
 def plan(box_lb, h, standoff, ctx, model):
     """The tile plan for a close-up of box_lb = (x0, y0, x1, y1) in LightBurn mm, of an object
     whose top (the tallest thing under the module sweep) is h above the bare bed, with the head
@@ -129,8 +156,17 @@ def plan(box_lb, h, standoff, ctx, model):
     d_bed = ctx.get("d_bed", 0.0)
     head_z = _r(standoff + h + d_bed)
     if model.z_range and not model.z_range[0] - 0.05 <= head_z <= model.z_range[1] + 0.05:
-        raise ValueError("head Z %.1f is outside the heights the camera was calibrated at (%.0f..%.0f)"
-                         % (head_z, model.z_range[0], model.z_range[1]))
+        # say what to change and to what: the default stand-off is below what a calibration from
+        # the large board or the two sheets covers, and "outside (80..330)" left the owner guessing
+        span = standoff_span(model.z_range, h, d_bed, ctx["standoff_range"])
+        text = ("the camera is calibrated for the head from Z%.0f to Z%.0f, and this close-up would put it at Z%.0f "
+                "(Stand-off %g mm above %s)" % (model.z_range[0], model.z_range[1], head_z, standoff,
+                                                "the bed" if h == 0 else "an object %g mm high" % h))
+        if span is None:
+            raise ValueError("%s: no Stand-off from %g to %g mm fits this height with this calibration"
+                             % ((text,) + tuple(ctx["standoff_range"])))
+        raise ValueError("%s: set Stand-off to %s (%s)" % (
+            text, "%g mm or more" % span[0] if standoff < span[0] else "%g mm or less" % span[1], STANDOFF_WHERE))
     clearance = head_z - (ctx["hood_touch_z"] + h)
     if clearance < ctx["min_clearance"]:
         raise ValueError("the 10W's hood would be %.1f mm above the object (minimum clearance %.0f mm): "
@@ -192,6 +228,27 @@ def plan(box_lb, h, standoff, ctx, model):
     return dict(box_lb=(x0, y0, x1, y1), h=h, standoff=float(standoff), head_z=head_z, travel_z=travel_z,
                 nx=len(cols), ny=len(rows), view_mm=(cols[0][2] - cols[0][1], fh), tiles=tiles, sweep_lb=sweep,
                 seconds=seconds, o=(ox, oy), clearance=clearance)
+
+
+CROSS_ARM = 8.0               # mm from a calibration cross's centre to the end of each arm (16 mm across)
+
+
+def crosses_svg(crosses, arm=CROSS_ARM):
+    """The calibration crosses as an SVG to import into LightBurn and burn from there: crosses
+    at LightBurn (x, y) mm, each two lines 2 * arm long. The page is the bed (BED_W x BED_H mm,
+    its bottom left LightBurn's origin; SVG y runs down, so y is turned over), outlined in blue
+    so the import's place can be checked against the work area before anything is burned: the
+    outline is its own colour, so LightBurn gives it its own layer to switch off."""
+    lines = ['<svg xmlns="http://www.w3.org/2000/svg" width="%gmm" height="%gmm" viewBox="0 0 %g %g">'
+             % (BED_W, BED_H, BED_W, BED_H),
+             '<rect x="0" y="0" width="%g" height="%g" fill="none" stroke="#0000FF" stroke-width="0.1"/>' % (BED_W, BED_H)]
+    for x, y in crosses:
+        x, y = float(x), BED_H - float(y)
+        if not (arm <= x <= BED_W - arm and arm <= y <= BED_H - arm):
+            raise ValueError("a cross at LightBurn (%g, %g) does not fit the bed" % (x, BED_H - y))
+        lines.append('<line x1="%g" y1="%g" x2="%g" y2="%g" stroke="#000000" stroke-width="0.1"/>' % (x - arm, y, x + arm, y))
+        lines.append('<line x1="%g" y1="%g" x2="%g" y2="%g" stroke="#000000" stroke-width="0.1"/>' % (x, y - arm, x, y + arm))
+    return "\n".join(lines + ["</svg>", ""])
 
 
 def calib_poses(stage, target, model, board="a4", lift=0.0):

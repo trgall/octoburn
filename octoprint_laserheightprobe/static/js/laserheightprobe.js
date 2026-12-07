@@ -150,10 +150,16 @@ $(function () {
         self.closeupCalibMessage = ko.observable("");
         self.closeupCalibBoard = ko.observable("a4");      // or "large": 13 x 17 squares of 20 mm, fills the bed; or "split": two Letter sheets
         self.closeupCalibPaper = ko.observable(0.1);       // mm: the board's thickness
-        self.closeupCalibRefine = ko.observable(false);    // an uneven or rippled print: free every corner, and its height
-        self.closeupCalibBoard.subscribe(function (board) { self.closeupCalibRefine(board !== "a4"); });   // thin Tabloid paper ripples
+        // How the newest board photos are solved. Filled from the status (calibSeed): the server's
+        // way for that board, or what the last solve of those photos used.
+        self.closeupCalibRefine = ko.observable(false);    // an uneven or stretched print: place every corner from the photos
+        self.closeupCalibHeights = ko.observable(true);    // with it: each corner's height too (a board that does not lie flat)
+        self.closeupCalibRuler = ko.observable(true);      // the head's moves measure the print's size and the bed's slope
         self.closeupCalibLarge = ko.pureComputed(function () { return self.closeupCalibBoard() !== "a4"; });   // photographed from Z80 to Z330
         self.markersMessage = ko.observable("");
+        self.markersSize = ko.observable(16);              // mm: the printed markers' side
+        self.markersPaper = ko.observable(0.1);            // mm: the sheet's thickness
+        self.markersZ = ko.observable(150);                // head Z for the photo over each marker
         var closeupDrag = null;
         self.rotary = ko.observable(null);
         self.handPointer = ko.observable(null);
@@ -887,6 +893,7 @@ $(function () {
                     self.last(data.last || null);
                     var before = (self.closeupInfo().last || {}).time;
                     self.closeupInfo(data.closeup || {});
+                    calibSeed((data.closeup || {}).calib);
                     self.dotInfo(data.dot || {});
                     self.obstacles(data.obstacles || []);
                     self.burnHistory(data.burns || {});
@@ -1117,6 +1124,42 @@ $(function () {
             }
             return text;
         });
+        // The Stand-off setting against the calibration in use (from the server, for flat work). A
+        // calibration from the large board starts at Z80 and the setting's default is 50: every
+        // close-up was then refused. The page says so and offers the change; it never makes it itself.
+        self.closeupStandoffInfo = ko.pureComputed(function () {
+            return (self.closeupInfo() || {}).standoff || null;
+        });
+        self.closeupStandoffBad = ko.pureComputed(function () {
+            var s = self.closeupStandoffInfo();
+            return !!s && !s.ok;
+        });
+        self.closeupStandoffSuggest = ko.pureComputed(function () {
+            var s = self.closeupStandoffInfo();
+            return s && !s.ok && s.suggest !== null && s.suggest !== undefined ? s.suggest : null;
+        });
+        self.closeupStandoffHint = ko.pureComputed(function () {
+            var s = self.closeupStandoffInfo();
+            if (!s) return "";
+            return "Empty: the setting, " + s.value + " mm." + (s.lo === null ? "" :
+                " The camera calibration covers " + s.lo + " to " + s.hi + " mm above the bare bed.");
+        });
+        self.closeupStandoffWarning = ko.pureComputed(function () {
+            var s = self.closeupStandoffInfo();
+            if (!s || s.ok) return "";
+            if (s.lo === null) return "The Stand-off setting cannot reach the heights the camera calibration in use covers: " +
+                "close-ups are refused. Calibrate with a board that is photographed from the height you work at.";
+            return "The Stand-off setting is " + s.value + " mm, but the camera calibration in use covers " + s.lo + " to " +
+                s.hi + " mm above the bare bed: close-ups are refused until the setting is changed.";
+        });
+        self.closeupStandoffFix = function () {
+            var to = self.closeupStandoffSuggest();
+            if (to === null) return;
+            command("closeup_standoff", {value: to}).done(function (out) {
+                self.closeupMessage("The Stand-off setting is now " + out.value + " mm.");
+                self.refresh();
+            }).fail(fail(self.closeupMessage));
+        };
         self.closeupStartText = ko.pureComputed(function () {
             var h = parseFloat(self.closeupHeight());
             return "Take close-up at height " + (isNaN(h) ? "?" : h.toFixed(1)) + " mm" + (h === 0 ? " (flat)" : "");
@@ -1220,7 +1263,7 @@ $(function () {
         });
         self.dotText = ko.pureComputed(function () {
             var d = self.dotInfo() || {};
-            if (!d.calibrated) return "Calibrate the red dot first (in Calibrate the close-up camera).";
+            if (!d.calibrated) return "Calibrate the red dot first: Calibrate tab, Close-up camera and red dot, step 4.";
             if (!d.last) return "";
             return "Last: " + d.last.height.toFixed(2) + " mm at LightBurn (" + d.last.lb[0] + ", " + d.last.lb[1] +
                 "), good to about " + (d.last.accuracy || 0.3).toFixed(1) + " mm" +
@@ -1361,21 +1404,44 @@ $(function () {
         self.markersInfo = ko.pureComputed(function () {
             return (self.closeupInfo() || {}).markers || null;
         });
+        // The last search in plain words (the server's: markers_job.quality), and when it was.
         self.markersText = ko.pureComputed(function () {
             var m = self.markersInfo();
             if (!m) return "No search yet.";
-            return (m.time ? new Date(m.time * 1000).toLocaleString() + ". " : "") + (m.message || "");
+            return (m.time ? new Date(m.time * 1000).toLocaleString() + ". " : "") + ((m.quality || {}).text || m.message || "");
+        });
+        self.markersBad = ko.pureComputed(function () {
+            var m = self.markersInfo();
+            return !!m && !m.ok;
+        });
+        self.markersHasFit = ko.pureComputed(function () {
+            var m = self.markersInfo();
+            return !!m && m.rms !== null && m.rms !== undefined;
+        });
+        self.markersRows = ko.pureComputed(function () {
+            var m = self.markersInfo();
+            return ((m && m.rows) || []).map(function (r) {
+                return {id: r.id, x: r.x.toFixed(2), y: r.y.toFixed(2), value: r.side.toFixed(2),
+                        detail: r.miss === null || r.miss === undefined ? "" : r.miss.toFixed(2)};
+            });
         });
         self.markersSeenUrl = ko.pureComputed(function () {
             var m = self.markersInfo();
             return m && m.seen && m.session ? "plugin/laserheightprobe/markers/" + m.session + "/seen.json" : "";
         });
+        self.markersSeenName = ko.pureComputed(function () {
+            var m = self.markersInfo();
+            return "marker-positions-" + ((m && m.session) || "") + ".json";
+        });
         self.markersFind = function () {
             self.markersMessage("");
-            var ask = {z: 150, paper_h: 0.1, size: 16};
+            // an empty field is left out: the server then uses 16 mm markers, 0.1 mm paper, Z150
+            var ask = {}, typed = {size: self.markersSize(), paper_h: self.markersPaper(), z: self.markersZ()};
+            $.each(typed, function (name, value) { if (number(value) !== null) ask[name] = number(value); });
             command("markers_find", $.extend({dry: true}, ask)).done(function (plan) {
                 if (!window.confirm("Find the sheet's markers? The head takes a photo from Z" + plan.overview[2].toFixed(0) +
                                     ", then crosses the bed at Z" + plan.z.toFixed(0) + " for a photo over each marker (laser off). " +
+                                    "It takes about a minute and a half for four markers and longer for more. " +
                                     "Is the bed clear, with nothing on it more than " + plan.clear_height + " mm high?")) return;
                 command("markers_find", $.extend({clear: true}, ask)).done(function () {
                     self.markersMessage("Started; the head comes back up at the end.");
@@ -1389,6 +1455,32 @@ $(function () {
         self.closeupCalibReady = ko.pureComputed(function () {
             var c = self.closeupCalibInfo().candidate;
             return !!(c && c.board && c.cross);
+        });
+        // What the card says first: which calibration is IN USE, and whether a new one is waiting
+        // (solved but not in use until its last button). The words and verdicts about the new one
+        // come from the server (calib_solve.summary); closeupCalibText's numbers sit under Details.
+        function calibHeights(z) {
+            return z && z.length === 2 ? "head heights Z" + z[0].toFixed(0) + " to Z" + z[1].toFixed(0) : "";
+        }
+        function calibDay(seconds) {
+            return seconds ? new Date(seconds * 1000).toLocaleDateString() : "an unknown date";
+        }
+        self.closeupCalibSummary = ko.pureComputed(function () {
+            var c = self.closeupCalibInfo().candidate;
+            return (c && c.summary) || null;
+        });
+        self.closeupCalibState = ko.pureComputed(function () {
+            var m = (self.closeupInfo() || {}).model, covers = m ? calibHeights(m.z_range) : "";
+            var text = m ? "In use since " + calibDay(m.since || m.created) + (covers ? " (" + covers + ")" : "") : "Not calibrated yet";
+            return text + (self.closeupCalibInfo().candidate ? " · a new calibration is waiting, not in use yet" : "");
+        });
+        self.closeupCalibInUse = ko.pureComputed(function () {
+            var m = (self.closeupInfo() || {}).model;
+            if (!m) return "In use: no calibration yet. Close-ups, the red dot and sheet markers need one.";
+            var covers = calibHeights(m.z_range);
+            return "In use: the calibration made on " + calibDay(m.created) + ", in use since " + calibDay(m.since || m.created) +
+                (covers ? ". It covers " + covers : "") + "; it puts the camera " +
+                m.t.map(function (v) { return v.toFixed(2); }).join(", ") + " mm (X, Y) from the laser beam.";
         });
         self.closeupCalibText = ko.pureComputed(function () {
             var c = self.closeupCalibInfo().candidate;
@@ -1418,6 +1510,29 @@ $(function () {
             if (c.board && c.cross) t += "Good if both are under about 0.3 mm.";
             return t;
         });
+        // The form shows the newest board photos' own board and thickness, and how they are solved:
+        // filled in when the page loads and again when new photos arrive, never over what the user
+        // has typed since. (A reloaded page used to show A4, 0.1 mm and an empty box, and Solve the
+        // lens sent those instead of what the photos were taken with.)
+        var calibSeeded = null;
+        var calibOptions = {refine: self.closeupCalibRefine, heights: self.closeupCalibHeights, ruler: self.closeupCalibRuler};
+        function calibSeed(calib) {
+            var p = calib && calib.photos;
+            if (!p || p.session === calibSeeded) return;
+            calibSeeded = p.session;
+            var solved = calib.candidate && calib.candidate.board, same = solved && solved.session === p.session;
+            var options = $.extend({}, p.defaults, same ? solved.options : {});
+            self.closeupCalibBoard(p.board);
+            self.closeupCalibPaper(same && solved.paper_h !== undefined ? solved.paper_h : p.paper_h);
+            $.each(calibOptions, function (name, box) { box(!!options[name]); });
+        }
+        var CALIB_BOARDS = {a4: "the A4 board", large: "the large board", split: "the two Letter sheets"};
+        self.closeupCalibPhotosText = ko.pureComputed(function () {
+            var p = self.closeupCalibInfo().photos;
+            if (!p) return "No board photos yet.";
+            return "Photos to solve: " + (CALIB_BOARDS[p.board] || p.board) + ", given as " + p.paper_h + " mm thick, " +
+                p.photos + " photos" + (p.time ? " taken " + new Date(p.time * 1000).toLocaleString() : "") + ".";
+        });
         self.closeupCalibCapture = function (stage) {
             self.closeupCalibMessage("");
             var ask = {stage: stage, clear: true};
@@ -1432,20 +1547,61 @@ $(function () {
         };
         self.closeupCalibSolve = function () {
             self.closeupCalibMessage("Solving...");
-            command("closeup_calib_solve", {paper_h: number(self.closeupCalibPaper()), refine: self.closeupCalibRefine()}).done(function () {
-                self.closeupCalibMessage("Lens solved: now the crosses.");
+            // only what the user changed is sent: the server solves the photos with the thickness
+            // they were taken with and that board's own way unless told otherwise
+            var p = self.closeupCalibInfo().photos || {}, defaults = p.defaults || {}, ask = {};
+            var paper = number(self.closeupCalibPaper());
+            if (paper !== null && paper !== p.paper_h) ask.paper_h = paper;
+            $.each(calibOptions, function (name, box) {
+                if (!!box() !== !!defaults[name]) ask[name] = !!box();
+            });
+            command("closeup_calib_solve", ask).done(function (out) {
+                self.closeupCalibMessage("Lens solved. " + ((out.summary || {}).verdict || ""));
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));
         };
         self.closeupCalibTie = function () {
-            self.closeupCalibMessage("Tying...");
-            command("closeup_calib_tie", {}).done(function () {
-                self.closeupCalibMessage("Tied to the beam: check the numbers, then use it.");
+            self.closeupCalibMessage("Lining the camera up with the laser...");
+            command("closeup_calib_tie", {}).done(function (out) {
+                self.closeupCalibMessage("Camera lined up with the laser to within " + out.report.rms_mm.toFixed(2) + " mm. " +
+                                         ((out.summary || {}).verdict || ""));
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));
         };
+        self.closeupCalibDiscard = function () {
+            if (!window.confirm("Discard the new calibration? The calibration in use and the photos stay as they are; " +
+                                "Solve the lens makes a new one from the photos.")) return;
+            command("closeup_calib_discard", {}).done(function () {
+                self.closeupCalibMessage("The new calibration was discarded. Nothing in use has changed.");
+                self.refresh();
+            }).fail(fail(self.closeupCalibMessage));
+        };
+        // One calibration in plain words, for the questions below: what it covers and where it puts the camera.
+        function calibWhat(z_range, t) {
+            var covers = calibHeights(z_range);
+            return (covers ? covers + ", " : "") + "camera " +
+                (t || []).map(function (v) { return v.toFixed(2); }).join(", ") + " mm (X, Y) from the laser beam";
+        }
+        self.closeupCalibPreviousText = ko.pureComputed(function () {
+            var p = self.closeupCalibInfo().previous;
+            if (!p) return "No earlier calibration is kept.";
+            return "Kept: the calibration made on " + calibDay(p.created) + ", replaced " +
+                new Date(p.replaced * 1000).toLocaleString() + " (" + calibWhat(p.z_range, p.t) + ").";
+        });
         self.closeupCalibAccept = function () {
-            var board = (self.closeupCalibInfo().candidate || {}).board || {}, ask = {};
+            var c = self.closeupCalibInfo().candidate || {}, board = c.board || {}, ask = {};
+            var m = (self.closeupInfo() || {}).model;
+            // says what is replaced, and that it can be brought back: this changes where every
+            // close-up, red-dot reading and sheet marker is placed
+            var text = "Use the new calibration?\n\nNew: " + calibWhat(c.z_range, c.t) + ".\n" +
+                (m ? "It replaces the one in use since " + calibDay(m.since || m.created) + ": " + calibWhat(m.z_range, m.t) +
+                     ".\nThe one in use now is kept: \"Go back to the previous calibration\" brings it back."
+                   : "There is no calibration in use yet.");
+            if (c.summary && c.summary.tone !== "good") text += "\n\nNote: " + c.summary.verdict;
+            if (c.crosses_older) text += "\n\nNote: the crosses were photographed before the board. If the camera or the " +
+                "laser module was moved in between, the camera is lined up with the laser as it was then, and burns " +
+                "would land with the old offset: cancel and photograph fresh crosses.";
+            if (!window.confirm(text)) return;
             if (board.thickness_refused) {
                 // far from the stated thickness: only a camera moved on the head explains it
                 if (!window.confirm("The board looks about " + board.apparent_thickness.toFixed(1) + " mm thick against the " +
@@ -1453,8 +1609,23 @@ $(function () {
                                     "cancel, correct it and solve again. Use this calibration anyway (the camera was moved on the head)?")) return;
                 ask.thickness_ok = true;
             }
-            command("closeup_calib_accept", ask).done(function () {
-                self.closeupCalibMessage("The new calibration is in use.");
+            command("closeup_calib_accept", ask).done(function (out) {
+                self.closeupCalibMessage("The new calibration is in use." + (out.kept ? " The one before is kept: " +
+                    "\"Go back to the previous calibration\" brings it back." : "") +
+                    (out.standoff && !out.standoff.ok ? " The Stand-off setting (" + out.standoff.value + " mm) is outside " +
+                        "what it covers: see the note at the top of this card." : ""));
+                self.refresh();
+            }).fail(fail(self.closeupCalibMessage));
+        };
+        self.closeupCalibRestore = function () {
+            var p = self.closeupCalibInfo().previous, m = (self.closeupInfo() || {}).model;
+            if (!p) return;
+            if (!window.confirm("Go back to the previous calibration?\n\nIt was made on " + calibDay(p.created) + ": " +
+                                calibWhat(p.z_range, p.t) + ".\n" +
+                                (m ? "It replaces the one in use now (" + calibWhat(m.z_range, m.t) + "), which is kept: " +
+                                     "pressing this button again brings that one back." : ""))) return;
+            command("closeup_calib_restore", {}).done(function () {
+                self.closeupCalibMessage("The previous calibration is in use again.");
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));
         };
@@ -1474,11 +1645,27 @@ $(function () {
         self.bridgePointer = function (on) {
             command("bridge_pointer", {on: on}).done(self.refresh).fail(fail(self.laserMessage));
         };
+        var BRIDGE_MODES = {flat: "Flat mode", rotary: "Rotary mode"};
+        // The mode in words. The server's line is a terse one ("flat: focus Z37.700 (bed Z31.95 + 10W
+        // offset 5.75), beam offset X+5.6 Y+5.7, LightBurn X-24.6..320.4 Y-15.7..341.3"): the flat
+        // one is taken apart and said in sentences, anything else is shown as it came.
+        var FLAT_LINE = /^flat: focus Z(-?[\d.]+) \((.*?)\), beam offset X([+-]?[\d.]+) Y([+-]?[\d.]+), LightBurn X(-?[\d.]+)\.\.(-?[\d.]+) Y(-?[\d.]+)\.\.(-?[\d.]+)(.*)$/;
+        function sentence(text) {
+            text = String(text || "").replace(/^[,\s]+/, "");
+            return text ? text.charAt(0).toUpperCase() + text.slice(1) + (/[.)?!]$/.test(text) ? "" : ".") : "";
+        }
+        self.bridgeDescribeText = ko.pureComputed(function () {
+            var line = (self.bridge() || {}).describe || "", m = FLAT_LINE.exec(line);
+            if (!m) return sentence(line);
+            return "Flat mode: the laser is in focus with the head at Z" + parseFloat(m[1]).toFixed(2) + " (" + m[2] + "). " +
+                "LightBurn's X 0, Y 0 is the machine's X " + parseFloat(m[3]) + ", Y " + parseFloat(m[4]) +
+                ", and LightBurn can reach X " + m[5] + " to " + m[6] + " and Y " + m[7] + " to " + m[8] + " mm." + (sentence(m[9]) ? " " + sentence(m[9]) : "");
+        });
         self.bridgeText = ko.pureComputed(function () {
             var b = self.bridge() || {};
             if (!b.enabled) return "The LightBurn bridge is off in the settings.";
             if (!b.mode) return "No mode: LightBurn can connect, but nothing moves.";
-            var t = b.mode + " · " + (b.client ? "LightBurn connected" : "LightBurn not connected");
+            var t = (BRIDGE_MODES[b.mode] || b.mode) + " · " + (b.client ? "LightBurn connected" : "LightBurn not connected");
             if (b.laser_seconds_left) t += " · LASER ARMED " + Math.ceil(b.laser_seconds_left / 60) + " min";
             if (b.pointer) t += " · pointer " + (b.pointer.kind === "cross" ? "crosshair" : "beam S" + b.pointer.s_max);
             return t;

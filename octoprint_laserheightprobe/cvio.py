@@ -236,6 +236,84 @@ def board_page(spec, dpi=600, page_mm=None, name=""):
     return buf.tobytes()
 
 
+PDF_PX_PER_MM = 24          # 609.6 dpi: every cell of the boards here is a whole number of pixels
+PDF_CHECK_MM = 100.0        # the line to lay a ruler on after printing
+PDF_FONT_PT = 6.0           # Courier: every character is 0.6 of that wide, so a row's length is known
+PDF_ROWS_MM = (2.5, 2.4)    # the first row of words from the board's edge, and from row to row
+
+
+def board_pdf(spec, name="", page_mm=None, keep_mm=None):
+    """A printable page (PDF bytes) with one sheet's board at its true size, a 100 mm line to
+    check the print with a ruler, and two rows of words saying what it is and how to print it.
+
+    A PDF carries its own size, so there is no "print at 600 dpi" to get wrong: the board is a
+    one-bit image placed at exactly its millimetres. page_mm: the paper (default: the sheet's own
+    page). keep_mm: the page is cut to this height from its top after printing (the second of the
+    two Letter sheets), so the board is centred in that part and a dashed line shows the cut.
+    name ("Sheet A") starts the words. The line and the words go below the board, or up its left
+    side when there is more room there. CloseupError when the board does not fit the paper."""
+    import zlib
+    np = _np()
+    pw, ph = [float(v) for v in (page_mm or spec.get("page") or (210.0, 297.0))]
+    band = float(keep_mm) if keep_mm else ph
+    bw, bh = spec["squares"][0] * spec["square"], spec["squares"][1] * spec["square"]
+    side, below = (pw - bw) / 2.0, (band - bh) / 2.0
+    if min(side, below) < 4.0:
+        raise CloseupError("the board (%g x %g mm) does not fit %g x %g mm paper with a margin to print in"
+                           % (bw, bh, pw, band))
+    k = PDF_PX_PER_MM
+    img = charuco_board(spec).generateImage((int(round(bw * k)), int(round(bh * k))), marginSize=0, borderBits=1)
+    bits = np.packbits(img > 127, axis=1)                       # 1 is white; each row ends on a whole byte
+    pt = 72.0 / 25.4
+    left, bottom = side, ph - below - bh                        # the board's bottom left corner, mm from the page's
+    words = ["%g mm when printed at true size. %s%d x %d squares of %g mm."
+             % (PDF_CHECK_MM, name + ": " if name else "", spec["squares"][0], spec["squares"][1], spec["square"]),
+             "Print at 100 % (actual size, no fit to page). Tape it down flat."]
+    upright = below < 9.0 and side > below                      # no room under the board: up its left side
+    first, pitch = PDF_ROWS_MM
+    ops = ["q %.4f 0 0 %.4f %.4f %.4f cm /Im0 Do Q" % (bw * pt, bh * pt, left * pt, bottom * pt), "0.5 w"]
+
+    def at(along, away):
+        """A point along the board's edge from its corner and away from the board, in points."""
+        return ((left - away) * pt, (bottom + along) * pt) if upright else ((left + along) * pt, (bottom - away) * pt)
+
+    rule = first + 0.6                                          # the check line: level with the first row's letters
+    for a, b in (((0.0, rule), (PDF_CHECK_MM, rule)), ((0.0, rule - 1.0), (0.0, rule + 1.0)),
+                 ((PDF_CHECK_MM, rule - 1.0), (PDF_CHECK_MM, rule + 1.0))):
+        ops.append("%.4f %.4f m %.4f %.4f l S" % (at(*a) + at(*b)))
+    for row, text in enumerate(words):
+        x, y = at(PDF_CHECK_MM + 3.0, first + row * pitch + (0.0 if upright else 1.2))
+        ops.append("BT /F1 %g Tf %s %.4f %.4f Tm (%s) Tj ET"
+                   % (PDF_FONT_PT, "0 1 -1 0" if upright else "1 0 0 1", x, y,
+                      text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")))
+    if keep_mm:
+        y = (ph - band) * pt
+        ops.append("[6 4] 0 d 0 %.4f m %.4f %.4f l S [] 0 d" % (y, pw * pt, y))
+        ops.append("BT /F1 %g Tf 1 0 0 1 %.4f %.4f Tm (Cut along the dashed line, %g mm from the top of the page: "
+                   "the two sheets then fit the bed together.) Tj ET" % (PDF_FONT_PT, left * pt, y - 3.5 * pt, band))
+    content = "\n".join(ops).encode("ascii")
+    image = zlib.compress(bits.tobytes(), 6)
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.4f %.4f] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> "
+         "/XObject << /Im0 5 0 R >> >> >>" % (pw * pt, ph * pt)).encode("ascii"),
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+        ("<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 1 "
+         "/Filter /FlateDecode /Length %d >>\nstream\n" % (img.shape[1], img.shape[0], len(image))).encode("ascii")
+        + image + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
+    ]
+    out, offsets = b"%PDF-1.4\n", []
+    for n, body in enumerate(objects):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % (n + 1) + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+
+
 # -- the burned alignment crosses --------------------------------------------------------
 def thin_dark(g, px_per_mm, width_mm=1.5):
     """Dark lines narrower than width_mm (a black-hat): a burned line stands out, while a broad

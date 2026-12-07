@@ -31,6 +31,11 @@ from .closeup_libs import CloseupError, np as _np
 WIDTH, HEIGHT = 1024, 1280
 FIELDS = ("width", "height", "f", "aspect", "cx", "cy", "k1", "k2", "rvec", "t", "e", "bed_ref", "o_burn",
           "z_range", "residuals", "created", "surface_ref", "skew", "bed_plane")
+# What no camera can be (problems()): a focal length that would make the photo's longer side less
+# than about 19 degrees or more than about 118 degrees wide (this one: 820 px on 1280, 76 degrees),
+# and pixels more than twice as tall as wide or the other way round (this one: 0.94).
+F_RANGE = (0.3, 3.0)                       # times the photo's longer side, px
+ASPECT_RANGE = (0.5, 2.0)
 
 
 def rodrigues(rvec):
@@ -68,6 +73,31 @@ class CameraModel(object):
         # It is the bed's, kept here like bed_ref and surface_ref because the camera was fitted
         # against it; project() and to_plane() never apply it themselves (bed_surface() does).
         self.bed_plane = None if bed_plane is None else tuple(float(v) for v in bed_plane)
+
+    def problems(self):
+        """Why these numbers cannot be a camera at all: sentences, none when they can. Not a
+        judgement of how good the calibration is (calib_solve.summary says that): only numbers
+        that are not numbers, and a lens no photo of this size could have come through."""
+        import math
+        values = dict(f=self.f, aspect=self.aspect, cx=self.cx, cy=self.cy, k1=self.k1, k2=self.k2, e=self.e,
+                      skew=self.skew)
+        for name in ("rvec", "t", "z_range"):
+            values.update(("%s[%d]" % (name, i), v) for i, v in enumerate(getattr(self, name) or ()))
+        bad = sorted(name for name, v in values.items() if not math.isfinite(v))
+        if bad:
+            return ["%s %s not a number" % (", ".join(bad), "is" if len(bad) == 1 else "are")]
+        out, side = [], float(max(self.width, self.height))
+        if not F_RANGE[0] * side <= self.f <= F_RANGE[1] * side:
+            out.append("the focal length is %.0f px, outside %.0f to %.0f px for a %d x %d photo"
+                       % (self.f, F_RANGE[0] * side, F_RANGE[1] * side, self.width, self.height))
+        if not (0.0 <= self.cx <= self.width and 0.0 <= self.cy <= self.height):
+            out.append("the lens centre (%.0f, %.0f) px is outside the %d x %d photo"
+                       % (self.cx, self.cy, self.width, self.height))
+        if not ASPECT_RANGE[0] <= self.aspect <= ASPECT_RANGE[1]:
+            out.append("the pixels' shape %.2f is outside %g to %g" % ((self.aspect,) + ASPECT_RANGE))
+        if not self.z_range or not self.z_range[0] < self.z_range[1]:
+            out.append("it does not say which head heights it covers")
+        return out
 
     # -- geometry ------------------------------------------------------------------------------
     def rotation(self):
