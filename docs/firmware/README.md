@@ -109,6 +109,9 @@ line during touchscreen jobs: `^(echo:)?Filament (OUT|IN)( T(\d))?$`.
 
 ### What the plugin should do with them
 
+The plugin does this since the Filament card was added (README, "3D printing: filament"); like the
+firmware, that code has not yet run against a real print head.
+
 - At connect: `M115`; if the capability is there, `M412` once for the state.
 - During its own print: on `Filament OUT T<active tool>`, run its own pause (retract, lift, park),
   as it would after a polled `M119`.
