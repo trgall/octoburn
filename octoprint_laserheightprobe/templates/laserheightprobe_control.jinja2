@@ -14,11 +14,18 @@
     <div class="text-error" data-bind="visible: uiAlarm"><i class="fas fa-bell"></i> <strong>Alarm:</strong> <span data-bind="text: uiAlarm"></span>
       To clear it: Stop in LightBurn, reconnect LightBurn, or set the mode again.</div>
   </div>
-  <p class="laserheightprobe-status">
-    <span data-bind="css: {'text-success': probeStatus().reachable, 'text-error': probeStatus().reachable === false}, text: probeStatus().reachable === false ? 'ESP not reachable' : (probeStatus().reachable ? 'ESP ok' : 'ESP ?')"></span>
+  <p class="laserheightprobe-status" data-bind="visible: probeConfigured">
+    <span data-bind="css: {'text-success': probeStatus().reachable, 'text-error': probeStatus().reachable === false}, text: probeBoardText"></span>
     &middot; latched <strong data-bind="text: yesNo(probeStatus().latched)"></strong>
-    &middot; pin <strong data-bind="text: probeStatus().deployed ? 'down' : 'up'" title="As last commanded: the ESP cannot report the pin"></strong>
+    &middot; pin <strong data-bind="text: probeStatus().deployed ? 'down' : 'up'" title="As last commanded: the probe board cannot report the pin"></strong>
+    <span class="muted" data-bind="visible: probeStatus().reachable === false">No probe board? Clear its address in Settings &gt; OctoBurn &gt; Probe board, and this panel says so instead.</span>
   </p>
+  <div class="alert alert-info laserheightprobe-compact" data-bind="visible: !probeConfigured()">
+    <strong>No probe board set up.</strong> Probe here, the tap test, Deploy and Stow need the probe board (the home-made
+    probe head), so they are switched off: nothing is broken. Detect, the pointer and the laser's state work without it.
+    To burn without it, type the bed height in Settings &gt; OctoBurn &gt; Heights. If you have a probe board, put its
+    address in Settings &gt; OctoBurn &gt; Probe board.
+  </div>
   <p class="laserheightprobe-compact">
     <span data-bind="text: detectedText, css: {'text-warning': detectedWarning}"></span>
     <button class="btn btn-mini" data-bind="click: detect, enable: canProbe() && !running() && printerReady()" title="Ask the printer what is fitted (M1006, M114, M2002 S1)">Detect</button>
@@ -31,7 +38,7 @@
   <!-- /ko -->
   <!-- ko if: isLaser -->
 
-  <!-- ko ifnot: sessionOk -->
+  <!-- ko if: probeConfigured() && !sessionOk() -->
   <div class="alert laserheightprobe-compact">
     Tap test needed before Probe here<span data-bind="text: sessionReason() ? ' (' + sessionReason() + ')' : ''"></span>.
   </div>
@@ -74,7 +81,7 @@
     <button class="btn btn-primary btn-large" data-bind="click: probeHere, enable: canProbeHere, text: probeButtonText">Probe here</button>
     <!-- never greyed out: a page that has not heard of the job must still be able to stop it -->
     <button class="btn btn-danger" data-bind="click: abort">Abort</button>
-    <button class="btn" data-bind="click: tapTest, enable: canProbe() && !running() && printerReady(), css: {'btn-warning': !sessionOk()}">Tap test</button>
+    <button class="btn" data-bind="click: tapTest, enable: canProbe() && !running() && printerReady() && probeConfigured(), css: {'btn-warning': probeConfigured() && !sessionOk()}">Tap test</button>
   </div>
   <p class="muted laserheightprobe-compact" data-bind="visible: hereArea() === 'point'">
     Jog the pin over the spot, a few mm above it, then Probe here. The head goes down at most
@@ -171,9 +178,9 @@
   <p class="text-error" data-bind="text: laserMessage, visible: laserMessage"></p>
 
   <div class="btn-group laserheightprobe-row">
-    <button class="btn btn-small" data-bind="click: function () { probeButton('deploy'); }, enable: canProbe() && !running()">Deploy</button>
-    <button class="btn btn-small" data-bind="click: function () { probeButton('stow'); }, enable: canProbe() && !running()">Stow</button>
-    <button class="btn btn-small" data-bind="click: function () { probeButton('reset'); }, enable: canProbe() && !running()">Reset</button>
+    <button class="btn btn-small" data-bind="click: function () { probeButton('deploy'); }, enable: canProbe() && !running() && probeConfigured()">Deploy</button>
+    <button class="btn btn-small" data-bind="click: function () { probeButton('stow'); }, enable: canProbe() && !running() && probeConfigured()">Stow</button>
+    <button class="btn btn-small" data-bind="click: function () { probeButton('reset'); }, enable: canProbe() && !running() && probeConfigured()">Reset</button>
   </div>
   <!-- /ko -->
 </div>

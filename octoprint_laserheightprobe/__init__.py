@@ -475,6 +475,8 @@ class LaserHeightProbePlugin(
 
     def _esp(self, config=None):
         config = config or self._checked_loose()
+        if not config["esp_url"]:
+            raise ValueError(config_module.NO_PROBE)         # an owner without the home-made probe: said plainly
         return EspProbe(config["esp_url"], config["http_timeout"], logger=self._logger)
 
     # -- templates and assets ---------------------------------------------
@@ -1452,7 +1454,8 @@ class LaserHeightProbePlugin(
             f = config["flat_bed_z"] + module["focus_offset"] + platform
             return f, "bed Z%.2f + 10W offset %.2f%s" % (config["flat_bed_z"], module["focus_offset"],
                                                          " + platform %g" % platform if platform else "")
-        raise ValueError("no bed focus: load the height map, or set the bed height and the 10W's focus offset")
+        raise ValueError("the bed's focus is not known yet: set the Bed height (Settings > OctoBurn > Heights) and the "
+                         "10W's focus offset (Calibrate tab, Focus offset), or load a height map")
 
     def _api_dot_focus(self, data):
         """Focus from the red dot: measure the surface at LightBurn (x, y), then put the bridge in
@@ -2792,7 +2795,7 @@ class LaserHeightProbePlugin(
         module = config_module.find_module(config["laser_modules"], "10W")
         o = self._beam_offset(config, module)
         if config["flat_bed_z"] is None:
-            raise ValueError("the bed height is not set: Probe here on the bare bed and press Use as bed")
+            raise ValueError(config_module.NO_BED_HEIGHT)
         if module.get("focus_offset") is None:
             raise ValueError("the 10W focus offset is not set")
         model = self._closeup_model()
@@ -4848,6 +4851,8 @@ class LaserHeightProbePlugin(
     def _api_here(self, data):
         """Probe here: lower the head from where the user jogged it, and come back up."""
         config = self._checked_loose()
+        if not config["esp_url"]:
+            raise ValueError(config_module.NO_PROBE)         # before "do the tap test", which needs it too
         if not self._session.ok:
             raise ValueError("do the tap test first (%s)" % self._session.reason)
         self._pin = "up"
@@ -4869,8 +4874,7 @@ class LaserHeightProbePlugin(
                 top = _float(data, "top")
             else:
                 if config.get("flat_bed_z") is None:
-                    raise ValueError("touch the bare bed first and press Use as bed: the height is "
-                                     "measured from the bed")
+                    raise ValueError("%s: the height is measured from the bed" % config_module.NO_BED_HEIGHT.rstrip("."))
                 height = _float(data, "height")
                 if not 0.0 <= height <= 300.0:
                     raise ValueError("the height above the bed must be 0 to 300 mm")
@@ -4927,6 +4931,8 @@ class LaserHeightProbePlugin(
         """The rotary routine: runout, axis, ends. data: the rotary parameters (rotary_job)."""
         from . import rotary_job
         config = self._checked_loose()
+        if not config["esp_url"]:
+            raise ValueError(config_module.NO_PROBE)         # before "do the tap test", which needs it too
         if not self._session.ok:
             raise ValueError("do the tap test first (%s)" % self._session.reason)
         homed = getattr(self, "_homed_head", None)
@@ -6004,7 +6010,12 @@ class LaserHeightProbePlugin(
     def _api_probe_status(self, data):
         """The probe as the panel shows it. The ESP does not report whether the pin is out, so
         "deployed" is the last hand command, cleared by a trigger (the pin stows itself)."""
+        if not self._checked_loose()["esp_url"]:
+            # no probe board set up: an answer the panel can show, not an error every few seconds
+            return dict(configured=False, reachable=None, deployed=False,
+                        session=dict(ok=self._session.ok, reason=self._session.reason))
         status = self._esp().status()
+        status["configured"] = True
         status["reachable"] = "error" not in status
         status["deployed"] = self._pin == "down" and status.get("latched") is False
         status["session"] = dict(ok=self._session.ok, reason=self._session.reason)

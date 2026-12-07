@@ -105,7 +105,8 @@ sent.
 
 - A Snapmaker 2.0, written for the A350, with the Quick Swap kit, and OctoPrint connected to
   it over USB.
-- The probe head: a BLTouch or clone on a printed Quick Swap plate, with an ESP32-C3
+- Optional, for measuring heights by touch: the probe head (see [Without the probe](#without-the-probe)
+  for what works without it). It is a BLTouch or clone on a printed Quick Swap plate, with an ESP32-C3
   SuperMini running [`hardware/firmware/laserprobe.yaml`](hardware/firmware/). The latch is in
   `laserprobe_latch.h`. The printed part, wiring and build notes are in
   [`hardware/probe/`](hardware/probe/). The
@@ -113,7 +114,31 @@ sent.
   carry 5 V. If a meter shows 5 V on it, press **Set probe to open-drain** on the tab once. That
   sets the probe's output to open drain and stores it in the probe.
 - The ESP on the same network as OctoPrint. The default address is ESPHome's mDNS name,
-  `http://laserprobe.local`. Change it in the settings.
+  `http://laserprobe.local`. Change it in the settings (**Probe board address**).
+
+### Without the probe
+
+The probe head is a home-made part. Without it the LightBurn bridge, flat mode, the close-up
+camera, sheet markers, the 10W's red dot and the air purifier all work. Probe here, the
+multi-point job, probed height maps and measuring a rotary object need it.
+
+1. Clear **Probe board address** (Settings > OctoBurn > Probe board). The probe's buttons then
+   say that they need the probe board, instead of "not answering".
+2. Tell the plugin where the laser is in focus on the bare laser platform. It keeps this as two
+   numbers, the **Bed height** and the laser module's **focus offset**, and focuses at their sum.
+   Without the probe only the sum matters: set the focus offset to 0 (Calibrate pane, Focus
+   offset, "Or type it") and type the focus Z as the Bed height (Settings > OctoBurn > Heights).
+3. To find that Z: home from OctoPrint (G28), and with the laser off jog Z down over the bare
+   platform, slowly, until a card of known thickness just drags under the module's lowest point.
+   The focus Z is the Z OctoPrint's Control tab shows then, minus the card's thickness, plus the
+   **Module gap** (how far the module's lowest point is above the work at focus: 10 mm for the
+   bare 10W hood, a few mm with an air-assist nozzle, so measure yours and set it in the settings).
+4. Check it with a burn: on scrap of known thickness, burn a short line with the Burn pane's
+   material thickness set to the true value, then to 0.5 mm more and 0.5 mm less. The thinnest,
+   sharpest line is in focus; correct the Bed height by the difference. This is the
+   [focus ladder](#focus-ladder-confirm-the-offset-on-material) done by hand.
+5. If the print bed, a spoil board or a jig stays on the platform, say so under **What is on the
+   bed** on the Burn pane: the Bed height is the bare platform's.
 
 ## Install
 
@@ -1191,7 +1216,8 @@ The buttons are refused while a job runs.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| ESP base URL | `http://laserprobe.local` | The probe board's ESPHome web server |
+| Probe board address (`esp_url`) | `http://laserprobe.local` | The probe board's ESPHome web server. Empty: no probe board, and the probe's buttons say so |
+| Bed height (`flat_bed_z`) | none | The bare laser platform's Z. Set by "Use last result as bed" after a Probe here on it, or typed (see [Without the probe](#without-the-probe)). Flat mode, close-ups, sheet markers and the red dot need it |
 | HTTP timeout | 2 s | For each request |
 | Arm wait | 1.0 s | After deploying, before the latch is cleared and checked |
 | Safe Z | none: capture it (automatic job only) | Travel at this height or higher. Must clear the object with the pin out |

@@ -74,6 +74,20 @@ $(function () {
         var controlTabActive = false;
 
         self.probeStatus = ko.observable({});
+        // Is a probe board set up (its address in the settings)? The probe is a home-made part: an
+        // owner without one clears the address, and everything that needs the probe says so and is
+        // switched off, instead of failing with "not reachable". Nothing is hidden from an owner
+        // who has one. True until the settings have been read, so nothing flickers on load.
+        self.probeConfigured = ko.observable(true);
+        self.probeBoardText = ko.pureComputed(function () {
+            var s = self.probeStatus() || {};
+            if (!self.probeConfigured()) return "No probe board set up";
+            return s.reachable === false ? "Probe board not answering" : (s.reachable ? "Probe board ok" : "Probe board: not asked yet");
+        });
+        self.probeNeedText = ko.pureComputed(function () {
+            return self.probeConfigured() ? "The probe buttons need a tap test this session (Control tab panel)."
+                : "These buttons need the probe board, and none is set up (Settings > OctoBurn > Probe board).";
+        });
         self.checking = ko.observable(false);
         self.checkResult = ko.observable("");
 
@@ -193,6 +207,7 @@ $(function () {
                 return "The printer is busy with a job.";
             }
             if (!self.canProbe()) return "You do not have permission to run this.";
+            if (!self.probeConfigured()) return "This needs the probe board, and none is set up (Settings > OctoBurn > Probe board).";
             if (self.settingsError()) return "Fix the settings first.";
             if (self.heightsMissing().length) return "Set safe Z and the Z floor first (Heights, above).";
             return "";
@@ -218,7 +233,7 @@ $(function () {
         });
 
         self.canProbeHere = ko.pureComputed(function () {
-            return self.canProbe() && !self.running() && self.printerReady() && self.sessionOk();
+            return self.canProbe() && !self.running() && self.printerReady() && self.sessionOk() && self.probeConfigured();
         });
 
         self.canStart = ko.pureComputed(function () {
@@ -324,6 +339,7 @@ $(function () {
         // -- the probe by hand ------------------------------------------------
 
         self.readProbe = function () {
+            if (!self.probeConfigured()) { self.probeStatus({configured: false}); return; }   // nothing to ask
             command("probe_status").done(function (status) { self.probeStatus(status || {}); })
                 .fail(function (response) { self.probeStatus({error: errorText(response)}); });
         };
@@ -869,6 +885,7 @@ $(function () {
                     self.error(data.error ? "Failed: " + data.error : "");
                     self.settingsError(data.settings_error || "");
                     self.espUrl(data.esp_url || "");
+                    self.probeConfigured(!!String(data.esp_url || "").trim());
                     if (!self.running()) self.pointsText(data.points || "");
                     self.modules(data.modules || []);
                     self.selectedModule(data.selected_module);
@@ -1986,6 +2003,9 @@ $(function () {
                 if (f.bed_z === undefined || f.bed_z === null) return {text: "Reading the bed's focus...", bad: false};
                 var h = number(self.uiFocusHeight()) || 0;
                 return {text: "Focus Z " + (f.bed_z + h).toFixed(2) + " = " + f.source + (h ? " + " + h.toFixed(1) + " mm" : ""), bad: false};
+            }
+            if (mode === "here" && !self.probeConfigured()) {
+                return {text: "Probe here needs the probe board, and none is set up: pick another way to focus.", bad: true};
             }
             if (mode === "here") {
                 var last = (self.hereRows() || []).slice(-1)[0];

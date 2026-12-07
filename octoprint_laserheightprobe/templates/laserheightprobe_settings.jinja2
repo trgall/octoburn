@@ -5,12 +5,12 @@
     heater commands.
   </div>
 
-  <h4>Probe device</h4>
+  <h4>Probe board</h4>
   <div class="control-group">
-    <label class="control-label">ESP base URL</label>
+    <label class="control-label" for="lhp-set-esp_url">Probe board address</label>
     <div class="controls">
-      <input type="text" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.esp_url">
-      <span class="help-block">The ESPHome probe controller. Its REST API must be reachable from the OctoPrint host.</span>
+      <input type="text" id="lhp-set-esp_url" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.esp_url">
+      <span class="help-block">The probe head's controller (an ESP32 running ESPHome), for example <code>http://laserprobe.local</code>. OctoPrint must be able to reach it. <strong>No probe board? Leave this empty:</strong> the probe's buttons then say they need it instead of failing, and you type the bed height under Heights.</span>
     </div>
   </div>
   <div class="control-group">
@@ -41,6 +41,18 @@
     <div class="controls">
       <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.z_floor">
       <span class="help-block">No default: deploy the pin, jog its tip to just above the bed or fixture, and capture it on the tab. No probing step goes below this. At least 0: soft endstops clamp Z at 0 without telling anyone.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-flat_bed_z">Bed height</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-flat_bed_z" min="0" max="400" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.flat_bed_z">
+        <span class="add-on">mm</span>
+      </div>
+      <span class="help-block">The Z of the bare laser platform. Flat mode focuses at this height plus the laser module's focus offset (Laser modules, below), and close-ups, the marker search and the red dot need it too. Empty: not set (0 to 400).</span>
+      <span class="help-block"><strong>With the probe board</strong> do not type it: touch the bare platform with Probe here and press "Use last result as bed" (Control tab).</span>
+      <span class="help-block"><strong>Without the probe board:</strong> find the Z at which the laser is in focus on the bare platform, and enter that Z minus the module's focus offset. If no focus offset is set yet, set it to 0 (Calibrate tab, Focus offset, "Or type it") and enter the focus Z itself. The README says how to find that Z ("Without the probe": a card under the module, or its focus ladder of test lines).</span>
     </div>
   </div>
   <div class="control-group">

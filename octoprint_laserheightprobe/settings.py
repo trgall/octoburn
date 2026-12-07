@@ -39,6 +39,8 @@ class SettingsError(ValueError):
 DEFAULT_MODULES = "10W = , 0, 0\n2W IR ="
 
 DEFAULTS = dict(
+    # The probe board's address. Empty: there is no probe board (it is a home-made part), so the
+    # probe's buttons say so instead of failing, and the bed height is typed in (flat_bed_z).
     esp_url="http://laserprobe.local",
     http_timeout=2.0,
     safe_z=None,
@@ -73,8 +75,10 @@ DEFAULTS = dict(
     calib_z_ref=None,
     calib_machine_z=None,
     calib_time=None,
-    # Flat bed: a Probe here trigger Z on the bare bed ("Use as bed"), so a Probe here can start
-    # from an object's height above it, like the rotary's known diameter.
+    # The bare laser platform's height: a Probe here trigger Z on it ("Use last result as bed"), or,
+    # without the probe board, typed on the settings page (the Z at which the laser is in focus on
+    # the bare platform, less the module's focus offset). Flat mode's focus, close-ups, the marker
+    # search and the red dot all need it; a Probe here can start from an object's height above it.
     flat_bed_z=None,
     # What is fitted on the bare laser platform, in mm above it: 0 for the bare platform, else the
     # height of the 3D-printing bed, spoil board or jig that stays on it. flat_bed_z is the BARE
@@ -600,6 +604,12 @@ def set_module_offset(text, name, offset):
 
 # -- the whole lot --------------------------------------------------------------
 
+NO_PROBE = ("this needs the probe board, and none is set up. If you have one, put its address in Settings > OctoBurn > "
+            "Probe board")
+NO_BED_HEIGHT = ("The bed height is not set. Type it in Settings > OctoBurn > Heights > Bed height, or, with the probe "
+                 "board, touch the bare bed with Probe here and press \"Use last result as bed\" (Control tab)")
+
+
 def heights_missing(raw):
     """The names of the heights that are not set yet, for the tab's message."""
     raw = dict(DEFAULTS, **(raw or {}))
@@ -630,9 +640,10 @@ def routine_config(raw, require_heights=True):
         config[key] = _boolean(raw[key])
 
     url = str(raw["esp_url"] or "").strip()
-    if not re.match(r"^https?://[^\s/]+", url):
-        raise SettingsError("esp_url %r must start with http:// or https:// and name a host" % url)
-    config["esp_url"] = url.rstrip("/")
+    if url and not re.match(r"^https?://[^\s/]+", url):
+        raise SettingsError("esp_url %r must start with http:// or https:// and name a host (or be empty: no "
+                            "probe board)" % url)
+    config["esp_url"] = url.rstrip("/") or None
     url = str(raw.get("headcam_url") or "").strip()
     if url and not re.match(r"^https?://[^\s/]+", url):
         raise SettingsError("headcam_url %r must start with http:// or https:// and name a host" % url)
