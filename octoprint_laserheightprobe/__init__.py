@@ -43,6 +43,7 @@ from . import bedcam, camera_model, closeup_plan, lightburn_camera, statefile
 from . import bedmesh
 from . import air as air_mod, purifier as purifier_mod, redot
 from . import filament as filament_mod
+from ._build import BUILD
 from .closeup_job import CloseupJob
 from .closeup_libs import CloseupError, versions as closeup_versions
 from .esp import EspError, EspProbe
@@ -559,6 +560,11 @@ class LaserHeightProbePlugin(
 
     def is_template_autoescaped(self):
         return True
+
+    def get_template_vars(self):
+        """For the templates, as plugin_laserheightprobe_<name>: which build of the fork this is
+        (_build.py), shown at the bottom of the tab."""
+        return dict(build=BUILD)
 
     def get_template_configs(self):
         return [
@@ -5091,6 +5097,7 @@ class LaserHeightProbePlugin(
             damaged=[dict(what=what, why=why) for what, why in sorted(self._damaged.items())],
             bed_mesh=self._bed_status_light(),
             filament=self._filament_quietly("status"),       # filament: the Filament card
+            build=BUILD,                                     # which build of the fork answers (_build.py)
         )
 
     def _rotary_status(self):

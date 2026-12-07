@@ -23,6 +23,31 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 `.pre-commit-config.yaml`). CI runs the lint, the whole suite and a package build on every push to
 `photogrammetry` and on every pull request.
 
+## The build number
+
+The original project's version is a fixed `0.1.0`, and the plugin is installed from a GitHub
+archive zip that carries no git history. So that an installed copy can be told from the original
+and from the build before it, the fork keeps a build number in
+`octoprint_laserheightprobe/_build.py` (`BUILD = "2026.12.07.1"`: the date and a counter within
+that day) and the matching version in `pyproject.toml` (`0.1.0+fork.20261207.1`). The tab shows
+it at its foot and the status carries it as `build`.
+
+```sh
+python tools/bump_build.py         # writes the next number into both files
+python tools/bump_build.py --show  # prints the current one
+```
+
+- Bump on `photogrammetry`, in the last commit before a push that will be installed on a machine,
+  whenever anything the installed plugin is made of has changed: Python, templates, JavaScript,
+  CSS, package data.
+- Do not bump for changes to the documentation, the tests, the tools or CI alone.
+- Do not bump on a feature branch: two branches that both bump change the same two lines and
+  collide. Bump once, after the merge.
+- A `pr/<slug>` branch for the original project is cut from `upstream/main`, which has no
+  `_build.py`: leave its version alone.
+- `tests/test_build.py` fails if the two files disagree or the format is wrong, so never edit one
+  of them by hand.
+
 ## Tests
 
 - Every behaviour change comes with a test. A bug fix comes with a test that fails without the fix.
