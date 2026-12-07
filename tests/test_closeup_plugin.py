@@ -402,10 +402,25 @@ def test_a_close_up_waits_until_the_machine_has_been_homed_since_it_connected(mo
     assert p._homed is False
 
 
+def test_every_camera_routine_that_moves_the_head_waits_for_a_home_since_the_printer_connected(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path)
+    p.on_event("Connected", {})                              # a power cycle or reconnect: position unknown
+    rig.machine.sent.clear()
+    for routine in (lambda: p._api_head_photo({}), lambda: p._macro_camera(0),
+                    lambda: p._api_markers_find(dict(clear=True)), lambda: p._api_dot_measure(dict(x=100, y=100)),
+                    lambda: p._api_dot_calibrate(dict(x=100, y=100, clear=True)), lambda: p._api_dot_map(dict(clear=True)),
+                    lambda: p._api_closeup_calib_capture(dict(stage="cross", clear=True))):
+        with pytest.raises(ValueError, match=r"home it first \(G28\)"):
+            routine()
+    assert not any(c.startswith(("G0", "G1")) for c in rig.machine.sent) and not p._running()
+    p.gcode_sent(None, None, "G28", None, "G28")
+    assert p._api_head_photo({})["ok"]
+
+
 def test_calibration_photos_need_the_bed_declared_clear(module, tmp_path):
     p, rig, screen = ready(module, tmp_path, model=False)
     rig.machine.sent.clear()
-    with pytest.raises(ValueError, match="clear"):
+    with pytest.raises(ValueError, match=r'tick "The bed holds nothing but the board'):
         p._api_closeup_calib_capture(dict(stage="board"))
     assert not any(c.startswith(("G0", "G1")) for c in rig.machine.sent)
 
@@ -636,7 +651,7 @@ def test_red_dot_refuses_without_calibration_or_confirmation(module, tmp_path):
     p._closeup_setup = lambda need_model=True, own_lock=False: (dict(), None, dict(o=(4.0, -2.5)))
     with pytest.raises(ValueError, match="calibrate the red dot"):
         p._api_dot_measure(dict(x=100.0, y=100.0))
-    with pytest.raises(ValueError, match="clear"):
+    with pytest.raises(ValueError, match=r'tick "The bed holds nothing but the board'):
         p._api_dot_calibrate(dict(x=100.0, y=100.0))
 
 

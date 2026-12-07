@@ -250,7 +250,7 @@ The messages of the calibration card, with causes and what to do, are in
 
 | Message | What to do |
 |---|---|
-| "tick the box to confirm the bed is clear first (clear: true): it may hold only the ..." | Tick the box at step 2 of the card. It clears itself after every run |
+| "tick \"The bed holds nothing but the board (or the crosses' paper)\" first (Calibrate tab, Close-up camera and red dot): the head goes down to Z..." | Tick the box at step 2 of the card. It clears itself after every run |
 | "only ... calibration photos found the board: need at least 6" (or "... found sheet ... of the board: need at least ...") | The board was not found in the photos. Use better, even light, with no glare. Check you picked the board you printed, and that it is taped flat |
 | "the new calibration is not lined up with the laser yet ..." | Burn the crosses, photograph them, press **Line the camera up with the laser** |
 | "... Correct the thickness and press Solve the lens again. ..." | Measure the board's thickness and correct the field |
@@ -281,7 +281,7 @@ The messages of the calibration card, with causes and what to do, are in
 | A marker's side is more than 2 % from the size you entered | The print is not at true size, or **Marker size** is wrong | Measure a marker's black square with a ruler and enter that. Print at 100 % |
 | The sheet is more than 0.3 mm rms from the layout it was compared with | The paper stretched, moved during the search, or does not lie flat | Tape it flat and search again. Check **Paper thickness** |
 | A note that a marker "was seen ... mm off the photo's centre" | The marker is near the right-hand edge of the bed, where the camera cannot be centred over it | Not an error. Move the sheet left if you want it better |
-| "the head crosses the bed at Z...: say the bed is clear (clear: true), with nothing ..." | The question before the search was not answered with OK | Press **Find sheet markers** again and answer the question |
+| "the head crosses the bed at Z...: press Find sheet markers and answer OK when it asks whether the bed is clear, ..." | The question before the search was not answered with OK | Press **Find sheet markers** again and answer the question |
 | "at Z... the 10W's hood would be ... mm above the bed (minimum clearance ... mm)" | The photo height is too low for your module | Raise "Advanced: photo height Z" |
 | The **Find sheet markers** button is grey | No camera calibration is in use, or a routine is running | [CALIBRATION.md](CALIBRATION.md) |
 

@@ -230,3 +230,21 @@ def test_every_pointer_to_a_settings_group_names_a_group_the_settings_page_has()
     assert len(pointers) >= 8
     for pointer in pointers:
         assert any(pointer.startswith(group) for group in groups), pointer
+
+
+def test_a_refusal_names_the_box_or_the_question_the_owner_answers_never_an_api_argument(module, tmp_path):
+    source = _read("__init__.py")
+    messages = re.findall(r'raise ValueError\((.*?)\)\n', source, re.S)
+    for message in messages:
+        assert not re.search(r"\(\w+: (true|false)\)", message), message
+    # the box the calibration refusals name is the box on the page
+    label = re.search(r'checked: closeupCalibClear">(.*?)</label>', tab(), re.S).group(1)
+    assert re.sub(r"\s+", " ", label).strip().startswith(module.CALIB_CLEAR_BOX + ":")
+    p, _, _ = __import__("test_closeup_plugin").ready(module, tmp_path)
+    for refused in (lambda: p._api_closeup_calib_capture(dict(stage="board")), lambda: p._api_dot_calibrate(dict(x=1, y=1))):
+        try:
+            refused()
+        except ValueError as exception:
+            assert 'tick "%s"' % module.CALIB_CLEAR_BOX in str(exception) and "clear:" not in str(exception)
+        else:
+            raise AssertionError("not refused")

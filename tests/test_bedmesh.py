@@ -530,7 +530,7 @@ def test_the_plan_for_each_setting_of_mesh_by_temperature():
 
 # -- G-code that must never reach this firmware --------------------------------------------------------
 
-@pytest.mark.parametrize("line", ["M420 S1", "M420 S0", "M420 V", "M420 Z0", "M420 S1 Z0", "M420 Z", "m420 v",
+@pytest.mark.parametrize("line", ["M420 S1", "M420 S0", "M420 V", "M420 Z0", "M420 S1 Z0", "M420 Z", "M420 Z-1", "M420 S1 Z-0.5", "m420 v",
                                   "G1029 P5", "G1029 A", "G1029 S", "G1029 S1", "G1029 D0.1",
                                   "G29 W I0 J0 Z9.0", "G28", "G1 X10 Z0.2", "M421 I0 J0 Z23.1", "M4200 Z5",
                                   "G270", "G2 X1 Y1 I1", "M117 fade Z10 C", "", "; G27"])
@@ -567,3 +567,13 @@ def test_motion_and_homing_lines_are_told_apart():
     assert not any(bedmesh.is_motion(c) for c in ("G28", "G10", "G11", "M104 S200", "G92 E0", "", "; G1 X1", "G1029 P5"))
     assert bedmesh.is_home("G28") and bedmesh.is_home("G28 X Y") and bedmesh.is_home("g28 ; home")
     assert not bedmesh.is_home("G280") and not bedmesh.is_home("G1 X1") and not bedmesh.is_home("G28.1")
+
+
+def test_the_settings_help_and_the_filter_agree_on_which_fade_heights_are_stopped():
+    import os
+    page = open(os.path.join(os.path.dirname(__file__), os.pardir, "octoprint_laserheightprobe", "templates",
+                             "laserheightprobe_settings.jinja2")).read()
+    assert "<code>Z</code> above 0; <code>Z0</code> or below turns fade off and is sent" in page
+    assert bedmesh.screen("M420 Z0.1")["why"].startswith("M420 Z0.1: Z0.1 would set a fade height")
+    for off in ("M420 Z0", "M420 Z-0.1", "M420 Z-10"):         # planner.h: a height of 0 or below is fade off
+        assert bedmesh.screen(off) is None, off

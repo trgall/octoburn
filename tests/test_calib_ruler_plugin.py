@@ -147,9 +147,9 @@ def test_the_large_board_is_refused_when_the_head_cannot_reach_its_highest_photo
 def test_the_large_board_needs_the_bed_declared_clear_and_a_known_board(module, tmp_path):
     p, rig, screen = ready(module, tmp_path, model=False)
     rig.machine.sent.clear()
-    with pytest.raises(ValueError, match="clear.*Z80"):
+    with pytest.raises(ValueError, match="nothing but the board.*Z80"):
         p._api_closeup_calib_capture(dict(stage="board", board="large"))
-    with pytest.raises(ValueError, match="clear.*Z40"):
+    with pytest.raises(ValueError, match="nothing but the board.*Z40"):
         p._api_closeup_calib_capture(dict(stage="board"))
     with pytest.raises(ValueError, match="board must be"):
         p._api_closeup_calib_capture(dict(stage="board", board="poster", clear=True))

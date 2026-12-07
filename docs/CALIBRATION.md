@@ -7,7 +7,7 @@ Everything here happens on the **Calibrate** pane of the OctoBurn tab, in the ca
 camera and red dot**. Words you do not know are in the [glossary](GLOSSARY.md).
 
 > **Safety.** Photographing the board moves the head by itself for about 10 to 25 minutes, down to
-> head height Z40 (A4 board) or Z80 (the other boards). The laser stays off, and OctoBurn disarms
+> head height Z40 (A4 board; higher with a small module gap) or Z80 (the other boards). The laser stays off, and OctoBurn disarms
 > it when the photos start. Shut the door (the photos stop if it opens) and keep the bed clear of
 > everything but the board. One step asks you to burn four small crosses from LightBurn: you arm
 > the laser for that yourself, as for any burn, with goggles on.
@@ -127,8 +127,12 @@ down to Z...**. Then **Photograph the board (about 25 min)**, or for the other b
 **What moves:** the head starts high and works down. At each height it visits a grid of positions
 over the board and takes one photo at each. For the large board and the two sheets that is nine
 positions at each of seven heights, Z330 down to Z80. For the A4 board, nine positions at each of
-five low heights (Z80 down to Z40) plus 11 photos from Z120 to Z290. The head comes back up at
-the end. The laser is disarmed, and LightBurn cannot move the head meanwhile.
+five low heights (Z80 down to Z40) plus 11 photos from Z120 to Z290. With a small module gap
+(an air-assist nozzle) the lowest heights would bring the module closer than **Hood clearance**
+to the board, so they are taken from the lowest height that keeps it, and the message under the
+buttons says so, for example "The board's photos from Z40 and Z45 are taken from Z46 instead:
+with a module gap of 2 mm the module would come closer than 10 mm to the board." The head comes
+back up at the end. The laser is disarmed, and LightBurn cannot move the head meanwhile.
 
 **You should see:** a blue bar with a progress bar and a **Stop** button, and under the buttons
 "... photos started; the head comes back up at the end." When it has finished: "Photos to solve:
@@ -313,7 +317,7 @@ box, and in the Activity log at the foot of the tab.
 | "The bed height is not set. Type it in Settings > OctoBurn > The bed and the laser module > Bed height, ..." | No bed height | [First-time setup, step 3](FIRST_SETUP.md#step-3-tell-octoburn-where-the-laser-is-in-focus-on-the-bare-bed) |
 | "the 10W focus offset is not set" | No focus offset for the 10W | The same step |
 | "LightBurn is running a job or a jog: wait until it is idle" | LightBurn is moving the head | Wait |
-| "tick the box to confirm the bed is clear first ..." | The box of step 2 is not ticked | Tick it (it clears itself after each start) |
+| "tick \"The bed holds nothing but the board (or the crosses' paper)\" first ..." | The box of step 2 is not ticked | Tick it (it clears itself after each start) |
 | "the enclosure door is open, and the calibration photos moves the head by itself: shut the door first" | Door open | Shut it |
 | "the enclosure door could not be read (M1010: ...), and the calibration photos moves the head by itself: ..." | The printer did not answer about the door | Press **Detect**, then try again |
 | "the large board is photographed from up to Z330, but the machine's Z limit is Z...: use the A4 board" | Not enough Z travel | Use the A4 board |

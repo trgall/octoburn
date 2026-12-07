@@ -1606,7 +1606,7 @@ $(function () {
             }
             command("closeup_calib_capture", ask).done(function (out) {
                 self.closeupCalibClear(false);
-                self.closeupCalibMessage(out.photos + " photos started; the head comes back up at the end.");
+                self.closeupCalibMessage(out.photos + " photos started; the head comes back up at the end." + (out.note ? " " + out.note : ""));
             }).fail(fail(self.closeupCalibMessage));
         };
         self.closeupCalibSolve = function () {

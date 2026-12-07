@@ -263,12 +263,20 @@ def crosses_svg(crosses, arm=CROSS_ARM):
     return "\n".join(lines + ["</svg>", ""])
 
 
-def calib_poses(stage, target, model, board="a4", lift=0.0):
+def board_floor(floor):
+    """The lowest whole-mm head Z at or above floor (None: no floor)."""
+    import math
+    return None if floor is None else float(math.ceil(floor - 1e-9))
+
+
+def calib_poses(stage, target, model, board="a4", lift=0.0, floor=None):
     """Head positions for calibration photos. stage "board": target is the board's middle in the
     B frame; board "a4" picks the plan, or "large" or "split" (two sheets about as big together:
     the same plan, target the middle of the pair). stage "cross": target is the list of burned
     crosses in the B frame (LB + o), and lift raises every cross photo (a camera fitted from Z80 up
-    is tied from Z80 up, not from below what it was fitted at)."""
+    is tied from Z80 up, not from below what it was fitted at). floor (A4 board): the lowest head
+    Z the module may come down to over the board; a level below it is taken from the floor
+    instead (rounded up to a whole mm), and levels that then meet are taken once."""
     if stage == "board" and board in ("large", "split"):
         poses = []
         for z, d in BOARD_LARGE_LEVELS:
@@ -280,15 +288,24 @@ def calib_poses(stage, target, model, board="a4", lift=0.0):
     if stage == "board" and board != "a4":
         raise ValueError("unknown board %r (a4, large or split)" % (board,))
     if stage == "board":
-        poses = []
+        low = board_floor(floor)
+        levels = []                                       # [z, d, the held-out level]
         for z, d in BOARD_LEVELS:
+            at = z if low is None or z >= low else low
+            same = [level for level in levels if level[0] == at and level[1] == d]
+            if same:
+                same[0][2] = same[0][2] or z == HOLDOUT_Z
+            else:
+                levels.append([at, d, z == HOLDOUT_Z])
+        poses = []
+        for z, d, held in levels:
             for j, dy in enumerate((-d, 0.0, d)):
                 for i, dx in enumerate((-d, 0.0, d)):
                     corner = i == 2 and j == 2
-                    poses.append(_pose(target, dx, dy, z, model, holdout=(z == HOLDOUT_Z or corner)))
+                    poses.append(_pose(target, dx, dy, z, model, holdout=(held or corner)))
         for z, offsets in BOARD_HIGH:
             for dx, dy in offsets:
-                poses.append(_pose(target, dx, dy, z, model, holdout=False))
+                poses.append(_pose(target, dx, dy, z if low is None else max(z, low), model, holdout=False))
         return poses
     if stage == "cross":
         if lift < 0:

@@ -181,6 +181,7 @@ def test_the_red_dots_pair_knows_the_photo_another_routine_left_on_the_touchscre
     rig = Rig()
     rig.machine.rotary = False
     p = make_plugin(module, rig, tmp_path)
+    p._homed = True                                          # as after a G28 since connecting
     p._settings.values["headcam_url"] = "http://screen.test:8080"
     p._headcam_get = SlowScreen().get
     config = dict(headcam_url="http://screen.test:8080", headcam_quality=8)

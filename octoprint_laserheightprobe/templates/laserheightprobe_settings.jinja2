@@ -486,7 +486,7 @@
         <input type="number" id="lhp-set-closeup_standoff" min="35" max="150" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_standoff">
         <span class="add-on">mm</span>
       </div>
-      <span class="help-block">The head's Z (as OctoPrint shows it) for a close-up of the bare bed. Over an object, or with something fitted on the bed, the head goes up by that height, so the gap to the work stays the same. It is a head height, not the distance from the camera to the work. It must be a height the camera calibration covers: the Camera tab shows that range beside its Stand-off field and offers to change this setting when it is outside. A calibration from the A4 board covers about 40 mm and up; one from the large board or the two Letter sheets starts at 80 mm. Allowed: 35 to 150 mm.</span>
+      <span class="help-block">The head's Z (as OctoPrint shows it) for a close-up of the bare bed. Over an object, or with something fitted on the bed, the head goes up by that height, so the gap to the work stays the same. It is a head height, not the distance from the camera to the work. It must be a height the camera calibration covers: the Camera tab shows that range beside its Stand-off field and offers to change this setting when it is outside. A calibration from the A4 board covers about 40 mm and up (higher with a small module gap); one from the large board or the two Letter sheets starts at 80 mm. Allowed: 35 to 150 mm.</span>
     </div>
   </div>
   <div class="control-group">
@@ -823,7 +823,7 @@
         <input type="checkbox" id="lhp-set-block_harmful_gcode" data-bind="checked: settings.plugins.laserheightprobe.block_harmful_gcode">
         Stop G-code that is harmful on this firmware
       </label>
-      <span class="help-block">With the print head fitted (or the head not known yet), these lines from a job or the terminal are not sent, and a message says why: <code>M420</code> with a fade height (<code>Z</code> above 0) or <code>C</code> (the word is cut out, the rest of the line is sent), <code>G29</code> without <code>W</code>, <code>G1029 W</code>, <code>G27</code>. The Snapmaker's mesh values are absolute heights, which these commands treat as small corrections, and two of them move to places that are not safe on this machine.</span>
+      <span class="help-block">With the print head fitted (or the head not known yet), these lines from a job or the terminal are not sent, and a message says why: <code>M420</code> with a fade height (<code>Z</code> above 0; <code>Z0</code> or below turns fade off and is sent) or <code>C</code> (the word is cut out, the rest of the line is sent), <code>G29</code> without <code>W</code>, <code>G1029 W</code>, <code>G27</code>. The Snapmaker's mesh values are absolute heights, which these commands treat as small corrections, and two of them move to places that are not safe on this machine.</span>
     </div>
   </div>
 </form>

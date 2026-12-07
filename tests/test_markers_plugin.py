@@ -300,7 +300,7 @@ def test_a_marker_search_needs_the_bed_declared_clear_and_says_how_tall_is_too_t
     p, rig, view = bed(module, tmp_path)
     rig.machine.sent.clear()
     for data in ({}, dict(clear="yes"), dict(clear=False)):
-        with pytest.raises(ValueError, match="crosses the bed at Z150: say the bed is clear .* more than 127 mm high"):
+        with pytest.raises(ValueError, match="crosses the bed at Z150: press Find sheet markers and answer OK .* more than 127 mm high"):
             p._api_markers_find(data)
     with pytest.raises(ValueError, match="at Z120: .* more than 97 mm high"):
         p._api_markers_find(dict(z=120))

@@ -335,7 +335,8 @@ means, is in [CALIBRATION.md](CALIBRATION.md). In short:
 2. Print it at 100 %, check its 100 mm line with a ruler, tape it flat in the middle of the bare
    bed, type its thickness.
 3. Tick the box that says the bed holds nothing but the board. Press **Photograph the board**:
-   56 photos, the card estimates about 25 minutes, and the head comes down to Z40.
+   56 photos, the card estimates about 25 minutes, and the head comes down to Z40 (with a small
+   module gap the lowest photos are taken higher, and the message under the buttons says from where).
 4. Press **Solve the lens**.
 5. Take the board off, tape plain paper down, burn the four crosses from LightBurn, tick the box
    again, press **Photograph the crosses (about 7 min)**, then **Line the camera up with the
