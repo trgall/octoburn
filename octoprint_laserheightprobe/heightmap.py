@@ -62,6 +62,26 @@ def firmware_geometry(grid=GRID):
     return GRID_START, (float(int(GRID_SPAN[0] / (grid - 1))), float(int(GRID_SPAN[1] / (grid - 1))))
 
 
+# Where the mesh dips below the lowest probed point the head runs that much lower than the focus
+# height. The laser module's lowest point is its gap above the work at focus, and at least this
+# much of the gap must be left there, or the map is refused.
+DIP_MARGIN = 0.5
+
+
+def check_dip(dip, gap):
+    """Raise MapError when the mesh dips (mm, below the lowest probed point) into the laser
+    module's gap: the module's lowest point would come within DIP_MARGIN of a surface level with
+    the lowest probed point. gap None (not known): nothing to compare with, the warning stays."""
+    if gap is None or dip is None:
+        return
+    if dip > gap - DIP_MARGIN:
+        raise MapError("just outside the probed area the mesh dips %.2f mm below the lowest probed point, so the "
+                       "head would run that much lower there, and the laser module's lowest point is only %.1f mm "
+                       "above the work at focus: it could touch (at most %.2f mm of dip is accepted). Probe a wider "
+                       "area, with points out to the edges of where the laser will work, and make the map again"
+                       % (dip, gap, max(gap - DIP_MARGIN, 0.0)))
+
+
 def samples_from(points, shift):
     """[(machine_x, machine_y, z, point)] from a job's points and its machine shift.
 
@@ -74,6 +94,14 @@ def samples_from(points, shift):
     for p in points or []:
         if p.get("z") is None:
             continue
+        try:
+            usable = all(math.isfinite(float(v)) for v in (p["x"], p["y"], p["z"], shift[0], shift[1]))
+        except (TypeError, ValueError, KeyError):
+            usable = False
+        if not usable:
+            # one such point makes every node of the fit NaN, and the mesh would be written with them
+            raise MapError("point X%s Y%s has a height of %s: not numbers a map can be made from. Probe it again "
+                           "or leave it out" % (p.get("x"), p.get("y"), p.get("z")))
         out.append((round(p["x"] + shift[0], 3), round(p["y"] + shift[1], 3), float(p["z"]), p))
     return out
 
@@ -96,9 +124,16 @@ MODEL = "a350-catmull-rom-3"            # maps fitted through this model carry t
 _VIRT_CACHE = {}
 
 
+def node_pitch(spacing):
+    """How far apart the A350 really lays the mesh's nodes for a stated spacing: whole-mm // 3 * 3
+    (28 -> 27 mm). Whatever places a height at a node must use this, not the stated spacing."""
+    return tuple(float((int(spacing[k]) // SUBDIVISIONS) * SUBDIVISIONS) for k in (0, 1))
+
+
 def effective_end(start, spacing, grid):
     """Where the A350's subdivided grid really ends (its spacing is whole-mm // 3 * 3)."""
-    return tuple(start[k] + (int(spacing[k]) // SUBDIVISIONS) * SUBDIVISIONS * (grid - 1) for k in (0, 1))
+    pitch = node_pitch(spacing)
+    return tuple(start[k] + pitch[k] * (grid - 1) for k in (0, 1))
 
 
 def _cr(t):
@@ -316,6 +351,7 @@ def build(points, shift, start=None, spacing=None, grid=GRID, tolerance=0.5, foc
                     nodes[i][j] = nodes[t[0]][t[1]]
     _fill_outwards(nodes)
     dip = -min(v for col in nodes for v in col)
+    check_dip(dip, focus_gap)
 
     misses = []
     for (mx, my, h), (_, _, _, p) in zip(heights, found):

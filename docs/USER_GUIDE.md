@@ -370,6 +370,12 @@ mistakes. They do not replace you.
 - **Door open: no firing.** Opening the door disarms an armed laser and stops the purifier. A
   LightBurn job in progress is stopped and ends in an alarm, as it does when you press Disarm
   ([section 3](#3-a-flat-burn-start-to-finish), step 6).
+- **Door open: the head does not move by itself.** The head photo, close-ups, calibration
+  photos, the marker search, the red dot's routines and the automatic home ask the printer for
+  the door before they start and refuse while it is open, or when the printer does not answer.
+  Opening the door while one of them, or a probe routine, is moving the head stops it (the tap
+  test, which moves nothing, carries on). A printer that reports no enclosure door is not held
+  back. Jogging by hand and LightBurn's own moves are not stopped by the door.
 - **The armed state shows everywhere.** The tab's red bar, OctoPrint's sidebar and the Control
   tab's panel all show it, with **Disarm**, and keep themselves up to date.
 - **Laser not seated: no firing.** The module reports whether it is clipped on.

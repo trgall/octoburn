@@ -352,7 +352,7 @@ class RotaryEmitter(object):
         self.shifted = (self.shifted[0] + dx, self.shifted[1] + dy)
 
     def check_burn(self, y):
-        if y < self.s.y_lo - self.margin or y > self.s.y_hi + self.margin:
+        if not self.s.y_lo - self.margin <= y <= self.s.y_hi + self.margin:    # written so that NaN is refused too
             raise TranslateError("a burn at machine Y%.2f is outside the measured body Y%.2f to "
                                  "Y%.2f: move it in LightBurn or change y_origin"
                                  % (y, self.s.y_lo, self.s.y_hi))

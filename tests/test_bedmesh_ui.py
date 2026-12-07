@@ -185,7 +185,7 @@ def test_a_held_print_shows_why_with_print_anyway_and_the_page_fetches_it_when_i
     message = _function(JS, "onDataUpdaterPluginMessage")
     block = message[message.index('data.type === "bed_mesh"'):]
     block = block[:block.index("return;")]
-    assert "new PNotify" in block and "self.refresh()" in block and 'hide: data.level === "info"' in block
+    assert "notify(data.title, data.message" in block and "self.refresh()" in block and 'data.level === "info");' in block
     light = _function(JS, "bedApplyLight")
     assert "had.guard_at !== now.guard_at" in light and "self.refresh()" in light
     assert "bedApplyLight(data);" in _function(JS, "applyState")

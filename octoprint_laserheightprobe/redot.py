@@ -83,7 +83,13 @@ def core(grey, near, r=30, frac=0.85):
     h, w = grey.shape
     xa, xb, ya, yb = max(0, x0 - r), min(w, x0 + r + 1), max(0, y0 - r), min(h, y0 + r + 1)
     win = grey[ya:yb, xa:xb]
+    if win.size == 0:
+        raise CloseupError("the red dot was looked for outside the photo")
     bg, mx = float(np.median(win)), float(win.max())
+    if not mx > bg:
+        # more than half the window is as bright as its brightest pixel (a glare, a saturated
+        # patch): there is no core to weigh, and the weights below would all be zero
+        raise CloseupError("the red dot is lost in a bright patch of the photo (glare, or the light is too close)")
     mask = (win >= bg + frac * (mx - bg)).astype(np.uint8)
     n, lab, stats, _ = cv2.connectedComponentsWithStats(mask)
     yy, xx = np.unravel_index(int(np.argmax(win)), win.shape)
@@ -91,6 +97,8 @@ def core(grey, near, r=30, frac=0.85):
     wgt = (win - bg) * (lab == k)
     gy, gx = np.mgrid[0:win.shape[0], 0:win.shape[1]]
     s = float(wgt.sum())
+    if not s > 0.0:
+        raise CloseupError("the red dot's bright core has no weight in the photo: not a dot")
     return xa + float((wgt * gx).sum()) / s, ya + float((wgt * gy).sum()) / s, int(stats[k, cv2.CC_STAT_AREA])
 
 
@@ -109,6 +117,17 @@ class DotModel(object):
         self.residual_px = residual_px
         self.holdout = holdout
         self.time = time
+
+    def check(self):
+        """ValueError unless every number is one (a file can hold NaN: every comparison with it is
+        false, so the guards on the readings would let it through)."""
+        import math
+        values = [self.a, self.b, self.c, self.ly0, self.ly1] + list(self.p0) + list(self.d) + list(self.z_range)
+        if len(self.p0) != 3 or len(self.d) != 3 or not all(math.isfinite(v) for v in values):
+            raise ValueError("its numbers are not all numbers")
+        if self.d[2] == 0.0 or self.b == 0.0:
+            raise ValueError("it describes no light ray")
+        return self
 
     def column(self, z, h=0.0, lift=0.0):
         return self.a + self.b / (z + lift + self.c - h)

@@ -76,7 +76,7 @@
     <label class="control-label">Laser focus gap</label>
     <div class="controls">
       <input type="number" step="0.5" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.map_focus_gap"> mm
-      <span class="help-block">The distance from the lowest part of the laser module to its focus. With it, the plugin warns when an object's height range is so big that a lost height map would put the head into the tallest part. Leave empty if unknown.</span>
+      <span class="help-block">The distance from the lowest part of the laser module to its focus. With it, the plugin warns when an object's height range is so big that a lost height map would put the head into the tallest part, and refuses a height map that dips so far below its lowest probed point, outside the probed area, that the module could touch there. Leave empty to use the module gap from the LightBurn bridge settings.</span>
     </div>
   </div>
   <div class="control-group">

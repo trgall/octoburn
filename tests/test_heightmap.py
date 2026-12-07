@@ -205,3 +205,47 @@ def test_a_refit_keeps_the_plateau():
     again = heightmap.refit(built, [42.0, 34.0], [27.0, 29.0])       # the grid the printer reports
     flat = [v for col in again["nodes"] for v in col]
     assert again["plateau"] and min(flat) > -0.25 * 27 and max(flat) < again["range"] + 0.25 * 27
+
+
+# -- a dip into the laser module's gap (2026-12-07) -------------------------------------------------
+# Outside the probed area the fit carries the slope on, below the lowest probed point, and the
+# firmware lowers the head by that much there. That was only a warning, whatever the module's gap.
+
+def wedge_points():
+    """A 3 mm wedge probed over 60 x 60 mm in the middle of the bed."""
+    return grid_points(lambda x, y: 10.0 + 0.05 * (x - 120.0))
+
+
+def test_a_map_that_dips_into_the_laser_modules_gap_is_refused():
+    dip = heightmap.build(wedge_points(), (0.0, 0.0), focus_gap=None)["dip"]
+    assert dip > 1.0                                               # the wedge's slope, carried on past its low edge
+    with pytest.raises(heightmap.MapError, match=r"dips %.2f mm below the lowest probed point.*only 2.0 mm above "
+                                                 r"the work at focus.*Probe a wider area" % dip):
+        heightmap.build(wedge_points(), (0.0, 0.0), focus_gap=2.0)
+    with pytest.raises(heightmap.MapError, match="at most"):
+        heightmap.build(wedge_points(), (0.0, 0.0), focus_gap=dip + heightmap.DIP_MARGIN - 0.01)
+
+
+def test_a_dip_that_leaves_the_module_clear_is_still_only_a_warning():
+    dip = heightmap.build(wedge_points(), (0.0, 0.0), focus_gap=None)["dip"]
+    for gap in (dip + heightmap.DIP_MARGIN + 0.01, 10.0, None):
+        m = heightmap.build(wedge_points(), (0.0, 0.0), focus_gap=gap)
+        assert m["dip"] == dip and any("dips up to" in w for w in m["warnings"]), gap
+
+
+def test_the_dip_check_itself():
+    heightmap.check_dip(0.0, 2.0)
+    heightmap.check_dip(1.5, 2.0)                                  # half a millimetre of the gap is left
+    heightmap.check_dip(5.0, None)                                 # no gap known: nothing to compare with
+    heightmap.check_dip(None, 2.0)                                 # a map from before the dip was kept
+    for dip, gap in ((1.51, 2.0), (2.17, 2.0), (0.6, 1.0), (0.01, 0.0)):
+        with pytest.raises(heightmap.MapError, match="it could touch"):
+            heightmap.check_dip(dip, gap)
+
+
+def test_a_refit_to_the_printers_grid_is_checked_too():
+    m = heightmap.build(wedge_points(), (0.0, 0.0), focus_gap=10.0)
+    moved = heightmap.refit(m, [m["start"][0] + 9.0, m["start"][1]], m["spacing"])
+    assert moved["dip"] > 0
+    with pytest.raises(heightmap.MapError, match="it could touch"):
+        heightmap.refit(dict(m, focus_gap=1.0), [m["start"][0] + 9.0, m["start"][1]], m["spacing"])

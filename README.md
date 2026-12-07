@@ -52,8 +52,9 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
   the time left), LightBurn's connection, the enclosure door, which surface map the printer follows, the rotary
   measurement and the air purifier. It refreshes by itself every few seconds while it can be seen,
   the armed time counts down, and it says "Status unknown" once OctoPrint has not answered for 10 s.
-- **Safety bar**: appears only while the laser is armed (with Disarm), a job runs (with Stop), a
-  tap is needed, LightBurn's job ended in an alarm (with the reason and how to clear it), or
+- **Safety bar**: appears only while the laser is armed (with Disarm), a job or a routine that
+  moves the head runs (with Stop: it also ends a red-dot measurement, map, calibration or check
+  and the head photo before their next move), a tap is needed, LightBurn's job ended in an alarm (with the reason and how to clear it), or
   something failed. The armed and running bars stay in view while you scroll.
 - **Sidebar and Control tab**: the OctoBurn entry in OctoPrint's sidebar and the panel in the
   Control tab show the same state on every OctoPrint tab: "LASER ARMED" with the time left and a
@@ -63,7 +64,7 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
   rotary, rotary when the rotary is plugged in and its measurement is current. Setting
   `auto_mode` to Off pauses this until a mode is picked. With `auto_home` on (off by default) the head also homes by
   itself (G28: Z up, then X and Y) after OctoPrint connects, and once more to clear a work origin that stops the mode
-  being set: only with the door not open, the rotary unplugged and nothing running. A dry run is one click. Then arm the laser. Arm is a two-step click, and when it
+  being set: only with the door read since the printer connected and not open (a printer with no enclosure reports none and is not held back), the rotary unplugged and nothing running. A dry run is one click. Then arm the laser. Arm is a two-step click, and when it
   cannot arm the button says why: no mode, door open, laser not seated or printer busy.
 - **Camera**: the close-up camera, drawing a box, measuring it with the red dot and marking it as an
   obstacle; obstacles show in red on the photo.
@@ -334,7 +335,10 @@ follows the surface without LightBurn knowing.
    plane fits exactly and tight curves less well. It warns when the worst miss is over the
    tolerance, when the mesh dips below the lowest point just outside the probed area, and when
    the height range is bigger than the laser's focus gap. A lost mesh would then leave the head
-   at the low focus height over the tall parts.
+   at the low focus height over the tall parts. The gap is `map_focus_gap` when it is set, else
+   `module_gap`. A map is **refused**, when it is made and again when it is loaded, if the dip
+   outside the probed area would leave less than 0.5 mm of that gap: the head runs that much
+   lower there and the module could touch. Probe a wider area and make the map again.
 3. Press **Load into printer** with the laser fitted. The plugin checks the toolhead (M1006)
    is a laser, keeps a copy of the current mesh, writes the map (G1029, M421),
    reads it back, then turns fade off and levelling on (M420 Z0 S1). Nothing moves.
@@ -765,18 +769,27 @@ motion is locked until a keyed job has arrived. That would refuse Frame before t
 The key would also travel in plain text. Encryption needs a tunnel (stunnel or SSH) between the
 two computers.
 
-The close-up camera images (`/plugin/laserheightprobe/closeup.mjpg`, `closeup.jpg`,
-`headcam.jpg`) are served **without an API key**, because LightBurn's network camera cannot send
-OctoPrint's key header: anyone on the LAN can view them. The plugin's commands
+The camera images LightBurn reads (`/plugin/laserheightprobe/closeup.mjpg`, `headcam.mjpg`,
+`closeup.jpg`, `headcam.jpg`) are served **without an API key**, because LightBurn's network
+camera cannot send OctoPrint's key header: anyone on the LAN can view them. At most 8 of the
+streams are open at once. The plugin's other files (the tab's preview of the close-up, the
+calibration board and photos, the marker positions, the burn close-ups) need a login or an API
+key with the View permission. The plugin's commands
 (`/api/plugin/laserheightprobe`) do need OctoPrint's API key or a logged-in session plus the
-plugin permissions below. LightBurn's own UDP control port, 19840, which loads and starts files
+plugin permissions below. Every number a command takes is checked before anything moves: one
+that is not a finite number (JSON's `NaN` and `Infinity` included) or is outside its range is
+refused with a message that says the range. LightBurn's own UDP control port, 19840, which loads and starts files
 from scripts, listens on 127.0.0.1 of the computer running LightBurn only.
 
 1. Pick the mode in OctoPrint: `{"command": "bridge_mode", "mode": "rotary" | "flat" | "off",
    "laser": false, "dry_run": false}`. Rotary binds the stored rotary measurement and the
    module's focus offset; flat binds the last Probe here (under an hour old) plus the offset, and
    the M211 soft limits less the beam offset. The work-offset guard (step counters - M114 + M206)
-   must be zero. A new probe job, a printer disconnect or another mode drops it.
+   must be zero. A new probe job, a printer disconnect or another mode drops it. Flat mode
+   also takes `focus_z` (the focus height itself) or `height` (mm above the bare bed). A
+   `focus_z` is refused when it is more than 1 mm under the bare bed's own focus (the bed
+   height plus the module's focus offset, or the loaded height map's base focus) or above the
+   printer's Z limit; with no bed height set it must be at least `module_gap`.
 2. Arm the laser for `bridge_arm_minutes`: `{"command": "bridge_laser", "laser": true}`. Unarmed,
    only S0 motion runs (Frame, jog); a burn is refused. `dry_run` sends every burn at S0. A
    LightBurn disconnect disarms it (the mode stays).
@@ -1075,8 +1088,8 @@ close-up's path, and so on). Nothing fails loudly.
 The history keeps the last 50 jobs in `burns.json` in the plugin's data folder, each with its
 time, duration, mode, burned bounds (LightBurn mm), dose in joules, maximum power, focus Z and
 close-up status; the crops are `burns/<id>.jpg`, served at
-`/plugin/laserheightprobe/burns/<id>.jpg`. They are open like `closeup.jpg`, and only ids in the
-history are served.
+`/plugin/laserheightprobe/burns/<id>.jpg`. They need the View permission (a login or an API
+key), and only ids in the history are served.
 **Clear the list** (API command `burns_clear`, PROBE permission) wipes the history and its photos.
 Turn the automatic close-up off with **Take a close-up of the burned area after each LightBurn
 burn** (`burn_closeup_after`, on by default) in the settings, under Head camera and close-ups;
@@ -1187,6 +1200,21 @@ The buttons are refused while a job runs.
 
 ## Settings
 
+A save with a value that is not safe to use is refused as a whole: nothing in OctoBurn's
+settings changes, and a pop-up and the activity log say which value and why ("The OctoBurn
+settings were NOT saved: ..."). OctoPrint's own dialog closes as if the save had worked, so
+look for that message.
+
+**Updating from a version whose X backlash default was 0.52 mm.** `bridge_backlash_x` (X
+backlash, under LightBurn bridge) used to default to 0.52 mm, the value measured on the machine
+the bridge was written on. The default is now 0: no correction until you have measured your
+own machine. An install that never set the value has been burning with 0.52 mm, so on its
+first start with this version the plugin writes 0.52 into its settings and says so once in
+OctoPrint's log and in the activity log. Nothing changes until you change it: measure your
+machine's backlash with split-line burns, set the value (0 if it has none), and set the bridge
+mode again. An install that already holds a value, or already uses a setting that only exists
+since the default changed (`auto_home`), is left as it is.
+
 | Setting | Default | Meaning |
 |---|---|---|
 | ESP base URL | `http://laserprobe.local` | The probe board's ESPHome web server |
@@ -1218,7 +1246,13 @@ The buttons are refused while a job runs.
 | `mesh_restore_save` | off | `M500` after a stored mesh is put back, so it survives a power cycle |
 | `block_harmful_gcode` | on | With the print head fitted, do not send `M420 Z`/`C`, plain `G29`, `G1029 W` or `G27` |
 
-The last results are saved as `last_results.json` in the plugin's data folder.
+The last results are saved as `last_results.json` in the plugin's data folder. Every file the
+plugin keeps there (results, the height map, the print mesh copy, the rotary measurement, the
+calibrations) is written whole or not at all: to a temporary file, flushed to the disk, then
+renamed over the old one, so a power cut leaves the old file. A file that cannot be written or
+read is named in a red line at the top of the tab ("Something stored could not be read or saved") and
+in the activity log. A height map is not loaded into the printer unless the copy of the print
+mesh is on disk first.
 
 ## Development
 
