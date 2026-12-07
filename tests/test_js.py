@@ -139,6 +139,22 @@ def test_refusals_pop_up_under_the_title_the_server_sends():
     assert 'title: data.title || "OctoBurn"' in _function(source, "onDataUpdaterPluginMessage")
 
 
+def test_a_stop_that_does_not_get_through_says_so():
+    stop = _function(_source(), "abort")
+    assert ".fail(" in stop and "Stop did not get through" in stop and "PNotify" in stop
+
+
+def test_the_run_bar_has_a_name_for_every_job_the_server_starts():
+    root = os.path.join(os.path.dirname(JS), os.pardir, os.pardir)
+    with open(os.path.join(root, "__init__.py")) as handle:
+        server = handle.read()
+    modes = set(re.findall(r'self\._start\([^\n]*?,\s*"(\w+)"', server))
+    modes |= set(re.findall(r'type="started",\s*mode="(\w+)"', server))
+    assert {"job", "here", "tap", "calibrate", "rotary", "closeup", "closeup_calib", "markers"} <= modes
+    names = set(re.findall(r"(\w+):\s*\"", _function(_source(), "uiRunTitle")))
+    assert modes - names == set()                              # none falls back to "Working"
+
+
 def test_the_bridges_alarm_is_read_from_the_status():
     source = _source()
     alarm = _function(source, "uiAlarm")

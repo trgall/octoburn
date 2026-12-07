@@ -456,7 +456,14 @@ $(function () {
             }).fail(fail());
         };
 
-        self.abort = function () { command("abort"); };
+        // Stop is never greyed out; if it does not get through, say so
+        self.abort = function () {
+            command("abort").fail(function (response) {
+                var text = "Stop did not get through: " + errorText(response);
+                self.error(text);
+                new PNotify({title: "OctoBurn", text: text, type: "error", hide: false});
+            });
+        };
 
         // -- results --------------------------------------------------------------
 
@@ -1568,8 +1575,9 @@ $(function () {
         }
         self.uiRunTitle = ko.pureComputed(function () {
             var names = {calibrate: "Calibration touch", closeup: "Close-up", rotary: "Measuring the rotary object",
-                         probe: "Measuring the points", here: "Probe here", tap: "Tap test", dot: "Red dot",
-                         markers: "Finding the markers"};
+                         probe: "Measuring the points", job: "Measuring the points", here: "Probe here",
+                         tap: "Tap test", dot: "Red dot", markers: "Finding the markers",
+                         closeup_calib: "Taking the calibration photos"};
             return names[self.mode()] || "Working";
         });
         self.uiArmed = ko.pureComputed(function () { return !!(self.bridge() || {}).laser_seconds_left; });

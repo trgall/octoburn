@@ -72,7 +72,8 @@
   </p>
   <div class="laserheightprobe-row">
     <button class="btn btn-primary btn-large" data-bind="click: probeHere, enable: canProbeHere, text: probeButtonText">Probe here</button>
-    <button class="btn btn-danger" data-bind="click: abort, enable: running">Abort</button>
+    <!-- never greyed out: a page that has not heard of the job must still be able to stop it -->
+    <button class="btn btn-danger" data-bind="click: abort">Abort</button>
     <button class="btn" data-bind="click: tapTest, enable: canProbe() && !running() && printerReady(), css: {'btn-warning': !sessionOk()}">Tap test</button>
   </div>
   <p class="muted laserheightprobe-compact" data-bind="visible: hereArea() === 'point'">

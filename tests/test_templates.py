@@ -82,6 +82,17 @@ def _tags(source, tag="button"):
     return [(bind, re.sub(r"<[^>]+>|\s+", " ", text).strip()) for bind, text in found]
 
 
+def test_disarm_and_stop_are_never_greyed_out():
+    """Whatever the page believes is running: its belief may be out of date."""
+    seen = 0
+    for name in ("laserheightprobe_tab.jinja2", "laserheightprobe_control.jinja2", "laserheightprobe_sidebar.jinja2"):
+        for bind, text in _tags(_template(name)):
+            if re.search(r"click:\s*(uiDisarm|abort)\b", bind):
+                seen += 1
+                assert "enable" not in bind and "disable" not in bind and "visible" not in bind, (name, text, bind)
+    assert seen >= 6          # Disarm: the bar, the Laser card, the sidebar, the panel; Stop: two bars and the panel
+
+
 def test_the_sidebar_and_the_control_tab_panel_show_the_laser_state_with_a_disarm_button():
     """The OctoBurn tab sits in OctoPrint's overflow menu: "is the laser armed?" must be answered
     on every tab, in words and an icon, not by colour alone."""
@@ -126,3 +137,28 @@ def test_the_camera_pane_asks_for_no_image_before_there_is_one():
     empty = source[source.index("<!-- ko if: closeupImage() === false -->"):opened]
     assert "No overview yet" in empty and "Overview" in empty and "<img" not in empty
     assert 'alt="Photo of the bed from above"' in inside
+
+
+def test_controls_that_would_disturb_a_running_job_wait_for_it():
+    """What each does while a routine runs: Pointer on and the purifier test send their own lines
+    through the printer; Read asks the probe board the job is using; a new focus offset changes the
+    numbers the job's results are shown with; the board and its thickness are what Solve sends."""
+    source = _template("laserheightprobe_tab.jinja2")
+    buttons = _tags(source)
+
+    def binds(text, click):
+        found = [b for b, t in buttons if t == text and ("click: " + click) in b]
+        assert found, (text, click)
+        return found
+    for text, click in (("Pointer on", "function () { bridgePointer(true); }"), ("Test (5 s)", "purifierTest"),
+                        ("Clear the list", "burnClear"), ("Read", "readProbe"), ("Save offset", "saveFromFocus"),
+                        ("Save offset", "saveFromTouch"), ("Save offset", "saveTyped"), ("Clear", "clearOffset")):
+        for bind in binds(text, click):
+            assert "!running()" in bind, (text, bind)
+    for field in ("value: closeupCalibBoard", "value: closeupCalibPaper", "checked: closeupCalibRefine"):
+        assert re.search(r'data-bind="%s, enable: !running\(\)"' % re.escape(field), source), field
+    # switching things off is never held back by a job
+    for text, click in (("Pointer off", "function () { bridgePointer(false); }"), ("Stop the purifier", "purifierStop"),
+                        ("Off", "function () { bridgeMode('off'); }")):
+        for bind in binds(text, click):
+            assert "running" not in bind, (text, bind)

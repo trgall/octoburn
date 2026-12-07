@@ -203,7 +203,7 @@
         <!-- ko if: uiArmed -->
         <button class="btn btn-danger" data-bind="click: uiDisarm"><i class="fas fa-power-off"></i> Disarm</button>
         <!-- /ko -->
-        <button class="btn" data-bind="click: function () { bridgePointer(true); }, enable: canProbe() && bridge().mode && !bridge().pointer"
+        <button class="btn" data-bind="click: function () { bridgePointer(true); }, enable: canProbe() && bridge().mode && !bridge().pointer && !running()"
                 title="LightBurn's Fire button and laser-on framing: the 10W's beam capped low, or the 2W IR's crosshair"><i class="far fa-dot-circle"></i> Pointer on</button>
         <button class="btn" data-bind="click: function () { bridgePointer(false); }, enable: canProbe() && bridge().pointer"><i class="far fa-circle"></i> Pointer off</button>
       </div>
@@ -217,7 +217,7 @@
       <p data-bind="text: purifierText"></p>
       <div class="lhp-actions">
         <button class="btn btn-small" data-bind="click: purifierStop, enable: purifierInfo().power || (purifierInfo().phase && purifierInfo().phase !== 'idle')"><i class="fas fa-stop"></i> Stop the purifier</button>
-        <button class="btn btn-small" data-bind="click: purifierTest, enable: canProbe() && printerReady() && purifierInfo().phase === 'idle'" title="Socket on, gear 1 for 5 s, then off: checks the wiring">Test (5 s)</button>
+        <button class="btn btn-small" data-bind="click: purifierTest, enable: canProbe() && printerReady() && purifierInfo().phase === 'idle' && !running()" title="Socket on, gear 1 for 5 s, then off: checks the wiring">Test (5 s)</button>
       </div>
       <p class="lhp-msg" data-bind="text: purifierMessage, visible: purifierMessage"></p>
     </div>
@@ -242,7 +242,7 @@
         </div>
       </div>
       <div class="lhp-actions" data-bind="visible: burnRows().length">
-        <button class="btn btn-small" data-bind="click: burnClear, enable: canProbe()"><i class="fas fa-trash"></i> Clear the list</button>
+        <button class="btn btn-small" data-bind="click: burnClear, enable: canProbe() && !running()"><i class="fas fa-trash"></i> Clear the list</button>
       </div>
       <p class="muted lhp-small" data-bind="visible: !(burnHistory() || {}).enabled">The close-up after a burn is off (OctoBurn settings, Head camera and close-ups).</p>
       <p class="lhp-msg text-error" data-bind="text: burnMessage, visible: burnMessage"></p>
@@ -608,7 +608,7 @@
         <span class="text-error" data-bind="text: probeStatus().error"></span>
       </p>
       <div class="btn-group laserheightprobe-buttons">
-        <button class="btn btn-small" data-bind="click: readProbe">Read</button>
+        <button class="btn btn-small" data-bind="click: readProbe, enable: !running()">Read</button>
         <button class="btn btn-small" data-bind="click: function () { probeButton('deploy'); }, enable: canProbe() && !running()">Deploy</button>
         <button class="btn btn-small" data-bind="click: function () { probeButton('stow'); }, enable: canProbe() && !running()">Stow</button>
         <button class="btn btn-small" data-bind="click: function () { probeButton('reset'); }, enable: canProbe() && !running()">Reset alarm</button>
@@ -674,14 +674,14 @@
           <div class="lhp-fields">
             Laser focus Z <input type="number" step="any" class="input-small" data-bind="value: laserFocusZ">
             <button class="btn btn-small" data-bind="click: useCurrentZ, enable: canProbe() && !running()">Use current Z</button>
-            <button class="btn btn-small btn-primary" data-bind="click: saveFromFocus, enable: canProbe() && hasReference()">Save offset</button>
+            <button class="btn btn-small btn-primary" data-bind="click: saveFromFocus, enable: canProbe() && hasReference() && !running()">Save offset</button>
           </div>
           <div class="lhp-fields">
             Or the card method, a card under the hood just drags at Z <input type="number" step="any" class="input-small" data-bind="value: touchZ">
             <button class="btn btn-small" data-bind="click: useCurrentTouchZ, enable: canProbe() && !running()">Use current Z</button>
             card <input type="number" step="any" min="0" max="2" class="input-mini" data-bind="value: cardThickness" placeholder="mm">
             + focal distance <input type="number" step="any" class="input-mini" data-bind="value: focalDistance">
-            <button class="btn btn-small" data-bind="click: saveFromTouch, enable: canProbe() && hasReference()">Save offset</button>
+            <button class="btn btn-small" data-bind="click: saveFromTouch, enable: canProbe() && hasReference() && !running()">Save offset</button>
           </div>
           <div class="muted lhp-small">The card lifts the hood by its own thickness (0 if the hood touches the bare surface). Focal distance: 10 for the 10W.</div>
           <div class="lhp-small" data-bind="text: touchPreview, css: {'text-error': touchPreviewWarning, muted: !touchPreviewWarning()}"></div>
@@ -693,8 +693,8 @@
         </li>
         <li>
           Or type it: <input type="number" step="any" class="input-small" data-bind="value: typedOffset">
-          <button class="btn btn-small" data-bind="click: saveTyped, enable: canProbe">Save offset</button>
-          <button class="btn btn-small" data-bind="click: clearOffset, enable: canProbe">Clear</button>
+          <button class="btn btn-small" data-bind="click: saveTyped, enable: canProbe() && !running()">Save offset</button>
+          <button class="btn btn-small" data-bind="click: clearOffset, enable: canProbe() && !running()">Clear</button>
         </li>
       </ol>
       <p data-bind="text: offsetMessage, css: {'text-error': offsetWarning}"></p>
@@ -707,7 +707,7 @@
       <p class="muted lhp-small">Only needed once, or after the camera or the module is knocked. Each step uses the newest photos; nothing is used until the last button.</p>
       <ol>
         <li>Board:
-          <select class="input-xlarge" data-bind="value: closeupCalibBoard">
+          <select class="input-xlarge" data-bind="value: closeupCalibBoard, enable: !running()">
             <option value="a4">A4: 13 x 18 squares of 15 mm (close-ups, Z40 to Z290)</option>
             <option value="large">Large: 13 x 17 squares of 20 mm, 260 x 340 mm (Z80 to Z330)</option>
             <option value="split">Two Letter sheets: 13 x 10 and 13 x 6 squares of 20 mm, side by side (Z80 to Z330)</option>
@@ -722,13 +722,13 @@
           at 100 % (no scaling) and tape it flat in the middle of the bare bed. It need not print true to size: the head's own moves measure it.
           <span data-bind="visible: closeupCalibBoard() === 'split'">Lay the two sheets next to each other, long edges together, not overlapping,
             the pair in the middle of the bed. How exactly they lie to each other does not matter: each sheet is measured on its own.</span>
-          Its thickness: <input type="number" class="input-mini" step="0.05" min="0" max="10" data-bind="value: closeupCalibPaper"> mm (paper 0.1).</li>
+          Its thickness: <input type="number" class="input-mini" step="0.05" min="0" max="10" data-bind="value: closeupCalibPaper, enable: !running()"> mm (paper 0.1).</li>
         <li><label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibClear">
           The bed holds nothing but the board (or the crosses' paper): the head goes down to
           <span data-bind="text: closeupCalibLarge() ? 'Z80 for the large board or the two sheets' : 'Z40'"></span>.</label>
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('board'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the board (<span data-bind="text: closeupCalibLarge() ? '63 photos, about 10 min' : 'about 25 min'"></span>)</button>
           <button class="btn btn-small" data-bind="click: closeupCalibSolve, enable: canProbe() && !running() && closeupCalibInfo().board">Solve the lens</button>
-          <label class="checkbox inline"><input type="checkbox" data-bind="checked: closeupCalibRefine"> uneven or rippled print (place every corner, and its height, from the photos)</label></li>
+          <label class="checkbox inline"><input type="checkbox" data-bind="checked: closeupCalibRefine, enable: !running()"> uneven or rippled print (place every corner, and its height, from the photos)</label></li>
         <li>Take the board off. Burn the four alignment crosses (16 mm, at LightBurn (60, 100), (200, 100), (60, 250), (200, 250)) on
           fresh paper, and photograph them before anything moves:
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('cross'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the crosses (about 7 min)</button>
