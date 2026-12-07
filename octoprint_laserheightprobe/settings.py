@@ -28,6 +28,8 @@ from __future__ import absolute_import
 
 import re
 
+from . import filament as _filament
+
 
 class SettingsError(ValueError):
     """A setting was refused before it could reach the machine."""
@@ -252,6 +254,10 @@ RANGES = dict(
     purifier_alarm_pm25=(10.0, 2000.0),
     purifier_tau_s=(10.0, 7200.0),
 )
+# 3D printing: the filament run-out settings (filament_*). Their defaults, ranges and checks live in
+# filament.py (filament.config); they are added here so that OctoPrint knows them as settings.
+DEFAULTS.update(_filament.DEFAULTS)
+
 HEIGHTS = ("safe_z", "z_floor")              # in RANGES, but with no default
 OPTIONAL = ("map_focus_gap", "flat_bed_z", "rotary_ref_offset", "rotary_ref_slope", "rotary_ref_housing_z",
             "closeup_height", "purifier_tau_s")  # in RANGES, may stay unset
