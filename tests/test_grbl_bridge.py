@@ -1128,3 +1128,53 @@ def test_a_disconnect_with_no_arm_or_no_mode_changes_nothing_else():
     ctx, clock = flat(armed=False)
     clock, sender, bridge, session, written = rig(ctx)
     assert session.close() is False and bridge.context is ctx  # the mode stays
+
+
+# -- small protocol and stale-state items (E19) -----------------------------------------------------
+
+@pytest.mark.parametrize("end", ["M2", "M02", "m2", "M2 ; end of job", " M2 (done)", "M5 M2"])
+def test_the_end_of_a_job_is_recognised_however_m2_is_written(end):
+    # Only the exact line "M2" used to end a job: after "M02" or "M2 ; end" the marker stayed open,
+    # so the next job's first burn rode on this job's arm check.
+    ctx, clock = rotary()
+    c, sender, bridge, session, written = rig(ctx)
+    for l in ("(lhp mode=rotary)", "G90", "M4", "G0 X50A10", "G1 X60S100F1200"):
+        assert session.handle(l) == "ok"
+    assert bridge.job is not None and bridge.job_armed
+    assert session.handle(end) == "ok"
+    assert bridge.job is None and not bridge.job_armed
+
+
+@pytest.mark.parametrize("line", ["M2002 T3 P1", "M20", "M21", "G1 X2 M3", "(lhp mode=rotary) ; M2", "G0 X1 (M2)"])
+def test_other_lines_are_not_taken_for_the_end_of_a_job(line):
+    assert not gb._JOB_END.search(gb._PARENS.sub(" ", line.split(";", 1)[0]))
+
+
+def test_a_marker_whose_diameter_is_not_a_number_counts_as_having_none():
+    # float("nan") compares false with everything, so "dia=nan" passed the check against the
+    # measured diameter and the burn went ahead with LightBurn's diameter unknown.
+    assert gb.job_marker("(lhp head=10W mode=rotary dia=78)")["dia"] == 78.0
+    for bad in ("nan", "NaN", "inf", "-inf", "wide"):
+        assert gb.job_marker("(lhp head=10W mode=rotary dia=%s)" % bad)["dia"] is None, bad
+    ctx, clock = rotary(module="10W")
+    clock, sender, bridge, session, written = rig(ctx)
+    replies = feed(session, bridge, clock, [b"(lhp head=10W mode=rotary dia=nan)\n" + JOB])
+    refused = [r for t, r in replies if r != "ok"]
+    assert refused and "add dia=78.0 to the Start GCode" in refused[0]
+    assert not any(re.search(r" S[1-9]", l) for l, c in sender.lines if l.startswith("G1"))
+
+
+def test_a_stop_forgets_that_the_fire_button_was_held():
+    clock = Clock()
+    ctx = gb.FlatContext(20.5, laser_until=None, clock=clock, module="10W")
+    clock, sender, bridge, session, written = rig(ctx)
+    bridge.set_pointer(dict(kind="spot", s_max=10, until=clock.t + 300))
+    feed(session, bridge, clock, [b"M3 S40\nG1 F1000\n"])     # LightBurn's Fire button, held
+    assert bridge.pointer_lit and "M3 S10" in [l for l, c in sender.lines]
+    session.receive(b"\x18")                                  # Stop: M5 goes out
+    assert not bridge.pointer_lit and sender.lines[-1] == ("M5", False)
+    bridge.set_pointer(dict(kind="spot", s_max=10, until=clock.t + 300))
+    feed(session, bridge, clock, [b"M3 S40\nG1 F1000\n"])
+    assert bridge.pointer_lit
+    bridge.set_context(ctx)                                   # a mode change stops too
+    assert not bridge.pointer_lit

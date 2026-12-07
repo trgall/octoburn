@@ -67,6 +67,7 @@ SETTINGS = [
     ("$130", "320.000"), ("$131", "350.000"), ("$132", "330.000"), ("$133", "360.000"),
 ]
 
+_PARENS = re.compile(r"\([^)]*\)")                 # "( )" comments
 _JOG_WORD = re.compile(r"([XYZAF])\s*(-?\d*\.?\d+)", re.I)
 _MOTION = re.compile(r"[XYZA]\s*-?\d")
 # The job marker each LightBurn device sends at the start of a job (its Start GCode):
@@ -74,6 +75,8 @@ _MOTION = re.compile(r"[XYZA]\s*-?\d")
 # ones, and only on Start (not Frame or jog).
 _MARKER = re.compile(r"^\s*\(\s*lhp\b(.*)\)\s*$", re.I)
 _MARKER_FIELD = re.compile(r"(\w+)\s*=\s*(.*?)\s*(?=\w+\s*=|$)")
+# LightBurn's end of job, as it sends it ("M2") or as an End GCode might write it ("M02", "M2 ; end")
+_JOB_END = re.compile(r"(?:^|\s)M0*2(?:\s|$)", re.I)
 MODES = ("rotary", "flat")
 
 
@@ -94,6 +97,8 @@ def job_marker(line):
         dia = float(fields["dia"]) if fields.get("dia") else None
     except ValueError:
         dia = None
+    if dia is not None and not math.isfinite(dia):
+        dia = None                                 # "dia=nan" would pass every comparison with the measured one
     return dict(head=fields.get("head") or None, mode=mode.lower() if mode else None, dia=dia)
 
 
@@ -453,7 +458,7 @@ class Bridge(object):
                     self._alarm(why)
                     raise BridgeError(ERR_LOCKED, why)
                 return
-            if line.strip().upper() == "M2":
+            if _JOB_END.search(_PARENS.sub(" ", line.split(";", 1)[0])):
                 self.job = None                                # LightBurn's end of job
                 self.job_armed = False
             if self.context is None:
@@ -720,6 +725,7 @@ class Bridge(object):
         self.jogging = False
         self.job_armed = False
         self.job = None
+        self.pointer_lit = False                               # the M5 below puts the Fire button's spot out
         self.busy_until = 0.0
         self.sender.urgent(["M410"])
         self.sender.send(["M5"], False)
@@ -735,6 +741,7 @@ class Bridge(object):
         self.gen += 1
         self.job_armed = False
         self.job = None
+        self.pointer_lit = False
         self.busy_until = 0.0
         self.sender.send(["M5"], False)
         if self.reader is not None:
