@@ -52,8 +52,9 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
   the time left), LightBurn's connection, the enclosure door, which surface map the printer follows, the rotary
   measurement and the air purifier. It refreshes by itself every few seconds while it can be seen,
   the armed time counts down, and it says "Status unknown" once OctoPrint has not answered for 10 s.
-- **Safety bar**: appears only while the laser is armed (with Disarm), a job runs (with Stop), a
-  tap is needed, LightBurn's job ended in an alarm (with the reason and how to clear it), or
+- **Safety bar**: appears only while the laser is armed (with Disarm), a job or a routine that
+  moves the head runs (with Stop: it also ends a red-dot measurement, map, calibration or check
+  and the head photo before their next move), a tap is needed, LightBurn's job ended in an alarm (with the reason and how to clear it), or
   something failed. The armed and running bars stay in view while you scroll.
 - **Sidebar and Control tab**: the OctoBurn entry in OctoPrint's sidebar and the panel in the
   Control tab show the same state on every OctoPrint tab: "LASER ARMED" with the time left and a

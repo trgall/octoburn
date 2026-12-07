@@ -664,7 +664,7 @@ class LaserHeightProbePlugin(
             self._detected = None
             self._stop_job("the printer disconnected")
             self._bridge_disarm("the printer disconnected")
-        elif event == Events.PRINT_STARTED and self._running():
+        elif event == Events.PRINT_STARTED and (self._running() or self._moving is not None):
             # The job is on hold, so no line of it has been sent. Stop the probing, and let
             # the job go once the head is up and the pin stowed.
             self._stop_job("a print was started")
@@ -1199,7 +1199,8 @@ class LaserHeightProbePlugin(
         mode on the stored measurement (if it is current). No rotary: flat, focused on the bed
         plus the last material thickness. Never arms the laser. Off pauses it until a mode is picked."""
         if (not self._settings.get_boolean(["auto_mode"]) or getattr(self, "_auto_paused", False)
-                or self._grbl is None or self._grbl.context is not None or self._running()):
+                or self._grbl is None or self._grbl.context is not None or self._running()
+                or self._moving is not None):                # its own queries would land between a routine's moves
             return None
         d = self._detected or {}
         if not d.get("laser") or not self._printer.is_operational() or self._printer.is_printing() \
@@ -1260,7 +1261,7 @@ class LaserHeightProbePlugin(
             return "a mode is set"                           # and only a mode can be armed
         if not self._printer.is_operational() or self._printer.is_printing() or self._printer.is_paused():
             return "the printer is not connected, or busy"
-        if self._running():
+        if self._running() or self._moving is not None:
             return "a routine is running"
         if b.state() != "Idle":
             return "the LightBurn bridge is not idle"
@@ -1457,6 +1458,24 @@ class LaserHeightProbePlugin(
         return dict(ok=True, height=h, focus_z=focus, bed_focus=bed, measured=measured, bridge=mode)
 
     def _api_dot_map(self, data):
+        """The red-dot map (_dot_map), and its last word to the page: the map sends a progress
+        message per point, and the page shows "Working" from the first one until a message says
+        the routine has ended. It never came, so the bar stayed until the page was reloaded."""
+        self._dot_map_said = False
+        try:
+            out = self._dot_map(data)
+        except Exception as exception:
+            if self._dot_map_said:
+                stopped = "was stopped" in str(exception)
+                self._plugin_manager.send_plugin_message(self._identifier, dict(
+                    type="aborted" if stopped else "failed", mode="dot_map",
+                    message="Red-dot map %s: %s" % ("stopped" if stopped else "failed", exception)))
+            raise
+        self._plugin_manager.send_plugin_message(self._identifier, dict(
+            type="done", mode="dot_map", message="Red-dot map: %d points." % out["points"]))
+        return out
+
+    def _dot_map(self, data):
         """A height map from the red dot instead of the probe: one reading from Z100 per point of
         a grid over the LightBurn box (x0, y0, x1, y1) every `step` mm, fitted to the printer's
         mesh like a probed map. Replaces the stored map (the old one is kept in
@@ -1515,6 +1534,7 @@ class LaserHeightProbePlugin(
                     self._plugin_manager.send_plugin_message(self._identifier, dict(
                         type="progress", mode="dot_map", done=n, total=len(targets),
                         message="Red-dot map: point %d of %d." % (n, len(targets))))
+                    self._dot_map_said = True
         finally:
             if self._grbl is not None:
                 self._grbl.lock_release()
@@ -2265,14 +2285,17 @@ class LaserHeightProbePlugin(
     # -- routines that move the head inside their own request ----------------------------------
 
     @contextlib.contextmanager
-    def _moving_head(self, what):
+    def _moving_head(self, what, mode="dot"):
         """Around the moves of a routine that is not a job (the red dot's, the head photo, the bed
         camera's park): one at a time, and it can be told to stop (_stop_moving: the door opening,
-        Stop, a disconnect). It then ends before its next move with a ValueError that says why."""
+        Stop, a disconnect). It then ends before its next move with a ValueError that says why.
+        While it runs the status says so (running, with this mode), so the page shows Stop."""
         with self._lock:
+            if self._running():
+                raise ValueError("a job is running: wait for it to finish or stop it first")
             if self._moving is not None:
                 raise ValueError("%s is still moving the head: wait for it, or press Stop" % self._moving["what"])
-            mine = self._moving = dict(what=what, stop=threading.Event(), why=None)
+            mine = self._moving = dict(what=what, mode=mode, stop=threading.Event(), why=None)
         try:
             yield mine
         except Stopped:
@@ -2414,7 +2437,7 @@ class LaserHeightProbePlugin(
         if self._grbl is not None:
             self._grbl.lock_out("taking the head photo")  # released with the position read again
         try:
-            with self._moving_head("the head photo"):
+            with self._moving_head("the head photo", mode="photo"):
                 lines = self._bridge.run(["G90", "G0 Z%.1f F1500" % z, "G0 X%.1f Y%.1f F4000" % (x - a, y - a),
                                           "G0 X%.1f Y%.1f F4000" % (x, y)], 120.0)
                 where = gcode.position(lines)
@@ -2576,7 +2599,7 @@ class LaserHeightProbePlugin(
         if self._grbl is not None:
             self._grbl.lock_out("parking for the bed camera photo")
         try:
-            with self._moving_head("the bed camera's photo"):
+            with self._moving_head("the bed camera's photo", mode="photo"):
                 moves = ["M5", "G90", "G0 Z%.1f F1500" % travel]
                 if a > 0 and y - a >= lo[1]:
                     moves.append("G0 X%.1f Y%.1f F4000" % (x, y - a))
@@ -2949,11 +2972,16 @@ class LaserHeightProbePlugin(
         self._log_line("Close-up Stand-off set to %g mm." % value)
         return dict(ok=True, value=value, standoff=self._standoff_status(self._closeup_model()))
 
+    def _refuse_while_moving(self):
+        if self._moving is not None:
+            raise ValueError("%s is still moving the head: wait for it, or press Stop" % self._moving["what"])
+
     def _closeup_setup(self, need_model=True, own_lock=False, allow_rotary=False):
         """Everything a close-up needs, checked in order. Moves nothing: a job calls
         _closeup_settle once its own checks (the plan's) have passed too."""
         if self._running():
             raise ValueError("a job is running")
+        self._refuse_while_moving()
         if not self._printer.is_operational():
             raise ValueError("the printer is not connected")
         if self._printer.is_printing() or self._printer.is_paused():
@@ -4890,11 +4918,14 @@ class LaserHeightProbePlugin(
         obstacle list while a framed flat job is being checked. _status() is this plus the rest."""
         job = self._job
         running = self._running()
+        moving = None if running else self._moving           # a routine that is not a job: Stop reaches it too
         return dict(
-            running=running,
-            mode=job.mode if running else None,
-            phase=job.phase if running else None,
-            progress=self._progress if running else None,
+            running=running or moving is not None,
+            mode=job.mode if running else (moving["mode"] if moving else None),
+            phase=job.phase if running else ("moving" if moving else None),
+            progress=self._progress if running else (
+                dict(type="progress", mode=moving["mode"], message="%s is moving the head."
+                     % (moving["what"][:1].upper() + moving["what"][1:])) if moving else None),
             purifier=self._air.status() if self._air is not None else None,
             door=dict(state=self._door[1], time=self._door[0],
                       age_s=int(max(0.0, time.time() - self._door[0]))) if self._door else None,
@@ -5018,6 +5049,8 @@ class LaserHeightProbePlugin(
         with self._lock:
             if self._running():
                 raise ValueError("a job is already running")
+            if mode != "tap":
+                self._refuse_while_moving()
             if not self._printer.is_operational():
                 raise ValueError("the printer is not connected")
             if self._printer.is_printing() or self._printer.is_paused():
@@ -5758,6 +5791,9 @@ class LaserHeightProbePlugin(
                 self._job.abort()
                 if self._bridge is not None:
                     self._bridge.interrupt()
+        # ... and the routine moving the head inside its own request, if there is one (the red
+        # dot's, the head photo): Stop used to do nothing to those
+        self._stop_moving(reason)
 
     def _hold(self, value):
         """Hold any print job while probing, and release it after (as NozzleTouch does).

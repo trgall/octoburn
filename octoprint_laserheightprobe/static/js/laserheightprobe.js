@@ -1778,7 +1778,7 @@ $(function () {
         self.uiRunTitle = ko.pureComputed(function () {
             var names = {calibrate: "Calibration touch", closeup: "Close-up", rotary: "Measuring the rotary object",
                          probe: "Measuring the points", job: "Measuring the points", here: "Probe here",
-                         tap: "Tap test", dot: "Red dot", markers: "Finding the markers",
+                         tap: "Tap test", dot: "Red dot", photo: "Taking a photo", markers: "Finding the markers",
                          closeup_calib: "Taking the calibration photos"};
             return names[self.mode()] || "Working";
         });
