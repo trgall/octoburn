@@ -884,9 +884,14 @@ camera** under the section. Print the board (A4 at 100 %), tape it flat in the m
 bed, tick that the bed holds nothing else, **Photograph the board** (56 photos, about 25 min),
 **Solve the lens**. Take the board off, burn the four crosses (16 mm, LightBurn (60, 100),
 (200, 100), (60, 250), (200, 250)) on paper taped to the bed, **Photograph the crosses** (about
-7 min), **Tie to the beam**, and if both numbers are under about 0.3 mm, **Use this calibration**.
-Nothing changes until that last button. The same steps are API commands: `closeup_calib_capture`
-with `clear: true`, `closeup_calib_solve`, `closeup_calib_tie`, `closeup_calib_accept`.
+7 min), **Line the camera up with the laser**. The card's title says which calibration is in use
+and whether a new one is waiting. The new one is shown as a short table (camera fit, your print's
+measured size, bed slope, camera to laser) with a verdict for each row and one for the whole;
+good is 0.3 mm or less for the held-back photos and for the crosses, and the full numbers are
+under **Details**. If the verdict is good, **Use this calibration**; **Discard this attempt**
+throws the new one away. Nothing changes until **Use this calibration**. The same steps are API
+commands: `closeup_calib_capture` with `clear: true`, `closeup_calib_solve`, `closeup_calib_tie`,
+`closeup_calib_accept`, `closeup_calib_discard`.
 The photos keep which board they are of and the thickness you gave for it: **Solve the lens**
 uses those, also after the page is reloaded, unless you change the thickness or a box first.
 

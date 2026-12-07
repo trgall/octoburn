@@ -420,8 +420,8 @@ def test_a_board_thicker_than_stated_shows_as_its_true_thickness_against_the_cam
         assert seen["apparent"] == pytest.approx(thick, abs=0.05) and seen["stated"] == 0.1
         assert seen["difference"] == pytest.approx(thick - 0.1, abs=0.05)
         assert (seen["warn"], seen["refuse"]) == (thick > 0.6, thick > 1.1)
-    assert seen["text"] == "the board looks about 3.0 mm thick against the calibration in use, but its " \
-                           "thickness was given as 0.1 mm"
+    assert seen["text"] == "the board looks about 3.0 mm thick to the camera (going by the calibration in use), " \
+                           "but you entered 0.1 mm"
     # foam board entered as it is, and paper entered as foam board
     fit, _, _ = cs.solve_board(photos(paper=3.0), guess(), board="large", paper_h=3.0)
     assert cs.apparent_thickness(fit, true_model(), 3.0)["warn"] is False

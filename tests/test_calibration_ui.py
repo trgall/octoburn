@@ -2,7 +2,16 @@
 """Static guards on the camera calibration and sheet marker cards (the page has no test harness
 of its own: test_js.py and test_templates.py say why the guards are what they are).
 """
+import re
+
 from test_js import _function, _source
+from test_templates import _template
+
+
+def _card(marker):
+    """The tab's markup from marker (a class or a heading) to the end of that card."""
+    tab = _template("laserheightprobe_tab.jinja2")
+    return tab[tab.index(marker):]
 
 
 # -- the form after a reload (2026-12-07) --------------------------------------------------------
@@ -22,3 +31,24 @@ def test_the_calibration_form_is_filled_from_the_newest_photos_once_per_set_of_p
     assert "calibSeed(" in _function(source, "refresh")
     assert "calibSeed" not in _function(source, "applyState")  # the poll touches no field the user types in
     assert "closeupCalibBoard.subscribe" not in source         # picking a board no longer ticks boxes for other photos
+
+
+# -- the result, readable (2026-12-07) -----------------------------------------------------------
+# The whole solve report was bound into the card's title: ten lines of small grey text about a
+# calibration that was not in use, with nothing saying so.
+def test_the_cards_title_says_what_is_in_use_and_the_long_report_is_under_details():
+    card = _card("laserheightprobe-calib")
+    title = re.search(r"<summary>.*?</summary>", card, re.S).group(0)
+    assert "closeupCalibState" in title and "closeupCalibText" not in title
+    details = re.search(r'<details class="lhp-small">.*?</details>', card, re.S).group(0)
+    assert "closeupCalibText" in details and card.count("closeupCalibText") == 1
+    assert "New calibration, not in use yet." in card and "closeupCalibSummary().verdict" in card
+    assert "foreach: closeupCalibSummary().rows" in card and "closeupCalibDiscard" in card
+
+
+def test_the_title_line_names_the_calibration_in_use_and_a_waiting_one():
+    source = _source()
+    state = _function(source, "closeupCalibState")
+    assert "In use since" in state and "Not calibrated yet" in state and "not in use yet" in state
+    assert "summary" in _function(source, "closeupCalibSummary")       # the words come from the server
+    assert "window.confirm" in _function(source, "closeupCalibDiscard")

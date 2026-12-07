@@ -288,8 +288,8 @@ def test_a_board_somewhat_thicker_than_stated_is_mentioned_and_can_be_used(modul
     in_use(tmp_path, ruler.true_model())
     rep = p._api_closeup_calib_solve({})["report"]
     assert rep["apparent_thickness"] == pytest.approx(0.9, abs=0.05) and rep["thickness_refused"] is False
-    assert rep["warning"].endswith("the board looks about 0.9 mm thick against the calibration in use, but its "
-                                   "thickness was given as 0.1 mm")
+    assert rep["warning"].endswith("the board looks about 0.9 mm thick to the camera (going by the calibration in "
+                                   "use), but you entered 0.1 mm")
     tied(tmp_path)
     assert p._api_closeup_calib_accept({})["ok"]
 
@@ -300,10 +300,10 @@ def test_card_entered_as_paper_is_not_accepted_until_corrected_or_overridden(mod
     in_use(tmp_path, ruler.true_model())
     rep = p._api_closeup_calib_solve({})["report"]
     assert rep["apparent_thickness"] == pytest.approx(3.0, abs=0.05) and rep["thickness_refused"] is True
-    assert "looks about 3.0 mm thick" in rep["warning"] and "correct the thickness and solve again" in rep["warning"]
+    assert "looks about 3.0 mm thick" in rep["warning"] and "correct its thickness and press Solve the lens again" in rep["warning"]
     assert p._status()["closeup"]["calib"]["candidate"]["board"]["thickness_refused"] is True
     tied(tmp_path)
-    with pytest.raises(ValueError, match="about 3.0 mm thick.*given as 0.1 mm: correct the thickness field and solve again"):
+    with pytest.raises(ValueError, match="about 3.0 mm thick.*you entered 0.1 mm. Correct the thickness and press Solve the lens again"):
         p._api_closeup_calib_accept({})
     assert p._closeup_model().e == pytest.approx(ruler.TRUE["e"])          # still the one in use
     # corrected: solved again with the true thickness

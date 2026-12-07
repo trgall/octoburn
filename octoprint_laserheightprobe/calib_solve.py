@@ -97,6 +97,7 @@ HEIGHT_ROUNDS = 30
 HEIGHT_LOW = 2.0           # percent: the corners this low are taken to rest on the bed
 FLAT_WARN = 0.2            # mm rms about their mean: say the board is not flat (taped paper at its best: 0.14)
 STEP_WARN = 0.2            # mm one sheet stands above another, middle or edge: it is not down on the bed
+GOOD_MM = 0.3              # held-back photos, and the crosses: within this a calibration is good (README, and the tab)
 
 
 def board_spec(name=None):
@@ -284,13 +285,100 @@ def apparent_thickness(model, accepted, paper_h):
     warn, refuse = abs(difference) > THICKNESS_WARN, abs(difference) > THICKNESS_REFUSE
     text = None
     if warn and apparent >= 0:
-        text = ("the board looks about %.1f mm thick against the calibration in use, but its thickness was given "
-                "as %g mm" % (apparent, stated))
+        text = ("the board looks about %.1f mm thick to the camera (going by the calibration in use), but you "
+                "entered %g mm" % (apparent, stated))
     elif warn:
-        text = ("the camera looks %.1f mm further from the board than the calibration in use puts it, with the "
-                "board's thickness given as %g mm" % (-difference, stated))
+        text = ("the camera looks %.1f mm further from the board than the calibration in use says it is, with the "
+                "board entered as %g mm thick" % (-difference, stated))
     return dict(apparent=round(apparent, 2), stated=stated, difference=round(difference, 2),
                 against=float(was) if was is not None else 0.0, warn=bool(warn), refuse=bool(refuse), text=text)
+
+
+# -- what the tab says about a candidate -----------------------------------------------------
+def _row(label, value, tone=""):
+    return dict(label=label, value=value, tone=tone,
+                status=dict(good="Good", check="Check", redo="Redo", todo="To do").get(tone, ""))
+
+
+def summary(board, cross=None, z_range=None):
+    """A candidate calibration in plain words, from the reports the plugin keeps of its two steps
+    (board: solve_board's, with the thickness check the plugin adds; cross: solve_tie's, None
+    until the crosses are done). z_range: the head heights the candidate was fitted over.
+    Returns dict(tone, verdict, rows, notes): rows are dict(label, value, tone, status), tone
+    "good", "check", "redo", "todo" or "" (a plain fact); notes are the solve's own warnings.
+
+    Every judgement here is one of this module's limits (GOOD_MM for the held-back photos and
+    the crosses, TILT_WARN, FLAT_WARN, the thickness limits) and the heights the photos were
+    taken from: it promises no accuracy beyond what those say."""
+    board = board or {}
+    rows, held = [], board.get("holdout_rms_mm")
+    if held is None:
+        fit = "check"
+        rows.append(_row("Camera fit", "not checked: no photo was held back to test it", fit))
+    else:
+        fit = "good" if held <= GOOD_MM else "redo"
+        text = "held-back photos within %.2f mm" % held
+        by = [r for r in board.get("heights") or [] if r.get("holdout_rms_mm") is not None]
+        if len(by) > 1:
+            text += " (%.2f mm with the head at Z%.0f, %.2f mm at Z%.0f)" % (
+                by[0]["holdout_rms_mm"], by[0]["z"], by[-1]["holdout_rms_mm"], by[-1]["z"])
+        rows.append(_row("Camera fit", text + "; good is %.1f mm or less" % GOOD_MM, fit))
+    if board.get("mode") == "ruler":
+        parts = board.get("sheets") or [board]
+        sizes = ["%s%.1f x %.1f mm (nominal %.0f x %.0f)"
+                 % ("sheet %s " % p["name"] if len(parts) > 1 else "", p["size_x_mm"], p["size_y_mm"],
+                    p["size_x_mm"] / p["scale_x"], p["size_y_mm"] / p["scale_y"]) for p in parts]
+        rows.append(_row("Your print", "measured %s: allowed for" % ", ".join(sizes)))
+    elif board:
+        rows.append(_row("Your print", "taken as printed at true size (not measured)", "check"))
+    if board.get("tilt_x_per_100") is not None:
+        tilt = (board["tilt_x_per_100"], board["tilt_y_per_100"])
+        steep = max(abs(tilt[0]), abs(tilt[1])) > TILT_WARN * 100.0
+        rows.append(_row("Bed slope", "%+.2f mm per 100 mm along X, %+.2f along Y%s"
+                         % (tilt[0], tilt[1], ": steep, is the board lying flat?" if steep else ": allowed for"),
+                         "check" if steep else ""))
+    flat = board.get("flatness")
+    if flat:
+        uneven = flat["rms_mm"] > FLAT_WARN
+        rows.append(_row("Board flatness", "its corners are %.2f mm from flat on average, %.1f mm from lowest to highest: "
+                         "allowed for" % (flat["rms_mm"], flat["peak_to_peak_mm"]), "check" if uneven else ""))
+    refused = bool(board.get("thickness_refused"))
+    if board.get("apparent_thickness") is not None:
+        off = abs(board.get("thickness_difference") or 0.0) > THICKNESS_WARN
+        rows.append(_row("Board thickness", "looks %.1f mm to the camera; you entered %g mm"
+                         % (board["apparent_thickness"], board["thickness_stated"]),
+                         "redo" if refused else ("check" if off else "good")))
+    if cross is None:
+        tie = "todo"
+        rows.append(_row("Camera to laser", "not lined up yet: burn the crosses, photograph them and press "
+                         "Line the camera up with the laser", tie))
+    else:
+        tie = "good" if cross["rms_mm"] <= GOOD_MM else "redo"
+        text = "the burned crosses are within %.2f mm of where the camera expects them" % cross["rms_mm"]
+        if cross.get("loo_max_mm") is not None:
+            text += " (%.2f mm at worst with each cross left out in turn)" % cross["loo_max_mm"]
+        rows.append(_row("Camera to laser", text + "; good is %.1f mm or less" % GOOD_MM, tie))
+    covers = "with the head from Z%.0f to Z%.0f" % tuple(z_range) if z_range else "at the heights photographed"
+    if refused:
+        tone, verdict = "redo", ("Not usable as it is: the board's thickness does not match what you entered. Correct "
+                                 "it and press Solve the lens again.")
+    elif fit == "redo":
+        tone, verdict = "redo", ("The camera fit is %.2f mm and good is %.1f mm or less: check the board lies flat and is "
+                                 "well lit, then photograph it again." % (held, GOOD_MM))
+    elif tie == "todo":
+        tone, verdict = "todo", "The lens is solved. Next: the crosses (step 3)."
+    elif tie == "redo":
+        tone, verdict = "redo", ("The crosses are %.2f mm from where the camera expects them and good is %.1f mm or less: "
+                                 "burn fresh crosses and photograph them before anything moves."
+                                 % (cross["rms_mm"], GOOD_MM))
+    elif fit == "check":
+        tone, verdict = "check", ("Lined up with the laser, but the camera fit could not be checked: photograph the "
+                                  "board again for a calibration you can rely on.")
+    else:
+        tone, verdict = "good", ("Good enough for close-ups and marker photos %s. Press Use this calibration to "
+                                 "start using it." % covers)
+    notes = [w[:1].upper() + w[1:] + ("" if w.endswith((".", "?")) else ".") for w in board.get("warnings") or []]
+    return dict(tone=tone, verdict=verdict, rows=rows, notes=notes)
 
 
 # -- the solver ------------------------------------------------------------------------------

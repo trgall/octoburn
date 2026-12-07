@@ -703,7 +703,31 @@
 
     <!-- ko ifnot: rotaryOn -->
     <details class="lhp-card lhp-details laserheightprobe-calib" data-bind="visible: uiHasCamera">
-      <summary><i class="fas fa-camera"></i> Close-up camera and red dot <span class="muted" data-bind="text: closeupCalibText"></span></summary>
+      <summary><i class="fas fa-camera"></i> Close-up camera and red dot <span class="muted" data-bind="text: closeupCalibState"></span></summary>
+      <p class="lhp-small" data-bind="text: closeupCalibInUse"></p>
+      <!-- ko if: closeupCalibSummary -->
+      <div class="lhp-calib-new">
+        <p><strong>New calibration, not in use yet.</strong>
+          <span data-bind="text: closeupCalibSummary().verdict, css: {'text-success': closeupCalibSummary().tone === 'good', 'text-error': closeupCalibSummary().tone === 'redo'}"></span></p>
+        <table class="table table-condensed lhp-small lhp-calib-result">
+          <tbody data-bind="foreach: closeupCalibSummary().rows">
+            <tr>
+              <th scope="row" data-bind="text: label"></th>
+              <td data-bind="text: value"></td>
+              <td data-bind="text: status, css: {'text-success': tone === 'good', 'text-warning': tone === 'check' || tone === 'todo', 'text-error': tone === 'redo'}"></td>
+            </tr>
+          </tbody>
+        </table>
+        <ul class="lhp-small" data-bind="foreach: closeupCalibSummary().notes, visible: closeupCalibSummary().notes.length">
+          <li data-bind="text: $data"></li>
+        </ul>
+        <details class="lhp-small">
+          <summary>Details (the numbers behind this)</summary>
+          <p class="muted" data-bind="text: closeupCalibText"></p>
+        </details>
+        <button class="btn btn-small" data-bind="click: closeupCalibDiscard, enable: canProbe() && !running()">Discard this attempt</button>
+      </div>
+      <!-- /ko -->
       <p class="muted lhp-small">Only needed once, or after the camera or the module is knocked. Each step uses the newest photos; nothing is used until the last button.</p>
       <ol>
         <li>Board:
@@ -733,7 +757,7 @@
         <li>Take the board off. Burn the four alignment crosses (16 mm, at LightBurn (60, 100), (200, 100), (60, 250), (200, 250)) on
           fresh paper, and photograph them before anything moves:
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('cross'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the crosses (about 7 min)</button>
-          <button class="btn btn-small" data-bind="click: closeupCalibTie, enable: canProbe() && !running() && closeupCalibInfo().cross && closeupCalibInfo().candidate">Tie to the beam</button></li>
+          <button class="btn btn-small" data-bind="click: closeupCalibTie, enable: canProbe() && !running() && closeupCalibInfo().cross && closeupCalibInfo().candidate">Line the camera up with the laser</button></li>
         <li>For the red dot: draw a box on flat paper on the Camera tab with nothing tall to its right (the dot's light comes in from
           the right), tick the box above, then
           <button class="btn btn-small" data-bind="click: dotCalibrate, enable: canProbe() && printerReady() && !running() && closeupBox() && closeupCalibClear() && !dotBusy()">Calibrate the red dot there (about 3 min)</button></li>

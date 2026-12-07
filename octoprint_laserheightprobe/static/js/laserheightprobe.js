@@ -1392,6 +1392,32 @@ $(function () {
             var c = self.closeupCalibInfo().candidate;
             return !!(c && c.board && c.cross);
         });
+        // What the card says first: which calibration is IN USE, and whether a new one is waiting
+        // (solved but not in use until its last button). The words and verdicts about the new one
+        // come from the server (calib_solve.summary); closeupCalibText's numbers sit under Details.
+        function calibHeights(z) {
+            return z && z.length === 2 ? "head heights Z" + z[0].toFixed(0) + " to Z" + z[1].toFixed(0) : "";
+        }
+        function calibDay(seconds) {
+            return seconds ? new Date(seconds * 1000).toLocaleDateString() : "an unknown date";
+        }
+        self.closeupCalibSummary = ko.pureComputed(function () {
+            var c = self.closeupCalibInfo().candidate;
+            return (c && c.summary) || null;
+        });
+        self.closeupCalibState = ko.pureComputed(function () {
+            var m = (self.closeupInfo() || {}).model, covers = m ? calibHeights(m.z_range) : "";
+            var text = m ? "In use since " + calibDay(m.since || m.created) + (covers ? " (" + covers + ")" : "") : "Not calibrated yet";
+            return text + (self.closeupCalibInfo().candidate ? " · a new calibration is waiting, not in use yet" : "");
+        });
+        self.closeupCalibInUse = ko.pureComputed(function () {
+            var m = (self.closeupInfo() || {}).model;
+            if (!m) return "In use: no calibration yet. Close-ups, the red dot and sheet markers need one.";
+            var covers = calibHeights(m.z_range);
+            return "In use: the calibration made on " + calibDay(m.created) + ", in use since " + calibDay(m.since || m.created) +
+                (covers ? ". It covers " + covers : "") + "; it puts the camera " +
+                m.t.map(function (v) { return v.toFixed(2); }).join(", ") + " mm (X, Y) from the laser beam.";
+        });
         self.closeupCalibText = ko.pureComputed(function () {
             var c = self.closeupCalibInfo().candidate;
             if (!c) return "";
@@ -1465,15 +1491,24 @@ $(function () {
             $.each(calibOptions, function (name, box) {
                 if (!!box() !== !!defaults[name]) ask[name] = !!box();
             });
-            command("closeup_calib_solve", ask).done(function () {
-                self.closeupCalibMessage("Lens solved: now the crosses.");
+            command("closeup_calib_solve", ask).done(function (out) {
+                self.closeupCalibMessage("Lens solved. " + ((out.summary || {}).verdict || ""));
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));
         };
         self.closeupCalibTie = function () {
-            self.closeupCalibMessage("Tying...");
-            command("closeup_calib_tie", {}).done(function () {
-                self.closeupCalibMessage("Tied to the beam: check the numbers, then use it.");
+            self.closeupCalibMessage("Lining the camera up with the laser...");
+            command("closeup_calib_tie", {}).done(function (out) {
+                self.closeupCalibMessage("Camera lined up with the laser to within " + out.report.rms_mm.toFixed(2) + " mm. " +
+                                         ((out.summary || {}).verdict || ""));
+                self.refresh();
+            }).fail(fail(self.closeupCalibMessage));
+        };
+        self.closeupCalibDiscard = function () {
+            if (!window.confirm("Discard the new calibration? The calibration in use and the photos stay as they are; " +
+                                "Solve the lens makes a new one from the photos.")) return;
+            command("closeup_calib_discard", {}).done(function () {
+                self.closeupCalibMessage("The new calibration was discarded. Nothing in use has changed.");
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));
         };

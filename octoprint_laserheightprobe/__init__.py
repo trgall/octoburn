@@ -310,6 +310,7 @@ class LaserHeightProbePlugin(
         "closeup_calib_mark": "PROBE",
         "closeup_calib_tie": "PROBE",
         "closeup_calib_accept": "PROBE",
+        "closeup_calib_discard": "PROBE",
         "markers_find": "PROBE",
         "markers_last": "VIEW",
         "bedcam_calibrate": "PROBE",
@@ -2354,6 +2355,13 @@ class LaserHeightProbePlugin(
                 self._camera_model = camera_model.CameraModel.from_dict(data)
         return self._camera_model
 
+    def _closeup_model_since(self):
+        """When the calibration in use was put in use: its file's time (None if that cannot be read)."""
+        try:
+            return os.path.getmtime(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, CAMERA_MODEL_FILE))
+        except OSError:
+            return None
+
     def _overview_pose(self):
         if self._headcam_pose is None:
             self._headcam_pose = self._read_json(HEADCAM_POSE_FILE)
@@ -2397,7 +2405,8 @@ class LaserHeightProbePlugin(
         return dict(
             available=bool(libs.get("numpy") and libs.get("cv2")), versions=libs, dpm=dpm,
             model=None if model is None else dict(created=model.created, z_range=list(model.z_range or []),
-                                                  residuals=model.residuals, t=list(model.t)),
+                                                  residuals=model.residuals, t=list(model.t),
+                                                  since=self._closeup_model_since()),
             last=self._closeup_last, request=self._closeup_request, calib=self._calib_status(),
             markers=self._markers_status(),
             base=str(self._config().get("closeup_base") or "headcam"),
@@ -2945,12 +2954,22 @@ class LaserHeightProbePlugin(
         return dict(session=session, board=board, paper_h=info.get("paper_h", 0.0), time=taken,
                     photos=len(info.get("poses") or []), defaults=calib_solve.solve_defaults(board))
 
+    def _calib_candidate(self):
+        """The candidate for the tab: the kept reports of its steps, where it puts the camera,
+        the head heights it covers, and what all that comes to in plain words (summary)."""
+        from . import calib_solve
+        candidate = self._read_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate.json"))
+        if not candidate:
+            return None
+        reports = self._read_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate_report.json")) or {}
+        z_range = candidate.get("z_range")
+        return dict(reports, t=candidate.get("t"), z_range=z_range,
+                    summary=calib_solve.summary(reports.get("board"), reports.get("cross"), z_range))
+
     def _calib_status(self):
         found = self._calib_sessions()
-        candidate = self._read_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate.json"))
-        reports = self._read_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate_report.json")) or {}
         return dict(board=found.get("board"), cross=found.get("cross"), photos=self._calib_photos(found.get("board")),
-                    candidate=dict(reports, t=candidate.get("t")) if candidate else None)
+                    candidate=self._calib_candidate())
 
     def _calib_report(self, stage, report):
         name = os.path.join(CLOSEUP_DIR, "camera_model_candidate_report.json")
@@ -2960,6 +2979,9 @@ class LaserHeightProbePlugin(
             keep["sheets"] = report["sheets"]                # each sheet's size and place
         if report.get("options"):
             keep["options"] = report["options"]              # how it was solved, for the tab's boxes
+        if stage == "board":
+            keep["heights"] = report.get("heights")          # how well it holds at each head height
+            keep["warnings"] = report.get("warnings")
         if report.get("flatness"):
             keep["flatness"] = report["flatness"]            # the corners' heights, for the tab to show
         elif stage == "board" and "flatness" in report:
@@ -3308,8 +3330,8 @@ class LaserHeightProbePlugin(
             model.residuals["thickness"] = thick             # closeup_calib_accept looks here
             if thick["warn"]:
                 report["warnings"].append(thick["text"] + (
-                    ": correct the thickness and solve again (this calibration is not accepted as it is)"
-                    if thick["refuse"] else ""))
+                    ": measure the board, correct its thickness and press Solve the lens again (this calibration is "
+                    "not accepted as it is)" if thick["refuse"] else ""))
         report["warning"] = "; ".join(report["warnings"]) or None
         report["session"], report["board_name"] = session, board
         raw = self._map_raw()
@@ -3349,7 +3371,7 @@ class LaserHeightProbePlugin(
         for line in report["warnings"]:
             self._log_line("Calibration: %s." % line)
         self._calib_report("board", report)
-        return dict(report=report, model=model.to_dict())
+        return dict(report=report, model=model.to_dict(), summary=self._calib_candidate()["summary"])
 
     def _api_closeup_calib_mark(self, data):
         """Move one cross mark by hand (a click on the photo), refined to the cross."""
@@ -3395,8 +3417,24 @@ class LaserHeightProbePlugin(
         self._save_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate.json"), fit.to_dict())
         self._log_line("Close-up calibration stage B: camera at X%+.2f Y%+.2f from the beam, crosses %.3f mm RMS, "
                        "leave-one-out %.3f mm max." % (fit.t[0], fit.t[1], report["rms_mm"], report["loo_max_mm"] or -1))
+        report["session"] = session
         self._calib_report("cross", report)
-        return dict(report=report, model=fit.to_dict())
+        return dict(report=report, model=fit.to_dict(), summary=self._calib_candidate()["summary"])
+
+    def _api_closeup_calib_discard(self, data):
+        """Throw the candidate away (the calibration in use, and the photos, stay as they are)."""
+        had = self._read_candidate() is not None
+        self._calib_forget()
+        if had:
+            self._log_line("Close-up calibration: the new attempt was discarded.")
+        return dict(ok=True, discarded=had)
+
+    def _calib_forget(self):
+        for name in ("camera_model_candidate.json", "camera_model_candidate_report.json"):
+            try:
+                os.remove(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, name))
+            except OSError:
+                pass
 
     def _api_closeup_calib_accept(self, data):
         """Use the candidate camera model for close-ups. thickness_ok: true accepts one whose
@@ -3407,16 +3445,13 @@ class LaserHeightProbePlugin(
             raise ValueError("finish both calibration stages first (board, then crosses)")
         thick = model.residuals.get("thickness") or {}
         if thick.get("refuse") and (data or {}).get("thickness_ok") is not True:
-            raise ValueError("%s: correct the thickness field and solve again (thickness_ok: true accepts it as it "
-                             "is, for a camera that was moved on the head)" % thick["text"])
+            raise ValueError("%s. Correct the thickness and press Solve the lens again. If the camera really was "
+                             "moved on the head, confirm that when asked (thickness_ok: true)"
+                             % (thick["text"][:1].upper() + thick["text"][1:]))
         self._save_json(os.path.join(CLOSEUP_DIR, CAMERA_MODEL_FILE), model.to_dict())
         self._camera_model = model
         self._closeup_base = None
-        for name in ("camera_model_candidate.json", "camera_model_candidate_report.json"):
-            try:
-                os.remove(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, name))
-            except OSError:
-                pass
+        self._calib_forget()
         self._log_line("Close-up camera model accepted.")
         return dict(ok=True, model=model.to_dict())
 
