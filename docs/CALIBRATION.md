@@ -308,7 +308,7 @@ box, and in the Activity log at the foot of the tab.
 | "set the touchscreen's address in the settings first ..." | Touchscreen address is empty | Settings, OctoBurn, Head camera and close-ups (10W) |
 | "the ... has no camera: the close-up camera is the 10W laser's" | Another head is fitted | Fit the 10W |
 | "the rotary is fitted: close-ups go down to about Z..., which is not safe above the rotary" | The rotary is plugged in | Unplug it and take it off the bed |
-| "The bed height is not set. Type it in Settings > OctoBurn > Heights > Bed height, ..." | No bed height | [First-time setup, step 3](FIRST_SETUP.md#step-3-tell-octoburn-where-the-laser-is-in-focus-on-the-bare-bed). The field is in the group **The bed and the laser module** |
+| "The bed height is not set. Type it in Settings > OctoBurn > The bed and the laser module > Bed height, ..." | No bed height | [First-time setup, step 3](FIRST_SETUP.md#step-3-tell-octoburn-where-the-laser-is-in-focus-on-the-bare-bed) |
 | "the 10W focus offset is not set" | No focus offset for the 10W | The same step |
 | "LightBurn is running a job or a jog: wait until it is idle" | LightBurn is moving the head | Wait |
 | "tick the box to confirm the bed is clear first ..." | The box of step 2 is not ticked | Tick it (it clears itself after each start) |

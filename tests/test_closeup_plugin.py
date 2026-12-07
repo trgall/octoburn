@@ -964,7 +964,7 @@ def test_obstacles_are_marked_cleared_filtered_and_learned_from_red_dot_maps(mod
     p._log_line = lambda text: None
     out = p._api_obstacle_add(dict(box=[182, 235, 112, 145], height=38))
     assert out["obstacle"]["box"] == [112.0, 145.0, 182.0, 235.0] and len(p._obstacles()) == 1
-    p._dot_bed_focus = lambda config: (21.4, "")
+    p._bed_focus = lambda config, module=None: (21.4, "")
     assert len(p._active_obstacles(dict(module_gap=10.0), 21.4)) == 1                 # burning on the bed: guarded
     assert p._active_obstacles(dict(module_gap=10.0), 21.4 + 40.0) == []              # burning on something taller: clears it
     p._api_obstacle_add(dict(box=[0, 0, 20, 20], height=5))

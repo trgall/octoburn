@@ -140,7 +140,7 @@ multi-point job, probed height maps and measuring a rotary object need it.
 2. Tell the plugin where the laser is in focus on the bare laser platform. It keeps this as two
    numbers, the **Bed height** and the laser module's **focus offset**, and focuses at their sum.
    Without the probe only the sum matters: set the focus offset to 0 (Calibrate pane, Focus
-   offset, "Or type it") and type the focus Z as the Bed height (Settings > OctoBurn > Heights).
+   offset, "Or type it") and type the focus Z as the Bed height (Settings > OctoBurn > The bed and the laser module).
 3. To find that Z: home from OctoPrint (G28), and with the laser off jog Z down over the bare
    platform, slowly, until a card of known thickness just drags under the module's lowest point.
    The focus Z is the Z OctoPrint's Control tab shows then, minus the card's thickness, plus the

@@ -77,6 +77,31 @@ def test_flat_mode_focuses_on_top_of_what_is_fitted_and_every_z_it_sends_is_that
     assert not any(c["key"] == "platform" for c in bare._status_light()["ready"])
 
 
+def test_flat_mode_with_the_2w_infrared_fitted_focuses_with_the_2ws_offset_not_the_10ws(module, tmp_path):
+    p, rig = flat(module, tmp_path, laser_modules="10W = 8.6, 0, 0\n2W IR = 2.5, 1, 2")
+    rig.machine.toolhead = "2W RED LASER"
+    res = p._api_bridge_mode(dict(mode="flat", height=0))
+    assert p._settings.values["selected_module"] == "2W IR"
+    assert p._grbl.context.focus_z == pytest.approx(13.6 + 2.5)
+    assert "bed Z13.60 + 2W IR offset 2.50" in res["describe"] and "10W" not in res["describe"]
+    assert p._status_light()["flat_focus"]["bed_z"] == pytest.approx(16.1)
+
+
+def test_flat_mode_refuses_rather_than_borrow_the_10ws_offset_when_the_fitted_modules_is_not_set(module, tmp_path):
+    p, rig = flat(module, tmp_path, laser_modules="10W = 8.6, 0, 0\n2W IR = , 1, 2")
+    rig.machine.toolhead = "2W RED LASER"
+    with pytest.raises(ValueError, match=r"the 2W IR's focus offset"):
+        p._api_bridge_mode(dict(mode="flat", height=0))
+    assert p._grbl.context is None
+
+
+def test_the_bed_focus_is_refused_for_a_module_the_settings_do_not_know(module, tmp_path):
+    p, _ = flat(module, tmp_path, selected_module="1.6W")
+    assert "does not know which laser module is fitted (1.6W)" in p._flat_focus_status()["error"]
+    with pytest.raises(ValueError, match="Pick it under Laser module"):
+        p._bed_focus(p._checked_loose())
+
+
 def test_the_automatic_flat_mode_uses_what_is_fitted_too(module, tmp_path):
     p, _ = flat(module, tmp_path, platform_height=FITTED, flat_focus_height=0.0)
     p._homed = True

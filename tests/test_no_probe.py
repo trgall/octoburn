@@ -63,7 +63,7 @@ def test_without_a_probe_board_its_buttons_say_they_need_it_and_nothing_is_asked
 
 def test_without_a_probe_board_the_bed_height_is_typed_and_flat_mode_focuses_on_it(module, tmp_path):
     p, rig = no_probe(module, tmp_path)
-    with pytest.raises(ValueError, match=r"Bed height \(Settings > OctoBurn > Heights\)"):
+    with pytest.raises(ValueError, match=r"Bed height \(Settings > OctoBurn > The bed and the laser module\)"):
         p._api_bridge_mode(dict(mode="flat", height=0))
     assert "Bed height" in p._flat_focus_status()["error"]
     # the settings page's field: the Z at which the laser is in focus on the bare platform, less the offset (0 here)
@@ -82,7 +82,7 @@ def test_the_camera_routines_say_where_to_type_the_bed_height(module, tmp_path):
     from test_closeup_plugin import BOX, ready
     p, rig, _ = ready(module, tmp_path)
     p._settings.values["flat_bed_z"] = None
-    with pytest.raises(ValueError, match=r"Type it in Settings > OctoBurn > Heights > Bed height, or, with the probe board, "
+    with pytest.raises(ValueError, match=r"Type it in Settings > OctoBurn > The bed and the laser module > Bed height, or, with the probe board, "
                                          r"touch the bare bed with Probe here and press \"Use last result as bed\""):
         p._api_closeup_plan(dict(box=BOX, height=0))
 
@@ -112,7 +112,7 @@ def test_the_probe_parts_of_the_page_say_needs_the_probe_board_instead_of_lookin
     notice = re.search(r'<div class="alert alert-info laserheightprobe-compact" data-bind="visible: !probeConfigured\(\)">(.*?)</div>',
                        control, re.S).group(1)
     assert "No probe board set up." in notice and "nothing is broken" in _words(notice)
-    assert "Settings > OctoBurn > Probe board" in _words(notice) and "Settings > OctoBurn > Heights" in _words(notice)
+    assert "Settings > OctoBurn > Probe board" in _words(notice) and "Settings > OctoBurn > The bed and the laser module" in _words(notice)
     assert '<p class="laserheightprobe-status" data-bind="visible: probeConfigured">' in control
     assert "<!-- ko if: probeConfigured() && !sessionOk() -->" in control
     assert "ESP ?" not in control and "ESP not reachable" not in control and "ESP ok" not in control

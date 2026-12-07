@@ -212,3 +212,21 @@ def test_every_button_has_one_name_in_the_page_the_messages_and_the_documents():
     assert source.count('Rotary tab, \\"Measure a new object\\"') == 3 and source.count('Rotary tab, \\"Measure again\\"') == 2
     assert 'press \\"Measure a new object\\" (Rotary tab)' in source
     assert source.count("Load into the printer") >= 2 and "Calibrate tab, Close-up camera and red dot, step 4" in source
+
+
+def test_every_pointer_to_a_settings_group_names_a_group_the_settings_page_has():
+    page = _read("templates", "laserheightprobe_settings.jinja2")
+    groups = [re.sub(r"\s*\(.*\)$", "", g).strip() for g in re.findall(r"<h4>(.*?)</h4>", page)]
+    assert "The bed and the laser module" in groups and "Probe board" in groups
+    spoken = [_read("templates", name) for name in sorted(os.listdir(os.path.join(ROOT, "templates")))] + [js()]
+    spoken += [_read(name) for name in sorted(os.listdir(ROOT)) if name.endswith(".py")]
+    for name in ("README.md", os.path.join("docs", "USER_GUIDE.md"), os.path.join("docs", "TROUBLESHOOTING.md"),
+                 os.path.join("docs", "CALIBRATION.md"), os.path.join("docs", "FIRST_SETUP.md")):
+        with open(os.path.join(ROOT, os.pardir, name)) as handle:
+            spoken.append(handle.read())
+    # one line of text however it is split: Python's adjacent strings, HTML entities, line breaks
+    text = re.sub(r"\s+", " ", re.sub(r"\"\s*\n\s*\"", "", "\n".join(spoken)).replace("&gt;", ">"))
+    pointers = re.findall(r"Settings > OctoBurn > ([^.,;)\"]+)", text)
+    assert len(pointers) >= 8
+    for pointer in pointers:
+        assert any(pointer.startswith(group) for group in groups), pointer

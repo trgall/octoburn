@@ -627,7 +627,7 @@ def set_module_offset(text, name, offset):
 
 NO_PROBE = ("this needs the probe board, and none is set up. If you have one, put its address in Settings > OctoBurn > "
             "Probe board")
-NO_BED_HEIGHT = ("The bed height is not set. Type it in Settings > OctoBurn > Heights > Bed height, or, with the probe "
+NO_BED_HEIGHT = ("The bed height is not set. Type it in Settings > OctoBurn > The bed and the laser module > Bed height, or, with the probe "
                  "board, touch the bare bed with Probe here and press \"Use last result as bed\" (Control tab)")
 
 

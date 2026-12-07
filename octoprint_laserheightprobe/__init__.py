@@ -1253,7 +1253,7 @@ class LaserHeightProbePlugin(
                 add("frame", "info", "Press Frame in LightBurn: OctoBurn checks the job's outline against obstacles.")
             else:
                 try:
-                    guarded = self._active_obstacles(self._checked_loose(), ctx.focus_z)
+                    guarded = self._active_obstacles(self._checked_loose(), ctx.focus_z, getattr(ctx, "module", None))
                 except Exception:                            # noqa: BLE001
                     guarded = []
                 fb = frame["bounds"]
@@ -1606,7 +1606,7 @@ class LaserHeightProbePlugin(
         if self._mesh_loaded() and hm.get("source") == "red dot":
             raise ValueError("a red-dot map of an object is loaded, so the bed's focus is not known here: "
                              "press Back to the bed map, or focus from Probe here or the red dot")
-        return self._dot_bed_focus(config)
+        return self._bed_focus(config)
 
     def _flat_focus_status(self):
         try:
@@ -1616,8 +1616,14 @@ class LaserHeightProbePlugin(
             return dict(error=str(exception))
 
     def _dot_bed_focus(self, config):
+        """The bare, mapped bed's focus for the red dot, which only the 10W has."""
+        return self._bed_focus(config, "10W")
+
+    def _bed_focus(self, config, module_name=None):
         """The focus Z (G-code) for the bare, mapped bed: the map's base focus while the map is
-        loaded (the firmware adds the bed's shape), else the bed height plus the 10W's offset."""
+        loaded (the firmware adds the bed's shape), else the bed height plus the focus offset of
+        module_name (default: the selected module, which the modes check against M1006). A module
+        the settings do not know is refused: another module's offset would focus wrongly."""
         hm = self._map or {}
         base = hm.get("base") or {}
         platform = self._platform(config)
@@ -1627,13 +1633,18 @@ class LaserHeightProbePlugin(
             added = max(0.0, platform - float(hm.get("platform") or 0.0))
             return float(base["focus"]) + added, "the height map's base focus Z%.2f%s" % (
                 float(base["focus"]), " + platform %g" % added if added else "")
-        module = config_module.find_module(config["laser_modules"], "10W") or {}
+        name = module_name or config.get("selected_module")
+        module = next((m for m in config["laser_modules"] if m["name"] == name), None)   # no fallback to the first
+        if module is None:
+            raise ValueError("the bed's focus is not known: OctoBurn does not know which laser module is fitted%s. "
+                             "Pick it under Laser module (Calibrate tab)" % (" (%s)" % name if name else ""))
         if config.get("flat_bed_z") is not None and module.get("focus_offset") is not None:
             f = config["flat_bed_z"] + module["focus_offset"] + platform
-            return f, "bed Z%.2f + 10W offset %.2f%s" % (config["flat_bed_z"], module["focus_offset"],
-                                                         " + platform %g" % platform if platform else "")
-        raise ValueError("the bed's focus is not known yet: set the Bed height (Settings > OctoBurn > Heights) and the "
-                         "10W's focus offset (Calibrate tab, Focus offset), or load a height map")
+            return f, "bed Z%.2f + %s offset %.2f%s" % (config["flat_bed_z"], module["name"], module["focus_offset"],
+                                                        " + platform %g" % platform if platform else "")
+        raise ValueError("the bed's focus is not known yet: set the Bed height (Settings > OctoBurn > The bed and the "
+                         "laser module) and the %s's focus offset (Calibrate tab, Focus offset), or load a height map"
+                         % module["name"])
 
     def _api_dot_focus(self, data):
         """Focus from the red dot: measure the surface at LightBurn (x, y), then put the bridge in
@@ -2296,7 +2307,7 @@ class LaserHeightProbePlugin(
             bounds = (lo[0] - ox, lo[1] - oy, hi[0] - ox, hi[1] - oy)
             describe = "flat: focus Z%.3f (%s), beam offset X%+.1f Y%+.1f, LightBurn X%g..%g Y%g..%g" % (
                 focus_z, source, ox, oy, bounds[0], bounds[2], bounds[1], bounds[3])
-            guarded = self._active_obstacles(config, focus_z)
+            guarded = self._active_obstacles(config, focus_z, module["name"])
             if guarded:
                 describe += ", %d obstacle%s guarded" % (len(guarded), "" if len(guarded) == 1 else "s")
             context = grbl_bridge.FlatContext(focus_z, ox, oy, bounds=bounds, seg_max=seg,
@@ -2356,7 +2367,7 @@ class LaserHeightProbePlugin(
         bed's own focus (the loaded map's base focus, else the bed height plus the module's focus
         offset) when that is known: nothing is burned below the bed. With something fitted on the
         bed (platform_height) the bed is its top, so the floor is that much higher; a map is
-        lifted by what was fitted after it was probed, as in _dot_bed_focus. When the bed is not
+        lifted by what was fitted after it was probed, as in _bed_focus. When the bed is not
         known, the module's lowest point (module_gap under the focus) must stay above Z0, the
         bottom of the travel. Highest: the Z soft limit."""
         base = (self._map or {}).get("base") or {}
@@ -5025,7 +5036,7 @@ class LaserHeightProbePlugin(
         if job.get("focus_z") is None:
             raise ValueError("the job's focus height is not known")
         config = self._checked_loose()
-        bed, _ = self._dot_bed_focus(config)
+        bed, _ = self._bed_focus(config, job.get("module"))
         h = burns.surface_height(job["focus_z"], bed)
         hi = config_module.RANGES["closeup_height"][1]
         if h > hi:
@@ -5886,12 +5897,12 @@ class LaserHeightProbePlugin(
     def _obstacles(self):
         return list(self._read_json(OBSTACLES_FILE) or [])
 
-    def _active_obstacles(self, config, focus_z):
+    def _active_obstacles(self, config, focus_z, module=None):
         """The obstacles the module cannot clear at this focus: taller than the burn surface plus
         the module's height above it at focus (module_gap), less a margin. An object whose own
         red-dot map is loaded is skipped: the printer's mesh already lifts the head over it."""
         try:
-            bed_focus = self._dot_bed_focus(config)[0]
+            bed_focus = self._bed_focus(config, module)[0]
             surface = focus_z - bed_focus
         except ValueError:
             surface = 0.0                              # unknown: assume burning on the bed

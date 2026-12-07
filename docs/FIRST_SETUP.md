@@ -158,14 +158,15 @@ First guess of the focus height = touch height + gap.
 1. **Focus offset 0.** **Calibrate** pane, **Focus offset**, line "Or type it": enter `0` and press
    **Save offset**.
 2. **Bed height = your focus height.** OctoPrint **Settings**, **OctoBurn**, group **The bed and
-   the laser module**: type it in **Bed height** and save. (Some messages call this group
-   "Heights".)
+   the laser module**: type it in **Bed height** and save.
 3. **Module gap**, same group: the gap from 3b (0 to 30 mm, default 10). If you are not sure,
    enter the smaller figure. A gap that is too big lets OctoBurn bring the module closer to things
    than it really can: close-ups, the marker search and the obstacle guard all keep clear by it.
 
 **You should see** on the Burn pane, under the focus choices, a line like
-"Focus Z 37.70 = bed Z37.70 + 10W offset 0.00".
+"Focus Z 37.70 = bed Z37.70 + 10W offset 0.00". The offset is the fitted module's: each module
+keeps its own (Calibrate pane, **Focus offset**, with that module fitted), and with no offset for
+the fitted module the Burn pane says so instead of borrowing another module's.
 
 #### 3d. Check the focus by burning (after step 5, the first time)
 
