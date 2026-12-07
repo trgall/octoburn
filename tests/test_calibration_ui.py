@@ -2,9 +2,10 @@
 """Static guards on the camera calibration and sheet marker cards (the page has no test harness
 of its own: test_js.py and test_templates.py say why the guards are what they are).
 """
+import os
 import re
 
-from test_js import _function, _source
+from test_js import JS, _function, _source
 from test_templates import _tags, _template
 
 
@@ -104,3 +105,36 @@ def test_the_boards_and_the_crosses_are_files_to_download():
                      "closeup_board.pdf?board=split&amp;sheet=b", "closeup_crosses.svg"]
     assert "or their two PDFs" not in card and "600 dpi" not in card
     assert "OctoBurn never burns them for you" in card               # the crosses are burned from LightBurn
+
+
+# -- layout slips (2026-12-07) ---------------------------------------------------------------------
+def _css():
+    with open(os.path.join(os.path.dirname(JS), os.pardir, "css", "laserheightprobe.css")) as handle:
+        return handle.read()
+
+
+def test_the_board_list_is_as_wide_as_its_longest_name():
+    """It was cut off at "A4: 13 x 18 squares of 15 mm (close-u"."""
+    select = re.search(r"<select[^>]*closeupCalibBoard[^>]*>.*?</select>", _card("laserheightprobe-calib"), re.S).group(0)
+    assert 'class="lhp-select-wide"' in select and "input-xlarge" not in select
+    names = re.findall(r"<option[^>]*>(.*?)</option>", select)
+    assert len(names) == 3 and all(len(name) <= 50 for name in names)
+    assert ".lhp select.lhp-select-wide { width: auto; max-width: 100%; }" in _css()
+
+
+def test_the_reference_spots_x_and_y_each_stay_with_their_field():
+    """ "X [160] Y" broke after the Y, and its field started the next line."""
+    tab = _template("laserheightprobe_tab.jinja2")
+    for axis, field in (("X", "calibX"), ("Y", "calibY")):
+        assert '<label>%s <input type="number" step="any" class="input-mini" data-bind="value: %s"></label>' % (axis, field) in tab
+    assert ".lhp-fields label, .lhp-inline { margin: 0; display: inline-flex;" in _css()
+
+
+def test_the_burn_pane_says_the_mode_in_sentences():
+    """It showed the server's line raw, in a monospace face: "flat: focus Z37.700 (bed Z31.95 + ..."."""
+    tab, source = _template("laserheightprobe_tab.jinja2"), _source()
+    assert "text: bridge().describe" not in tab and tab.count("text: bridgeDescribeText") == 2
+    assert "monospace" not in re.search(r"\.lhp-describe \{[^}]*\}", _css()).group(0)
+    said = _function(source, "bridgeDescribeText")
+    assert "Flat mode: the laser is in focus with the head at Z" in said and "if (!m) return sentence(line);" in said
+    assert "BRIDGE_MODES[b.mode]" in _function(source, "bridgeText")   # "Flat mode · LightBurn connected", not "flat · ..."

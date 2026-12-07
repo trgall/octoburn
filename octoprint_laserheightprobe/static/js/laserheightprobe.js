@@ -1645,11 +1645,27 @@ $(function () {
         self.bridgePointer = function (on) {
             command("bridge_pointer", {on: on}).done(self.refresh).fail(fail(self.laserMessage));
         };
+        var BRIDGE_MODES = {flat: "Flat mode", rotary: "Rotary mode"};
+        // The mode in words. The server's line is a terse one ("flat: focus Z37.700 (bed Z31.95 + 10W
+        // offset 5.75), beam offset X+5.6 Y+5.7, LightBurn X-24.6..320.4 Y-15.7..341.3"): the flat
+        // one is taken apart and said in sentences, anything else is shown as it came.
+        var FLAT_LINE = /^flat: focus Z(-?[\d.]+) \((.*?)\), beam offset X([+-]?[\d.]+) Y([+-]?[\d.]+), LightBurn X(-?[\d.]+)\.\.(-?[\d.]+) Y(-?[\d.]+)\.\.(-?[\d.]+)(.*)$/;
+        function sentence(text) {
+            text = String(text || "").replace(/^[,\s]+/, "");
+            return text ? text.charAt(0).toUpperCase() + text.slice(1) + (/[.)?!]$/.test(text) ? "" : ".") : "";
+        }
+        self.bridgeDescribeText = ko.pureComputed(function () {
+            var line = (self.bridge() || {}).describe || "", m = FLAT_LINE.exec(line);
+            if (!m) return sentence(line);
+            return "Flat mode: the laser is in focus with the head at Z" + parseFloat(m[1]).toFixed(2) + " (" + m[2] + "). " +
+                "LightBurn's X 0, Y 0 is the machine's X " + parseFloat(m[3]) + ", Y " + parseFloat(m[4]) +
+                ", and LightBurn can reach X " + m[5] + " to " + m[6] + " and Y " + m[7] + " to " + m[8] + " mm. " + sentence(m[9]);
+        });
         self.bridgeText = ko.pureComputed(function () {
             var b = self.bridge() || {};
             if (!b.enabled) return "The LightBurn bridge is off in the settings.";
             if (!b.mode) return "No mode: LightBurn can connect, but nothing moves.";
-            var t = b.mode + " · " + (b.client ? "LightBurn connected" : "LightBurn not connected");
+            var t = (BRIDGE_MODES[b.mode] || b.mode) + " · " + (b.client ? "LightBurn connected" : "LightBurn not connected");
             if (b.laser_seconds_left) t += " · LASER ARMED " + Math.ceil(b.laser_seconds_left / 60) + " min";
             if (b.pointer) t += " · pointer " + (b.pointer.kind === "cross" ? "crosshair" : "beam S" + b.pointer.s_max);
             return t;
