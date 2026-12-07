@@ -1,0 +1,5 @@
+Tool Head: 10W LASER
+Current Status: OFF
+Current Power: 0.00
+Focus Height: 31
+ok

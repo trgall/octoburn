@@ -184,6 +184,7 @@ def test_no_update_hook_and_the_templates(module):
                                             "octoprint.comm.protocol.gcode.queuing",
                                             "octoprint.comm.protocol.gcode.sending",
                                             "octoprint.comm.protocol.gcode.sent",
+                                            "octoprint.comm.protocol.scripts",
                                             "octoprint.access.permissions",
                                             "octoprint.server.http.routes"}
     names = [c["template"] for c in module.LaserHeightProbePlugin().get_template_configs()]

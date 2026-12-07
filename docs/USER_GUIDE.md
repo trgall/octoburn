@@ -191,8 +191,10 @@ The printer can follow a height map, so the focus stays right over a warped boar
 object. OctoBurn loads the map into the printer's own bed mesh, so every move, LightBurn's
 included, follows it.
 
-- **Load into the printer** puts the laser map in. **Restore print mesh** puts the 3D-printing
-  mesh back. **Back to the bed map** swaps an object map for the plain bed map.
+- **Load into the printer** puts the laser map in. **Restore print mesh** puts back what the
+  printer held before it. With a laser fitted that is the firmware's flat placeholder, not a
+  levelled print bed (see [Swapping heads](#7-swapping-heads)). **Back to the bed map** swaps an
+  object map for the plain bed map.
 - **Make a map with the red dot.** The 10W's red dot works as a triangulation gauge. The camera
   sees where the dot lands, and the position gives the height to about 0.3 to 0.6 mm. Draw a box
   on the Camera tab, set the spacing and go. No probe swap needed.
@@ -320,6 +322,43 @@ The tab knows which head is fitted and changes with it.
   ![The Calibrate pane](img/ui_calibrate.png)
 
 Remember the rotary rule: home with the 10W, then swap to the probe without homing.
+
+### 3D printing: the bed mesh
+
+**Fitting the laser erases the print bed's levelling.** The printer keeps one bed mesh. When it
+starts with a laser or CNC head fitted, the firmware overwrites every height in it with 50.0 and
+saves that. Back on the print head, the touchscreen asks you to level again. A print started from
+OctoPrint is not asked anything and would print in the air, far above the bed.
+
+The **Printing** page looks after that. It is one of the tab's pages while a laser is fitted, and
+it shows by itself when the print head is on. Nothing on it moves the head or heats anything.
+
+1. **Before you swap to the laser:** with the bed levelled, press **Save as...**. Give the mesh a
+   name, the plate it belongs to and the bed temperature it was levelled at. It is kept in
+   OctoPrint, outside the printer. Save one for each plate and bed temperature you print at.
+2. **Back on the print head:** press **Read the mesh**. The page says what the printer holds. A
+   levelled mesh is drawn as a map of the bed, back row at the top, blue where the bed is low and
+   red where it is high, with every height printed in its cell. Switch between "as measured" and
+   "with the tilt removed". Under it the page says in words which corner is high and how flat the
+   bed is. The erased mesh is named a placeholder and not drawn.
+3. Level at the touchscreen as usual, or press **Put back** on a stored mesh. Put back asks first
+   and says what it will write. It reads the mesh back afterwards and tells you the largest
+   difference. A head that was taken off and refitted may sit a little higher or lower than
+   before, so watch the first layer after a Put back.
+4. **Compare** shows how two stored meshes differ, or a stored one and the printer's.
+
+**When a print starts,** OctoBurn looks at the mesh before the first line of the job is sent. If
+the mesh is a placeholder, cannot be right, or a fade height is set, the print is cancelled and a
+red box says why and what to do. It also says if a heater was on, so you can check it went off.
+If you want the print all the same, press **Print anyway** and start it again within ten minutes.
+The Settings page can turn this into a warning only, or off.
+
+OctoBurn can also pick the stored mesh for the print's bed temperature by itself (Settings, "Mesh
+for the bed temperature"). That is off until you turn it on.
+
+A few commands found in start G-code written for other printers are harmful on a Snapmaker:
+`M420` with a fade height or `C`, `G29`, `G1029 W` and `G27`. With the print head fitted OctoBurn
+does not send them and tells you which line it stopped. The README says why for each.
 
 ## 8. What keeps you safe
 

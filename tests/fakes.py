@@ -14,6 +14,7 @@ MachinePrinter is OctoPrint's printer interface over a FakeSnapmaker, so the tes
 real GcodeBridge, and the real EspProbe sits on FakeEsp.transport.
 """
 import json
+import os
 import re
 from urllib.parse import parse_qs, urlparse
 
@@ -380,3 +381,157 @@ class ScriptPrinter(object):
                 self.bridge.on_gcode_received(None, line)
             if command.startswith("M118 ") and not self.drop_marker:
                 self.bridge.on_gcode_received(None, command.split()[1])
+
+
+# -- the 3D print head (2026-12-07) ----------------------------------------------------------------
+
+PRINTER_REPLIES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "printer")
+
+
+def recorded(name):
+    """A recorded reply of the real printer (tests/data/printer), as lines, the final ok included."""
+    with open(os.path.join(PRINTER_REPLIES, name)) as handle:
+        return handle.read().splitlines()
+
+
+class FakePrintHead(FakeSnapmaker):
+    """A Snapmaker 2.0 A350 with the single-extruder print head, as far as the bed mesh goes.
+
+    It answers M1005, M1006, M119, M420 (S, V; Z and C are flagged), M421, G1029 P, M500, M503 and
+    G28 the way firmware SM2-4.7.2 does (tests/data/printer holds the real replies it copies):
+    - one mesh of absolute nozzle-touch heights; M420 V prints it front row first with 3 decimals,
+      then the subdivided grid; M503 prints it as G29 W lines with 5 decimals;
+    - G1029 P<n> makes an n x n grid at logical (23, 24), every node 9.0, levelling on, RAM only;
+    - G28 turns levelling on; M421 writes a node with no range check, RAM only;
+    - M500 saves the mesh to flash; power_cycle() brings the flash copy back with levelling off
+      until the next home; fit_laser() is what the firmware does when it finds a laser or CNC
+      head: every node 50.0, saved (module_base.cpp:311-330).
+    The commands that are harmful on this firmware are obeyed as the firmware would (as far as the
+    mesh shows it) and noted in `harmful`, so a test can assert that none was sent.
+
+    mesh: "levelled" (the 5 x 5 recorded on 2026-12-06), "never" (3 x 3 of 9.0) or "erased"
+    (5 x 5 of 50.0)."""
+
+    LEVELLED = "m420v_3dp_levelled_5x5.txt"
+
+    def __init__(self, mesh="levelled", **kwargs):
+        kwargs.setdefault("toolhead", "3DP")
+        FakeSnapmaker.__init__(self, **kwargs)
+        self.home_offset = (-19.0, -4.0, 0.0)
+        self.g1029_start = (23.0, 24.0)
+        self.fade = 0.0
+        self.levelling = True
+        self.filament = True                 # filament in the head (which M119 word that is has not been recorded)
+        self.targets = dict(bed=0.0, nozzle=0.0)
+        self.harmful = []
+        self.silent = set()                  # commands that get no reply but the ok (a deaf printer)
+        if mesh == "levelled":
+            rows = [[float(v) for v in line.split()[1:]] for line in recorded(self.LEVELLED)[2:7]]
+            self._set_mesh([[rows[j][i] for j in range(5)] for i in range(5)])
+        elif mesh == "never":
+            self._set_mesh([[9.0] * 3 for _ in range(3)])
+        else:
+            self._set_mesh([[50.0] * 5 for _ in range(5)])
+        self.flash = self._copy()
+
+    def _set_mesh(self, z):
+        n = len(z)
+        self.mesh = dict(n=n, start=self.g1029_start, spacing=(float(int(274 / (n - 1))), float(int(304 / (n - 1)))),
+                         z=[list(column) for column in z])
+
+    def _copy(self):
+        return dict(self.mesh, z=[list(column) for column in self.mesh["z"]])
+
+    def power_cycle(self):
+        self.mesh = dict(self.flash, z=[list(column) for column in self.flash["z"]])
+        self.levelling = False
+
+    def fit_laser(self, toolhead="10W LASER"):
+        """Power off, laser on, power on: the firmware overwrites the print mesh and saves."""
+        self.toolhead = toolhead
+        self.power_cycle()
+        self.mesh["z"] = [[z if z in (9.0, 50.0) else 50.0 for z in column] for column in self.mesh["z"]]
+        self.flash = self._copy()
+
+    def fit_print_head(self):
+        self.toolhead = "3DP"
+        self.power_cycle()
+
+    def _m420_v(self):
+        n, z = self.mesh["n"], self.mesh["z"]
+        out = ["Bilinear Leveling Grid:", "      ".join(str(i) for i in range(n))]
+        out += ["%d %s" % (j, " ".join("%+.3f" % z[i][j] for i in range(n))) for j in range(n)]
+        out += ["", "Subdivided with CATMULL ROM Leveling Grid:",
+                "        ".join(str(i) for i in range(3 * n - 2))]
+        # the real subdivision is a Catmull-Rom spline; a parser must skip these rows whatever they hold
+        out += ["%d %s" % (j, " ".join("%+.5f" % z[min(i // 3, n - 1)][min(j // 3, n - 1)] for i in range(3 * n - 2)))
+                for j in range(3 * n - 2)]
+        return out + ["", "leveling %s" % ("ON" if self.levelling else "OFF")]
+
+    def execute(self, command):
+        words = command.split()
+        code = words[0]
+        if code in self.silent:
+            for hook in list(self.hooks):
+                hook(self, command)
+            self.sent.append(command)
+            return ["ok"]
+        if code in ("M1005", "M1006", "M119", "M420", "M500", "M503", "M104", "M109", "M140", "M190",
+                    "G27", "G29", "G1029"):
+            for hook in list(self.hooks):
+                hook(self, command)
+            self.sent.append(command)
+            return self._print_head(code, words, command) + ["ok"]
+        replies = FakeSnapmaker.execute(self, command)
+        if code == "G28":
+            self.levelling = True            # G28.cpp:490-495: always on after a home with a print head
+        return replies
+
+    def _print_head(self, code, words, command):
+        params = dict((w[0], float(w[1:])) for w in words[1:] if len(w) > 1 and re.match(r"^-?\d*\.?\d+$", w[1:]))
+        if code == "M1005":
+            return recorded("m1005_3dp.txt")[:-1]
+        if code == "M1006":
+            return ["Tool Head: %s" % self.toolhead]
+        if code == "M119":
+            lines = recorded("m119_laser.txt")[:-1]
+            return [line if not line.startswith("filament_extruder0")
+                    else "filament_extruder0: %s" % ("open" if self.filament else "TRIGGERED") for line in lines]
+        if code == "M500":
+            self.flash = self._copy()
+            return ["echo:Settings Stored"]
+        if code == "M503":
+            n, z = self.mesh["n"], self.mesh["z"]
+            return (["G21 ; (mm)", "", "M206 X%.2f Y%.2f Z%.2f" % self.home_offset,
+                     "M420 S%d Z%.2f" % (1 if self.levelling else 0, self.fade)]
+                    + ["G29 W I%d J%d Z%.5f" % (i, j, z[i][j]) for j in range(n) for i in range(n)])
+        if code in ("M104", "M109"):
+            self.targets["nozzle"] = params.get("S", 0.0)
+            return []
+        if code in ("M140", "M190"):
+            self.targets["bed"] = params.get("S", 0.0)
+            return []
+        if code == "M420":
+            if "Z" in params and params["Z"] != 0:
+                self.harmful.append(command)
+            if "Z" in params:
+                self.fade = params["Z"]
+            if "C" in words or "C" in params:
+                self.harmful.append(command)
+                middle = self.mesh["z"][self.mesh["n"] // 2][self.mesh["n"] // 2]
+                self.mesh["z"] = [[z - middle for z in column] for column in self.mesh["z"]]
+            if "S" in params:
+                self.levelling = params["S"] != 0
+            out = self._m420_v() if "V" in words else []
+            return out + ["echo:Bed Leveling %s" % ("ON" if self.levelling else "OFF"),
+                          "echo:Fade Height %s" % ("OFF" if not self.fade else "%.2f" % self.fade)]
+        if code == "G1029" and "P" in params:
+            n = int(params["P"])
+            self._set_mesh([[9.0] * n for _ in range(n)])
+            self.levelling = True            # G1029.cpp: the grid is refilled with the default and levelling goes on
+            return ["X:%g - %d" % (self.mesh["start"][0], self.mesh["spacing"][0]),
+                    "Y:%g - %d" % (self.mesh["start"][1], self.mesh["spacing"][1]), "Set grid size : %d" % n]
+        if code == "G29" and "W" in words:
+            return []                        # one node by hand: the firmware refuses it above 10 mm; harmless here
+        self.harmful.append(command)         # G27, plain G29, G1029 W / A / S / D: nothing a test may send
+        return []
