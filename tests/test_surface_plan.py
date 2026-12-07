@@ -771,3 +771,100 @@ def test_a_dotted_line_is_cut_between_bands_with_its_gaps_and_dots_kept_whole_wh
         assert piece[0]["kind"] == "burn" and piece[-1]["kind"] == "burn"      # a piece starts and ends on a burn
         assert any(s["kind"] == "feed" for s in piece)    # and runs through its gaps at the same Z
 
+
+# -- anything, anywhere: the invariants that keep the module off the work ------------------------
+def rough_surface(rng):
+    kind = rng.choice(["plane", "cylinder", "dome", "step", "ridge", "noisy", "hole", "bumps"])
+    if kind == "plane":
+        f = sf.plane(RECT, rng.uniform(0, 35), direction_deg=rng.uniform(0, 360))
+    elif kind == "cylinder":
+        r = rng.uniform(15, 120)
+        f = sf.cylinder(RECT, r, axis=rng.choice("xy"), half_width=min(rng.uniform(8, 30), 0.95 * r))
+    elif kind == "dome":
+        f = sf.dome((0, -20, 100, 80), rng.uniform(2, 25), rng.uniform(25, 60))
+    elif kind == "step":
+        f = sf.step_up(RECT, rng.uniform(0.2, 8), at=rng.uniform(30, 70), axis=rng.choice("xy"))
+    elif kind == "ridge":
+        a, w, h = rng.uniform(30, 60), rng.uniform(2, 15), rng.uniform(1, 9)
+        f = sf.from_function(lambda x, y: np.where((x >= a) & (x <= a + w), h, 0.0), RECT)
+    elif kind == "noisy":
+        f = sf.noisy(sf.plane(RECT, rng.uniform(0, 12), direction_deg=rng.uniform(0, 360)), rng.uniform(0.01, 0.15),
+                     seed=rng.randint(0, 99))
+    elif kind == "hole":
+        cx, cy, r = rng.uniform(30, 70), rng.uniform(15, 45), rng.uniform(3, 12)
+        tilt = math.tan(math.radians(rng.uniform(0, 15)))
+        f = sf.from_function(lambda x, y: np.where((x - cx) ** 2 + (y - cy) ** 2 < r * r, np.nan, tilt * x), RECT)
+    else:
+        k1, k2, amp = rng.uniform(0.1, 0.5), rng.uniform(0.1, 0.5), rng.uniform(0.3, 3)
+        f = sf.from_function(lambda x, y: amp * (2 + np.sin(k1 * x) + np.cos(k2 * y)), RECT)
+    ceiling = rng.choice(["max", "max", None, 0.0, 3.0])
+    return f if ceiling is None else f.with_ceiling(ceiling)
+
+
+def some_module(rng):
+    kind = rng.choice(["pad", "nozzle", "plate"])
+    if kind == "pad":
+        r = rng.uniform(1, 6)
+        return sf.ModuleProfile([(-r, -r, r, r, rng.uniform(1.5, 6))])
+    if kind == "nozzle":
+        return sf.ModuleProfile.nozzle(rng.uniform(1.5, 3), rng.uniform(2, 6), rng.uniform(8, 15))
+    return sf.ModuleProfile.plate(rng.uniform(2, 12))
+
+
+def anything(seed):
+    rng = random.Random(1000 + seed)
+    field, module = rough_surface(rng), some_module(rng)
+    moves = random_job(rng, box=(10.0, 5.0, 90.0, 55.0))
+    if rng.random() < 0.5:
+        moves += job(*raster(rng.uniform(15, 40), rng.uniform(50, 85), rng.uniform(10, 40), rng.randint(2, 8),
+                             speed=rng.choice([1500, 3000, 6000])))
+        for i, mv in enumerate(moves):
+            mv["n"] = i + 1
+    margin = rng.choice([0.3, 0.5, 1.0])
+    s = sp.Setup(field, FOCUS, profile=module, margin=margin, refuse="skip", start_z=rng.choice([None, 60.0, 45.0]),
+                 edge_margin=rng.choice([0.0, 0.0, 1.0]))
+    plans = [sp.plan_follow(moves, s, dead_band=rng.choice([0.0, 0.05])),
+             sp.plan_bands(moves, s, thickness=rng.choice([0.2, 0.3, 0.5, 1.0]), order=rng.choice(["up", "down"]))]
+    for plan in plans:
+        burns_once(moves, plan, plan.refused)             # every burn is burned once, or listed as refused: never lost
+        assert plan.info["burned_mm"] + sum(r["mm"] for r in plan.refused) == pytest.approx(burn_length(moves), abs=1e-6)
+        assert all(step.s >= 1 for step in plan.burns())
+        z = None
+        for step in plan.steps:                           # no move of Z alone that the firmware would leave out
+            if step.kind == "z" and z is not None:
+                assert abs(step.z - z) * s.limits.steps[2] >= s.limits.min_steps, step.line()
+            z = step.z if step.z is not None else z
+        # on the path as planned (a machine with no motor steps) the module keeps its margin
+        # everywhere, burning or not, exactly
+        exact = ss.simulate(plan, sp.Limits(steps=(1e7, 1e7, 1e7), min_steps=1))["clearance"]
+        assert exact["lowest"] is None or exact["lowest"] >= margin - 1e-6, plan.strategy
+        # on the machine every point is rounded to a motor step, which can only take off what
+        # half a step moves the module's need (steepest at a cliff in the map); no move of Z is
+        # written so small that the firmware leaves it out; the score is given to 0.001 mm
+        score = ss.simulate(plan)
+        if field.ceiling != sf.INF:
+            assert not score["clearance"]["over_unknown"]
+        least = score["clearance"]["lowest"]
+        assert least is None or least >= margin - step_rounding(field, module, s.limits) - 0.0005, plan.strategy
+
+
+def step_rounding(field, module, limits):
+    """The most that rounding a point to the motor steps can lower the clearance over this field:
+    half a step on each axis, times the steepest rise of the module's need between grid lines."""
+    need = field.need(module, False)
+    grid = np.array(need.grid)
+    with np.errstate(invalid="ignore"):
+        rise = [np.abs(np.diff(grid, axis=axis)) / step for axis, step in ((1, need.sx), (0, need.sy))]
+    rise = [r[np.isfinite(r)].max(initial=0.0) for r in rise]
+    return 0.5 * (rise[0] / limits.steps[0] + rise[1] / limits.steps[1] + 1.0 / limits.steps[2])
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_on_any_surface_with_any_module_no_burn_is_lost_and_the_margin_is_kept(seed):
+    anything(seed)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("seed", range(8, 68))
+def test_on_many_more_surfaces_no_burn_is_lost_and_the_margin_is_kept(seed):
+    anything(seed)
