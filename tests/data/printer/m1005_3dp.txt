@@ -1,0 +1,10 @@
+Marlin SM2-4.7.2
+Compiled: Jun  3 2024, 17:42:45
+PACKAGE: Snapmaker_V4.7.2
+linear_tmc X1 length: 356 mm, lead: 20 mm
+linear_tmc Y1 length: 356 mm, lead: 20 mm
+linear_tmc Z1 length: 356 mm, lead: 8 mm
+linear_tmc Y2 length: 356 mm, lead: 20 mm
+linear_tmc Z2 length: 356 mm, lead: 8 mm
+Machine Size: L
+ok
