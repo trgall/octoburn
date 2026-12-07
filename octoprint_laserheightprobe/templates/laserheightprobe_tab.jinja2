@@ -907,6 +907,18 @@
       <p class="muted lhp-small">Kept in OctoPrint, outside the printer: fitting a laser or CNC head erases the printer's own mesh, and the printer keeps
         only one. Save one for each plate and bed temperature you print at.</p>
       <p class="muted" data-bind="visible: !bedStoredRows().length">None yet. With the print head on and the bed levelled, press "Save as...".</p>
+      <details class="lhp-bed-import">
+        <summary>Add a mesh you wrote down earlier (the printer's reply to M420 V)</summary>
+        <p class="muted lhp-small">For a mesh copied from the terminal before the laser was fitted. Nothing is sent to the printer.</p>
+        <label>The printer's reply, pasted
+          <textarea rows="7" class="input-block-level" spellcheck="false" placeholder="Bilinear Leveling Grid:&#10;      0      1      2 ...&#10; 0 +23.070 +23.490 ..." data-bind="value: bedImportText, valueUpdate: 'input'"></textarea></label>
+        <label>Name <input type="text" class="input-medium" maxlength="60" placeholder="PEI, cold" data-bind="value: bedImportName, valueUpdate: 'input'"></label>
+        <label>Plate or bed <input type="text" class="input-medium" maxlength="60" placeholder="PEI sheet, side A" data-bind="value: bedImportPlate"></label>
+        <label>Bed temperature it was measured at
+          <input type="number" class="input-mini" step="1" min="-20" max="150" data-bind="value: bedImportTemp"> C</label>
+        <label>Notes <input type="text" class="input-xlarge" maxlength="400" data-bind="value: bedImportNotes"></label>
+        <button class="btn" data-bind="click: bedImport, enable: !bedBusy() && bedImportText()">Store this mesh</button>
+      </details>
       <div class="lhp-table-wrap" data-bind="visible: bedStoredRows().length">
         <table class="table table-condensed lhp-bed-stored">
           <thead>

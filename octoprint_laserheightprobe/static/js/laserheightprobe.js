@@ -2038,6 +2038,11 @@ $(function () {
         self.bedSavePlate = ko.observable("");
         self.bedSaveTemp = ko.observable("");
         self.bedSaveNotes = ko.observable("");
+        self.bedImportText = ko.observable("");     // a pasted M420 V reply, kept as a stored mesh
+        self.bedImportName = ko.observable("");
+        self.bedImportPlate = ko.observable("");
+        self.bedImportTemp = ko.observable("");
+        self.bedImportNotes = ko.observable("");
 
         // The polled status carries one line; when it shows a new reading or a new guard action
         // (a print held while this page was open), fetch the rest.
@@ -2062,6 +2067,11 @@ $(function () {
         self.bedStateAdvice = ko.pureComputed(function () {
             var m = self.bedMachine();
             if (!m) return "Read the mesh asks the printer for it (M420 V). Nothing moves and nothing is written.";
+            if (m.kind === "placeholder" && !self.bedPrintHead()) {
+                return "That is expected with this head fitted: the firmware erases the print mesh whenever a laser or CNC " +
+                    "head goes on. When the print head is back, level the bed at the touchscreen or put a stored mesh " +
+                    "back below; a print started from OctoPrint on a mesh like this is held.";
+            }
             if (m.kind === "placeholder") {
                 return "This is not a levelled bed. Fitting a laser or CNC head makes the firmware erase the print mesh. " +
                     "Level the bed at the touchscreen with the print head on, or put a stored mesh back below. " +
@@ -2078,6 +2088,8 @@ $(function () {
         });
         self.bedStateBad = ko.pureComputed(function () {
             var m = self.bedMachine();
+            // With a laser or CNC head on, the erased mesh is how things are, not a fault to fix now.
+            if (m && m.kind === "placeholder" && !self.bedPrintHead()) return false;
             return !!m && (m.kind !== "real" || !!m.fade);
         });
         self.bedReadAt = ko.pureComputed(function () {
@@ -2297,6 +2309,17 @@ $(function () {
                                  bed_temp: number(self.bedSaveTemp())},
                    function (out) { return "Saved as \"" + out.saved + "\"."; })
                 .done(function () { self.bedSaveOpen(false); });
+        };
+        self.bedImport = function () {
+            var name = $.trim(self.bedImportName());
+            if (!name) { self.bedMessage("Give the mesh a name."); return; }
+            if (self.bedImportTemp() === "" || self.bedImportTemp() === null) {
+                self.bedMessage("Give the bed temperature the mesh was measured at."); return;
+            }
+            bedAsk("mesh_import", {name: name, text: self.bedImportText(), plate: self.bedImportPlate(),
+                                   notes: self.bedImportNotes(), bed_temp: number(self.bedImportTemp())},
+                   function (out) { return "Stored as \"" + out.saved + "\"."; })
+                .done(function () { self.bedImportText(""); self.bedImportName(""); self.bedImportNotes(""); });
         };
         self.bedShowStored = function (id) { self.bedShownId("s:" + id); };
         self.bedCompareRow = function (id) {

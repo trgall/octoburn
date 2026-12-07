@@ -390,6 +390,7 @@ class LaserHeightProbePlugin(
         # 3D printing: the bed mesh. Reading sends G-code, so it needs the same permission as writing.
         "mesh_read": "PROBE",
         "mesh_save": "PROBE",
+        "mesh_import": "PROBE",
         "mesh_list": "VIEW",
         "mesh_compare": "VIEW",
         "mesh_delete": "PROBE",
@@ -5399,6 +5400,41 @@ class LaserHeightProbePlugin(
         self._log_line("Bed mesh saved as \"%s\" (%d x %d, bed %s C, plate \"%s\")."
                        % (name, entry["n"][0], entry["n"][1],
                           "?" if entry["bed_temp"] is None else "%g" % entry["bed_temp"], plate))
+        return dict(ok=True, saved=name, printing=self._bed_status())
+
+    def _api_mesh_import(self, data):
+        """Keep a mesh from the printer's own text (a pasted `M420 V` or `M503` reply), for a mesh that was
+        written down before the firmware erased it. Nothing is sent to the printer. The bed temperature
+        it was measured at must be given: there is no reading of that moment."""
+        name = bedmesh.clean_name(data.get("name"))
+        plate = bedmesh.clean_text(data.get("plate"), bedmesh.NAME_MAX)
+        notes = bedmesh.clean_text(data.get("notes"))
+        bed_temp = bedmesh.checked_number(data.get("bed_temp"), "the bed temperature", -20.0, 150.0, required=True)
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("paste the printer's reply to M420 V (or M503)")
+        if len(text) > 20000:
+            raise ValueError("that is too much text for a bed mesh")
+        lines = text.splitlines()
+        reading = bedmesh.parse_m420(lines)
+        if not reading["grid"]:
+            reading = bedmesh.parse_m503(lines)
+        if not reading.get("grid"):
+            raise ValueError("no bed mesh found in that text: it needs the lines of an M420 V reply "
+                             "(\"Bilinear Leveling Grid\" and its rows) or the G29 W lines of M503")
+        kind, why = bedmesh.classify(reading["grid"])
+        if kind != "real" and data.get("force") is not True:
+            raise ValueError("not saved: this is not a levelled bed (%s)" % why)
+        overwrite = data.get("overwrite") is True
+        store = self._bed_store()
+        if not overwrite and any(m["name"] == name for m in store.list()):
+            raise ValueError("there is already a stored mesh called \"%s\": pick another name, or delete that one "
+                             "first" % name)
+        entry = bedmesh.make_entry(name, reading, "from text", None, plate=plate, notes=notes,
+                                   firmware=bedmesh.firmware_version(lines), bed_temp=bed_temp)
+        store.save(entry, overwrite=overwrite)
+        self._log_line("Bed mesh \"%s\" stored from pasted text (%d x %d, bed %g C, plate \"%s\")."
+                       % (name, entry["n"][0], entry["n"][1], entry["bed_temp"], plate))
         return dict(ok=True, saved=name, printing=self._bed_status())
 
     def _api_mesh_delete(self, data):

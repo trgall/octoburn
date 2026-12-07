@@ -767,3 +767,29 @@ def test_the_start_hook_returns_at_once_even_when_the_guard_is_busy(module, tmp_
         p._bed_lock.release()
     start_print(p)                                                 # and the print is still checked
     assert sent(machine, "M420") == ["M420 V"]
+
+
+# -- a mesh from pasted text -------------------------------------------------------------------------
+
+def test_a_pasted_m420_reply_is_stored_without_sending_anything(module, tmp_path):
+    p, machine = make(module, tmp_path)
+    text = "\n".join(recorded("m420v_3dp_levelled_5x5.txt"))
+    before = list(machine.sent)
+    out = p._api_mesh_import(dict(name="PEI cold", text=text, bed_temp=19, plate="PEI", notes="levelled cold"))
+    assert out["saved"] == "PEI cold" and machine.sent == before
+    e = out["printing"]["stored"][0]
+    assert e["bed_temp"] == 19.0 and e["plate"] == "PEI" and e["n"] == [5, 5]
+
+
+def test_pasted_text_needs_a_mesh_a_temperature_and_a_levelled_bed(module, tmp_path):
+    p, machine = make(module, tmp_path)
+    text = "\n".join(recorded("m420v_3dp_levelled_5x5.txt"))
+    with pytest.raises(ValueError, match="no bed mesh found"):
+        p._api_mesh_import(dict(name="x", text="ok\nok", bed_temp=20))
+    with pytest.raises(ValueError):
+        p._api_mesh_import(dict(name="x", text=text))
+    with pytest.raises(ValueError, match="not a levelled bed"):
+        p._api_mesh_import(dict(name="x", text="\n".join(recorded("m420v_laser_placeholder_5x5.txt")), bed_temp=20))
+    p._api_mesh_import(dict(name="x", text=text, bed_temp=20))
+    with pytest.raises(ValueError, match="already a stored mesh"):
+        p._api_mesh_import(dict(name="x", text=text, bed_temp=20))
