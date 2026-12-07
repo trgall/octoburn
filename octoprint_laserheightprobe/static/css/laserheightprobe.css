@@ -294,3 +294,30 @@
 .lhp-demo { margin-top: 8px; }
 .lhp-demo summary { cursor: pointer; }
 .lhp-demo-video { display: block; width: 100%; max-width: 640px; margin: 6px 0; background: #000; border-radius: 4px; }
+
+/* ------------------------------------------------------------------ Printing: the bed mesh */
+/* The heat map's scale has two ends (blue low, red high) around a neutral grey, with matched
+   lightness steps on both arms; every cell also carries its number, so colour is never alone. */
+.lhp-bed-map { display: block; width: 100%; height: auto; margin: 4px 0 2px; }
+.lhp-bed-map text { font-size: 11px; font-family: Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+.lhp-bed-map .lhp-bed-side { font-family: inherit; fill: currentColor; opacity: 0.65; }
+.lhp-bed-map rect { stroke: rgba(128, 128, 128, 0.35); stroke-width: 0.5; }
+.lhp-bed-ink-dark text { fill: #1c1c1c; }
+.lhp-bed-ink-light text { fill: #ffffff; }
+.lhp-bed-legend { margin: 2px 0 8px; padding: 0 44px; box-sizing: border-box; }
+.lhp-bed-legend-bar {
+    height: 10px; border-radius: 5px; border: 1px solid rgba(128, 128, 128, 0.35);
+    background: linear-gradient(to right, #0f4a96, #257de0, #6aabf1, #b6d5f8, #efefef, #f8c9c4, #f08a80, #dc3c3d, #9c1f22);
+}
+.lhp-bed-legend-ends { display: flex; justify-content: space-between; font-size: 11px; margin-top: 2px; }
+.lhp-bed-legend p { margin: 2px 0 0; text-align: center; }
+.lhp-bed-words { margin: 6px 0 6px 18px; }
+.lhp-bed-save {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0; padding: 8px;
+    border: 1px solid rgba(128, 128, 128, 0.25); border-radius: 6px;
+}
+.lhp-bed-save label { margin: 0; font-size: 12px; }
+.lhp-bed-save input { margin: 0 0 0 4px; }
+.lhp-bed-save p { flex-basis: 100%; margin: 0; }
+.lhp-bed-stored td { vertical-align: middle; font-size: 12px; }
+.lhp-bed-buttons { white-space: nowrap; }

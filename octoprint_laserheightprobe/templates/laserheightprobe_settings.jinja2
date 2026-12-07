@@ -540,4 +540,51 @@
       <span class="help-block">Where the head waits for the bed camera's photo: out of its view, with the bed at the Y the camera was calibrated at (the bed moves in Y under it). Y must match the calibration. Z 200 or higher. Refused with the rotary fitted.</span>
     </div>
   </div>
+
+  <h4>3D printing: the bed mesh</h4>
+  <div class="control-group">
+    <label class="control-label">When a print starts</label>
+    <div class="controls">
+      <select class="input-xxlarge" data-bind="value: settings.plugins.laserheightprobe.mesh_guard">
+        <option value="hold">Hold: cancel the print if the bed mesh cannot be right</option>
+        <option value="warn">Warn only, and print</option>
+        <option value="off">Off: do not look at the mesh</option>
+      </select>
+      <span class="help-block">With the 3D print head fitted, the printer's bed mesh is read (M420 V) before the job's first line is sent. A mesh that is the same number everywhere (the firmware erases the print mesh to 50.0 when a laser or CNC head is fitted), an absurd mesh, a fade height, or levelling still off after the job's own home stops the print. The page then offers "Print anyway".</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label">Mesh for the bed temperature</label>
+    <div class="controls">
+      <select class="input-xxlarge" data-bind="value: settings.plugins.laserheightprobe.mesh_auto">
+        <option value="off">Off: leave the printer's mesh alone</option>
+        <option value="ask">Ask: cancel the print and say which stored mesh fits</option>
+        <option value="load">Load: put the stored mesh back by itself, then print</option>
+      </select>
+      <div class="input-prepend input-append">
+        <span class="add-on">within</span>
+        <input type="number" step="1" min="0" max="50" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.mesh_temp_window">
+        <span class="add-on">C</span>
+      </div>
+      <span class="help-block">At a print's start, the stored mesh (Printing page) with the same plate label as the one last saved or put back, and the bed temperature nearest to the job's, is compared with the printer's mesh. Off by default: a mesh put back onto a refitted head has not been checked on enough machines. "Load" writes to the printer's mesh without asking, with the job held, and cancels the print if the mesh does not read back.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <div class="controls">
+      <label class="checkbox">
+        <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.mesh_restore_save">
+        Save to the printer's flash (M500) after a stored mesh is put back
+      </label>
+      <span class="help-block">Off: the mesh is in the printer's memory only, and a power cycle brings the old one back (the guard then stops the next print). On: M500 also saves every other setting the printer holds in memory at that moment.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <div class="controls">
+      <label class="checkbox">
+        <input type="checkbox" data-bind="checked: settings.plugins.laserheightprobe.block_harmful_gcode">
+        Stop G-code that is harmful on this firmware
+      </label>
+      <span class="help-block">With the print head fitted (or the head not known yet), these lines from a job or the terminal are not sent, and a message says why: <code>M420</code> with a fade height (<code>Z</code> above 0) or <code>C</code> (the word is cut out, the rest of the line is sent), <code>G29</code> without <code>W</code>, <code>G1029 W</code>, <code>G27</code>. The Snapmaker's mesh values are absolute heights, which these commands treat as small corrections, and two of them move to places that are not safe on this machine.</span>
+    </div>
+  </div>
 </form>

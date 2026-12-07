@@ -743,6 +743,129 @@
     <!-- /ko -->
   </div>
 
+  <!-- ===================================================================== PRINTING: the bed mesh -->
+  <!-- Shown as its own page with a laser fitted, and by itself when the print head is on. -->
+  <div class="lhp-pane lhp-bed" data-bind="visible: bedShow">
+
+    <div class="alert alert-error lhp-alert" role="alert" data-bind="visible: bedHeld">
+      <h4><i class="fas fa-hand-paper"></i> <span data-bind="text: bedGuardTitle"></span></h4>
+      <p data-bind="text: bedGuardMessage"></p>
+      <div class="lhp-actions">
+        <button class="btn" data-bind="click: bedRestoreAsked, visible: bedGuardAsk, enable: bedCanRestore"><i class="fas fa-undo"></i> Put "<span data-bind="text: bedGuardAsk"></span>" back</button>
+        <button class="btn" data-bind="click: bedAllow, enable: canProbe"><i class="fas fa-forward"></i> Print anyway (the next print only)</button>
+      </div>
+    </div>
+    <div class="alert lhp-alert" data-bind="visible: bedAllowedText">
+      <i class="fas fa-forward"></i> <span data-bind="text: bedAllowedText"></span>
+      <button class="btn btn-mini" data-bind="click: bedAllowCancel, enable: canProbe">Take that back</button>
+    </div>
+
+    <div class="lhp-card" data-bind="css: {'lhp-card-danger': bedStateBad}">
+      <h5><i class="fas fa-border-all"></i> Bed mesh in the printer</h5>
+      <p class="lhp-lead" data-bind="text: bedStateText"></p>
+      <p data-bind="text: bedStateAdvice, visible: bedStateAdvice"></p>
+      <div class="lhp-actions">
+        <button class="btn" data-bind="click: bedRead, enable: bedCanRead"
+                title="Asks the printer for its bed mesh and which head is fitted (M420 V, M1006). Nothing moves, nothing is written."><i class="fas fa-download"></i> Read the mesh</button>
+        <button class="btn" data-bind="click: bedSaveStart, enable: bedCanRead() && !bedSaveOpen()"
+                title="Reads the printer's mesh and keeps it under a name, with the bed temperature and the plate, so it can be put back after the laser has been on"><i class="fas fa-save"></i> Save as...</button>
+        <span class="muted lhp-small" data-bind="text: bedReadAt"></span>
+      </div>
+      <div class="lhp-bed-save" data-bind="visible: bedSaveOpen">
+        <label>Name <input type="text" class="input-medium" maxlength="60" placeholder="PEI, 60 C" data-bind="value: bedSaveName, valueUpdate: 'input'"></label>
+        <label>Plate or bed <input type="text" class="input-medium" maxlength="60" placeholder="PEI sheet, side A" data-bind="value: bedSavePlate"></label>
+        <label title="The bed temperature the bed was levelled at. A print's bed temperature is matched against this.">Levelled at
+          <input type="number" class="input-mini" step="1" min="-20" max="150" data-bind="value: bedSaveTemp"> C</label>
+        <label>Notes <input type="text" class="input-xlarge" maxlength="400" data-bind="value: bedSaveNotes"></label>
+        <button class="btn btn-primary" data-bind="click: bedSave, enable: bedCanRead">Save</button>
+        <button class="btn" data-bind="click: bedSaveCancel">Cancel</button>
+        <p class="muted lhp-small">The bed and nozzle temperatures of this moment, the head and the firmware version are kept with it. If the bed was levelled hot and has cooled since, put the levelling temperature in "Levelled at".</p>
+      </div>
+      <p class="muted lhp-small" data-bind="text: bedWhyNot, visible: bedWhyNot"></p>
+      <p class="lhp-msg" data-bind="text: bedMessage, visible: bedMessage"></p>
+    </div>
+
+    <div class="lhp-card">
+      <h5><i class="fas fa-th"></i> <span data-bind="text: bedShownTitle"></span></h5>
+      <div class="lhp-actions">
+        <label class="muted">Show
+          <select class="input-xlarge" data-bind="options: bedShowOptions, optionsText: 'label', optionsValue: 'id', value: bedShownId"></select></label>
+        <label class="radio inline" data-bind="visible: !bedIsDifference()"><input type="radio" name="lhp-bed-view" value="measured" data-bind="checked: bedView"> as measured</label>
+        <label class="radio inline" data-bind="visible: !bedIsDifference()"><input type="radio" name="lhp-bed-view" value="flat" data-bind="checked: bedView"> with the tilt removed</label>
+      </div>
+      <p class="muted" data-bind="text: bedNotDrawn, visible: bedNotDrawn"></p>
+      <div class="lhp-mesh-wrap" data-bind="visible: !bedNotDrawn()">
+        <svg class="lhp-bed-map" role="img" xmlns="http://www.w3.org/2000/svg"
+             data-bind="attr: {viewBox: bedViewBox, 'aria-label': bedShownTitle}, style: {maxWidth: bedMapWidth}">
+          <text class="lhp-bed-side" text-anchor="middle" y="12" data-bind="attr: {x: bedMapMiddle}">back</text>
+          <text class="lhp-bed-side" text-anchor="middle" data-bind="attr: {x: bedMapMiddle, y: bedMapBottom}">front</text>
+          <text class="lhp-bed-side" text-anchor="end" x="40" data-bind="attr: {y: bedMapSide().y}">left</text>
+          <text class="lhp-bed-side" text-anchor="start" data-bind="attr: {x: bedMapSide().x, y: bedMapSide().y}">right</text>
+          <g data-bind="foreach: bedCells">
+            <g data-bind="attr: {transform: 'translate(' + x + ',' + y + ')', 'class': tone}">
+              <rect width="58" height="34" rx="4" data-bind="attr: {fill: colour}"><title data-bind="text: title"></title></rect>
+              <text x="29" y="22" text-anchor="middle" data-bind="text: text"></text>
+            </g>
+          </g>
+        </svg>
+        <div class="lhp-bed-legend" data-bind="style: {maxWidth: bedMapWidth}">
+          <div class="lhp-bed-legend-bar"></div>
+          <div class="lhp-bed-legend-ends">
+            <span data-bind="text: bedLegend().low"></span>
+            <span>0</span>
+            <span data-bind="text: bedLegend().high"></span>
+          </div>
+          <p class="muted lhp-small" data-bind="text: bedLegend().note"></p>
+        </div>
+      </div>
+      <ul class="lhp-bed-words" data-bind="foreach: bedWords">
+        <li data-bind="text: $data"></li>
+      </ul>
+      <p class="muted lhp-small" data-bind="text: bedNumbers, visible: bedNumbers"></p>
+    </div>
+
+    <div class="lhp-card">
+      <h5><i class="fas fa-layer-group"></i> Stored meshes</h5>
+      <p class="muted lhp-small">Kept in OctoPrint, outside the printer: fitting a laser or CNC head erases the printer's own mesh, and the printer keeps
+        only one. Save one for each plate and bed temperature you print at.</p>
+      <p class="muted" data-bind="visible: !bedStoredRows().length">None yet. With the print head on and the bed levelled, press "Save as...".</p>
+      <div class="lhp-table-wrap" data-bind="visible: bedStoredRows().length">
+        <table class="table table-condensed lhp-bed-stored">
+          <thead>
+            <tr><th>Name</th><th>Bed</th><th>Plate</th><th>Saved</th><th>Mesh</th><th></th></tr>
+          </thead>
+          <tbody data-bind="foreach: bedStoredRows">
+            <tr data-bind="attr: {title: title}">
+              <td><strong data-bind="text: label"></strong> <span class="muted lhp-small" data-bind="text: status"></span></td>
+              <td data-bind="text: value"></td>
+              <td data-bind="text: text"></td>
+              <td data-bind="text: when"></td>
+              <td data-bind="text: detail"></td>
+              <td class="lhp-bed-buttons">
+                <button class="btn btn-mini" data-bind="click: function () { $parent.bedShowStored(id); }">Show</button>
+                <button class="btn btn-mini" data-bind="click: function () { $parent.bedCompareRow(id); }"
+                        title="This mesh minus the one chosen under the table">Compare</button>
+                <button class="btn btn-mini" data-bind="click: function () { $parent.bedRestore(id); }, enable: $parent.bedCanRestore"
+                        title="Writes this mesh into the printer (asks first). Needs the 3D print head.">Put back</button>
+                <button class="btn btn-mini" data-bind="click: function () { $parent.bedDelete(id); }, enable: $parent.canProbe">Delete</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <label class="muted lhp-small">Compare with
+          <select class="input-large" data-bind="options: bedCompareOptions, optionsText: 'label', optionsValue: 'id', value: bedCompareWith"></select>
+          (for the printer's mesh, press "Read the mesh" first)</label>
+      </div>
+    </div>
+
+    <div class="lhp-card">
+      <h5><i class="fas fa-shield-alt"></i> When a print starts</h5>
+      <p class="lhp-small" data-bind="text: bedSettingsText"></p>
+      <p class="muted lhp-small" data-bind="text: bedGuardTitle, visible: bedGuardTitle() && !bedHeld()"></p>
+      <p class="muted lhp-small" data-bind="text: bedGuardMessage, visible: bedGuardMessage() && !bedHeld()"></p>
+    </div>
+  </div>
+
   <!-- the log drawer -->
   <div class="lhp-log-drawer">
     <a href="#" class="lhp-log-toggle" data-bind="click: function () { uiLogOpen(!uiLogOpen()); }">

@@ -819,6 +819,7 @@ $(function () {
             self.total(p && p.total ? p.total : 0);
             put(self.heightMap, data.height_map || null);
             put(self.meshState, data.mesh || {});
+            bedApplyLight(data);
             put(self.detected, data.detected || null);
             put(self.bridge, data.bridge || {});
             armSync((data.bridge || {}).laser_seconds_left);
@@ -890,6 +891,7 @@ $(function () {
                     self.dotInfo(data.dot || {});
                     self.obstacles(data.obstacles || []);
                     self.burnHistory(data.burns || {});
+                    put(self.bedInfo, data.printing || {});
                     if (data.closeup && data.closeup.last && data.closeup.last.time !== before) self.closeupT(Date.now());
                 } finally {
                     refreshing = false;
@@ -1551,11 +1553,13 @@ $(function () {
             surface: {label: "Surface", icon: "fas fa-mountain"},
             rotary: {label: "Rotary", icon: "fas fa-sync-alt"},
             probe: {label: "Probe", icon: "fas fa-crosshairs"},
-            setup: {label: "Calibrate", icon: "fas fa-sliders-h"}
+            setup: {label: "Calibrate", icon: "fas fa-sliders-h"},
+            printing: {label: "Printing", icon: "fas fa-cube"}
         };
         self.uiTabs = ko.pureComputed(function () {
             if (!self.isLaser()) return [];
-            var ids = self.rotaryOn() ? ["burn", "rotary", "setup"] : ["burn", "camera", "surface", "probe", "setup"];
+            var ids = self.rotaryOn() ? ["burn", "rotary", "setup", "printing"]
+                                      : ["burn", "camera", "surface", "probe", "setup", "printing"];
             if (!self.uiHasCamera()) ids = ids.filter(function (id) { return id !== "camera"; });
             return ids.map(function (id) { return {id: id, label: UI_TABS[id].label, icon: UI_TABS[id].icon}; });
         });
@@ -1830,8 +1834,362 @@ $(function () {
             }).fail(fail(self.uiRotaryCheck)).always(function () { self.dotBusy(false); });
         };
 
+        // -- 3D printing: the bed mesh (the Printing pane) ----------------------------------
+        // The printer's bed mesh as a heat map with its tilt, twist and bow in words, the named
+        // meshes kept outside the machine, and what the guard did at the last print's start. The
+        // pane shows with any head fitted; what needs the print head says so instead of hiding.
+        self.bedLight = ko.observable({});          // the polled one-line state (status.bed_mesh)
+        self.bedInfo = ko.observable({});           // status.printing
+        self.bedMessage = ko.observable("");
+        self.bedBusy = ko.observable(false);
+        self.bedView = ko.observable("flat");       // "measured" or "flat" (the tilt removed)
+        self.bedShownId = ko.observable("");        // "": the printer's mesh; "s:<name>": a stored one; "d": the comparison
+        self.bedCompare = ko.observable(null);      // the last mesh_compare answer
+        self.bedCompareWith = ko.observable("");    // "": the printer's mesh, else a stored mesh's name
+        self.bedSaveOpen = ko.observable(false);
+        self.bedSaveName = ko.observable("");
+        self.bedSavePlate = ko.observable("");
+        self.bedSaveTemp = ko.observable("");
+        self.bedSaveNotes = ko.observable("");
+
+        // The polled status carries one line; when it shows a new reading or a new guard action
+        // (a print held while this page was open), fetch the rest.
+        function bedApplyLight(data) {
+            var now = data.bed_mesh || {}, had = self.bedLight();
+            var changed = had.summary !== undefined && (had.at !== now.at || had.guard_at !== now.guard_at);
+            put(self.bedLight, now);
+            if (changed && data.printing === undefined) self.refresh();
+        }
+
+        self.bedShow = ko.pureComputed(function () {
+            return !self.isLaser() || self.uiActive() === "printing";
+        });
+        self.bedMachine = ko.pureComputed(function () { return self.bedInfo().machine || null; });
+        self.bedStored = ko.pureComputed(function () { return self.bedInfo().stored || []; });
+        self.bedPrintHead = ko.pureComputed(function () { return self.bedInfo().head_kind === "print"; });
+        self.bedStateText = ko.pureComputed(function () {
+            var m = self.bedMachine();
+            if (m) return m.line;
+            return self.bedLight().summary || "The printer's bed mesh has not been read.";
+        });
+        self.bedStateAdvice = ko.pureComputed(function () {
+            var m = self.bedMachine();
+            if (!m) return "Read the mesh asks the printer for it (M420 V). Nothing moves and nothing is written.";
+            if (m.kind === "placeholder") {
+                return "This is not a levelled bed. Fitting a laser or CNC head makes the firmware erase the print mesh. " +
+                    "Level the bed at the touchscreen with the print head on, or put a stored mesh back below. " +
+                    "A print started from OctoPrint on this mesh is held.";
+            }
+            if (m.kind === "suspect") return "This mesh cannot be right (" + m.why + "). Level the bed again at the touchscreen.";
+            if (m.kind === "none") return "The printer reported no mesh. Level the bed at the touchscreen.";
+            if (m.fade) return "A fade height is set. On this firmware that puts the first layers at the wrong height: send M420 Z0.";
+            if (m.levelling === false) {
+                return "Levelling is off now. The firmware switches it on at the next home (G28) with the print head; " +
+                    "a print is checked again after its own home.";
+            }
+            return "";
+        });
+        self.bedStateBad = ko.pureComputed(function () {
+            var m = self.bedMachine();
+            return !!m && (m.kind !== "real" || !!m.fade);
+        });
+        self.bedReadAt = ko.pureComputed(function () {
+            var m = self.bedMachine();
+            return m && m.at ? "Read " + new Date(m.at * 1000).toLocaleString() + "." : "";
+        });
+        self.bedCanRead = ko.pureComputed(function () {
+            return self.canProbe() && self.printerReady() && !self.running() && !self.bedBusy();
+        });
+        self.bedCanRestore = ko.pureComputed(function () { return self.bedCanRead() && self.bedPrintHead(); });
+        // Why the machine buttons are greyed out, in words.
+        self.bedWhyNot = ko.pureComputed(function () {
+            if (!self.canProbe()) return "You do not have permission to read or write the printer's mesh.";
+            if (!self.printerReady()) return "The printer is not connected, or is printing: Read the mesh, Save as and Put back wait for it.";
+            if (self.running()) return "A routine is running: Read the mesh, Save as and Put back wait for it.";
+            if (!self.bedPrintHead()) {
+                var head = self.bedInfo().head;
+                return "Put back needs the 3D print head" + (head ? ": the printer reports " + head : " (press Read the mesh or Detect to see what is fitted)") +
+                    ". Stored meshes can still be looked at and compared.";
+            }
+            return "";
+        });
+
+        // which mesh the map shows
+        self.bedShowOptions = ko.pureComputed(function () {
+            var options = [{id: "", label: "The printer's mesh"}];
+            self.bedStored().forEach(function (m) { options.push({id: "s:" + m.name, label: "Stored: " + m.name}); });
+            var c = self.bedCompare();
+            if (c) options.push({id: "d", label: "Difference: " + c.a + " minus " + (c.b || "the printer's mesh")});
+            return options;
+        });
+        self.bedShown = ko.pureComputed(function () {
+            var id = self.bedShownId(), c = self.bedCompare();
+            if (id === "d" && c) {
+                return {title: "\"" + c.a + "\" minus " + (c.b ? "\"" + c.b + "\"" : "the printer's mesh"), kind: "difference",
+                        grid: c.difference.grid, flat: null, stats: null, words: c.difference.words, why: ""};
+            }
+            if (id.indexOf("s:") === 0) {
+                var found = self.bedStored().filter(function (m) { return m.name === id.slice(2); })[0];
+                if (found) {
+                    return {title: "Stored mesh \"" + found.name + "\"", kind: found.summary.kind, grid: found.summary.grid,
+                            flat: found.summary.stats && found.summary.stats.flat, stats: found.summary.stats,
+                            words: found.summary.words, why: found.summary.why};
+                }
+            }
+            var m = self.bedMachine();
+            if (!m) return null;
+            return {title: "The printer's mesh", kind: m.kind, grid: m.grid, flat: m.stats && m.stats.flat, stats: m.stats,
+                    words: m.words, why: m.why};
+        });
+        self.bedShownTitle = ko.pureComputed(function () { return (self.bedShown() || {}).title || "Bed mesh"; });
+        self.bedIsDifference = ko.pureComputed(function () { return (self.bedShown() || {}).kind === "difference"; });
+        self.bedWords = ko.pureComputed(function () { return (self.bedShown() || {}).words || []; });
+        // A placeholder is named, not drawn: a flat grid of one number shows nothing.
+        self.bedNotDrawn = ko.pureComputed(function () {
+            var s = self.bedShown();
+            if (!s) return "Nothing to show yet: read the printer's mesh, or pick a stored one.";
+            if (s.kind === "placeholder") return "Not drawn: this is a placeholder, not a measured bed (" + s.why + ").";
+            if (s.kind === "none" || !s.grid) return "Not drawn: there is no mesh.";
+            return "";
+        });
+        self.bedNumbers = ko.pureComputed(function () {
+            var s = (self.bedShown() || {}).stats;
+            if (!s) return "";
+            function mm(v) { return v === null || v === undefined ? "-" : (v >= 0 ? "+" : "") + v.toFixed(2); }
+            return s.nx + " x " + s.ny + " nodes, " + s.spacing[0] + " x " + s.spacing[1] + " mm apart (from the firmware's " +
+                "source for an A350). Lowest " + s.min.toFixed(3) + ", highest " + s.max.toFixed(3) + " mm (range " +
+                s.range.toFixed(2) + "). Tilt " + mm(s.tilt_x) + " mm per 100 mm left to right, " + mm(s.tilt_y) +
+                " front to back. After the tilt: " + s.rms_plane.toFixed(3) + " mm rms. Twist " + mm(s.twist) +
+                " mm, bow " + mm(s.bow_x) + " left to right and " + mm(s.bow_y) + " front to back (+ is high in the middle). " +
+                "After those: " + s.rms_shape.toFixed(3) + " mm rms.";
+        });
+
+        // The heat map. Two-ended scale: blue below the centre, red above, neutral grey at it, with
+        // matched lightness steps on both arms (so it reads without colour too: darker is further
+        // from the centre, and every cell carries its number and sign).
+        var BED_LOW = [[239, 239, 239], [182, 213, 248], [106, 171, 241], [37, 125, 224], [15, 74, 150]];
+        var BED_HIGH = [[239, 239, 239], [248, 201, 196], [240, 138, 128], [220, 60, 61], [156, 31, 34]];
+        var BED_CELL = {w: 58, h: 34, gap: 2, left: 44, top: 18};
+        function bedColour(t) {
+            var arm = t < 0 ? BED_LOW : BED_HIGH, at = Math.min(1, Math.abs(t)) * (arm.length - 1);
+            var k = Math.min(arm.length - 2, Math.floor(at)), f = at - k;
+            return "rgb(" + [0, 1, 2].map(function (c) {
+                return Math.round(arm[k][c] + (arm[k + 1][c] - arm[k][c]) * f);
+            }).join(",") + ")";
+        }
+        // What each cell is coloured by (mm from the centre of the scale) and what it says.
+        self.bedField = ko.pureComputed(function () {
+            var s = self.bedShown();
+            if (!s || !s.grid || self.bedNotDrawn()) return null;
+            var nx = s.grid.length, ny = s.grid[0].length, flat = self.bedView() === "flat" && s.flat;
+            var mean = 0, count = 0, i, j;
+            for (i = 0; i < nx; i++) for (j = 0; j < ny; j++) if (s.grid[i][j] !== null) { mean += s.grid[i][j]; count++; }
+            mean = count ? mean / count : 0;
+            var cells = [], top = 0;
+            for (j = ny - 1; j >= 0; j--) {
+                for (i = 0; i < nx; i++) {
+                    var v = s.grid[i][j], d = null, text = "?";
+                    if (v !== null) {
+                        if (s.kind === "difference") { d = v; text = (v >= 0 ? "+" : "") + v.toFixed(3); }
+                        else if (flat) { d = flat[i][j]; text = (d >= 0 ? "+" : "") + d.toFixed(2); }
+                        else { d = v - mean; text = v.toFixed(2); }
+                        top = Math.max(top, Math.abs(d));
+                    }
+                    cells.push({i: i, j: j, v: v, d: d, text: text});
+                }
+            }
+            return {nx: nx, ny: ny, cells: cells, top: top || 1, flat: !!flat, difference: s.kind === "difference", mean: mean};
+        });
+        self.bedCells = ko.pureComputed(function () {
+            var f = self.bedField();
+            if (!f) return [];
+            var dx = Math.floor(274 / (f.nx - 1)), dy = Math.floor(304 / (f.ny - 1));
+            return f.cells.map(function (c) {
+                var t = c.d === null ? 0 : c.d / f.top;
+                var where = "Column " + (c.i + 1) + " from the left, row " + (c.j + 1) + " from the front (probe at X" +
+                    (23 + dx * c.i) + " Y" + (24 + dy * c.j) + "): ";
+                var what = c.v === null ? "not a number" : f.difference
+                    ? (c.v >= 0 ? "+" : "") + c.v.toFixed(3) + " mm"
+                    : c.v.toFixed(3) + " mm, " + (c.d >= 0 ? "+" : "") + c.d.toFixed(3) + " mm from " +
+                      (f.flat ? "the fitted plane" : "the mesh's mean");
+                return {
+                    x: BED_CELL.left + c.i * (BED_CELL.w + BED_CELL.gap),
+                    y: BED_CELL.top + (f.ny - 1 - c.j) * (BED_CELL.h + BED_CELL.gap),
+                    colour: c.d === null ? "rgb(255,255,255)" : bedColour(t),
+                    tone: Math.abs(t) > 0.62 ? "lhp-bed-ink-light" : "lhp-bed-ink-dark",
+                    text: c.text, title: where + what
+                };
+            });
+        });
+        self.bedViewBox = ko.pureComputed(function () {
+            var f = self.bedField() || {nx: 5, ny: 5};
+            return "0 0 " + (BED_CELL.left + f.nx * (BED_CELL.w + BED_CELL.gap) + 44) + " " +
+                (BED_CELL.top + f.ny * (BED_CELL.h + BED_CELL.gap) + 18);
+        });
+        self.bedMapWidth = ko.pureComputed(function () {
+            return self.bedViewBox().split(" ")[2] + "px";
+        });
+        self.bedMapMiddle = ko.pureComputed(function () {        // where the "front" and "back" words sit
+            var f = self.bedField() || {nx: 5, ny: 5};
+            return BED_CELL.left + f.nx * (BED_CELL.w + BED_CELL.gap) / 2;
+        });
+        self.bedMapBottom = ko.pureComputed(function () {
+            var f = self.bedField() || {nx: 5, ny: 5};
+            return BED_CELL.top + f.ny * (BED_CELL.h + BED_CELL.gap) + 12;
+        });
+        self.bedMapSide = ko.pureComputed(function () {          // the "right" word's x and the side words' y
+            var f = self.bedField() || {nx: 5, ny: 5};
+            return {x: BED_CELL.left + f.nx * (BED_CELL.w + BED_CELL.gap) + 4,
+                    y: BED_CELL.top + f.ny * (BED_CELL.h + BED_CELL.gap) / 2 + 4};
+        });
+        self.bedLegend = ko.pureComputed(function () {
+            var f = self.bedField();
+            if (!f) return {low: "", high: "", note: ""};
+            var digits = f.top < 0.1 ? 3 : 2;
+            return {low: "-" + f.top.toFixed(digits) + " mm (lower)", high: "+" + f.top.toFixed(digits) + " mm (higher)",
+                    note: f.difference ? "0 = no difference; the first mesh minus the second"
+                        : f.flat ? "0 = the fitted plane (the tilt removed)"
+                        : "0 = the mesh's mean height, " + f.mean.toFixed(3) + " mm"};
+        });
+
+        // the stored meshes
+        self.bedStoredRows = ko.pureComputed(function () {
+            return self.bedStored().map(function (m) {
+                var s = m.summary || {}, st = s.stats;
+                return {
+                    id: m.name, label: m.name,
+                    value: m.bed_temp === null || m.bed_temp === undefined ? "?" : m.bed_temp + " C",
+                    text: m.plate || "-",
+                    when: m.date || "",
+                    detail: m.n[0] + " x " + m.n[1] + (st ? ", " + st.min.toFixed(2) + " to " + st.max.toFixed(2) + " mm, flat to " +
+                        st.rms_plane.toFixed(2) + " mm" : ", " + (s.kind === "placeholder" ? "a placeholder" : "not a levelled bed")),
+                    status: m.in_use ? "the one last saved or put back" : (m.auto ? "kept automatically" : ""),
+                    title: (m.notes ? m.notes + " " : "") + "Head " + (m.head || "?") + ", bed " +
+                        (m.bed_actual === null ? "?" : m.bed_actual) + " C (target " + (m.bed_target === null ? "?" : m.bed_target) +
+                        "), nozzle " + (m.nozzle_actual === null ? "?" : m.nozzle_actual) + " C, " + (m.firmware || "firmware unknown")
+                };
+            });
+        });
+        self.bedCompareOptions = ko.pureComputed(function () {
+            var options = [{id: "", label: "the printer's mesh"}];
+            self.bedStored().forEach(function (m) { options.push({id: m.name, label: "\"" + m.name + "\""}); });
+            return options;
+        });
+
+        function bedDone(text) {
+            return function (out) {
+                if (out && out.printing) self.bedInfo(out.printing);
+                self.bedMessage(typeof text === "function" ? text(out) : text);
+                self.refreshStatus();
+            };
+        }
+        function bedAsk(name, data, text) {
+            self.bedMessage("");
+            self.bedBusy(true);
+            return command(name, data).done(bedDone(text)).fail(fail(self.bedMessage))
+                .always(function () { self.bedBusy(false); });
+        }
+        self.bedRead = function () {
+            bedAsk("mesh_read", {}, "").done(function () { self.bedShownId(""); });
+        };
+        self.bedSaveStart = function () {
+            var t = self.bedInfo().temperatures || {}, last = self.bedInfo().last_used;
+            var used = self.bedStored().filter(function (m) { return m.name === last; })[0];
+            var temp = t.bed_target ? t.bed_target : t.bed_actual;
+            self.bedSaveName("");
+            self.bedSavePlate(used ? used.plate : "");
+            self.bedSaveTemp(temp === null || temp === undefined ? "" : Math.round(temp));
+            self.bedSaveNotes("");
+            self.bedSaveOpen(true);
+        };
+        self.bedSaveCancel = function () { self.bedSaveOpen(false); };
+        self.bedSave = function () {
+            var name = $.trim(self.bedSaveName());
+            if (!name) { self.bedMessage("Give the mesh a name."); return; }
+            bedAsk("mesh_save", {name: name, plate: self.bedSavePlate(), notes: self.bedSaveNotes(),
+                                 bed_temp: number(self.bedSaveTemp())},
+                   function (out) { return "Saved as \"" + out.saved + "\"."; })
+                .done(function () { self.bedSaveOpen(false); });
+        };
+        self.bedShowStored = function (id) { self.bedShownId("s:" + id); };
+        self.bedCompareRow = function (id) {
+            var other = self.bedCompareWith();
+            self.bedMessage("");
+            command("mesh_compare", {a: id, b: other || null}).done(function (out) {
+                self.bedCompare(out);
+                self.bedShownId("d");
+            }).fail(fail(self.bedMessage));
+        };
+        self.bedRestore = function (id) {
+            var m = self.bedStored().filter(function (s) { return s.name === id; })[0];
+            if (!m) return;
+            var now = self.bedMachine(), save = (self.bedInfo().guard || {}).save;
+            if (!window.confirm("Put the stored mesh \"" + id + "\" back into the printer?\n\n" +
+                    "It replaces the printer's bed mesh" + (now ? " (now: " + now.line + ")" : "") + ". " +
+                    (m.n[0] * m.n[1]) + " heights from " + m.range[0].toFixed(3) + " to " + m.range[1].toFixed(3) +
+                    " mm are written (M421), read back and checked, and levelling is switched on. Nothing moves.\n\n" +
+                    "It was measured at a bed temperature of " + (m.bed_temp === null ? "?" : m.bed_temp) + " C" +
+                    (m.plate ? " on the plate \"" + m.plate + "\"" : "") + ", saved " + m.date + ". " +
+                    "A head that was taken off and refitted may sit at a slightly different height: check the first layer.\n\n" +
+                    (save ? "It is then saved to the printer's flash (M500)."
+                          : "It is not saved to the printer's flash: after a power cycle the printer has its old mesh again."))) return;
+            bedAsk("mesh_restore", {name: id, confirm: true}, function (out) { return out.restored.message; })
+                .done(function () { self.bedShownId(""); });
+        };
+        self.bedDelete = function (id) {
+            if (!window.confirm("Delete the stored mesh \"" + id + "\"? The printer's own mesh is not touched.")) return;
+            if (self.bedShownId() === "s:" + id) self.bedShownId("");
+            bedAsk("mesh_delete", {name: id}, "Deleted \"" + id + "\".");
+        };
+
+        // what the guard did at the last print's start
+        self.bedGuard = ko.pureComputed(function () { return self.bedInfo().guard || {}; });
+        self.bedGuardLast = ko.pureComputed(function () { return self.bedGuard().last || null; });
+        self.bedHeld = ko.pureComputed(function () {
+            var last = self.bedGuardLast();
+            return !!last && last.action === "held";
+        });
+        self.bedGuardTitle = ko.pureComputed(function () {
+            var last = self.bedGuardLast();
+            return last ? new Date(last.at * 1000).toLocaleTimeString() + ": " + last.title + "." : "";
+        });
+        self.bedGuardMessage = ko.pureComputed(function () { return (self.bedGuardLast() || {}).message || ""; });
+        self.bedGuardAsk = ko.pureComputed(function () { return (self.bedGuardLast() || {}).ask || ""; });
+        self.bedAllowedText = ko.pureComputed(function () {
+            var left = self.bedGuard().allowed_s || 0;
+            return left > 0 ? "\"Print anyway\" is set: the next print started within " + Math.ceil(left / 60) +
+                " min is not held for its bed mesh." : "";
+        });
+        self.bedAllow = function () {
+            if (!window.confirm("Print anyway?\n\nThe next print started within 10 minutes is not held for its bed mesh, " +
+                                "whatever state the mesh is in. On a placeholder mesh the nozzle prints far from the bed.")) return;
+            bedAsk("mesh_allow", {}, "Start the print again within 10 minutes.");
+        };
+        self.bedAllowCancel = function () { bedAsk("mesh_allow", {allow: false}, ""); };
+        self.bedRestoreAsked = function () { self.bedRestore(self.bedGuardAsk()); };
+        self.bedSettingsText = ko.pureComputed(function () {
+            var g = self.bedGuard();
+            var guard = {hold: "a print on a mesh that cannot be right is cancelled before its first move",
+                         warn: "a print on a mesh that cannot be right only gets a warning",
+                         off: "the mesh is not checked when a print starts"}[g.mode] || "";
+            var auto = {off: "The mesh is not changed by itself.",
+                        ask: "If a stored mesh fits the print's bed temperature better (within " + g.window + " C), the print is cancelled and you are asked.",
+                        load: "The stored mesh for the print's bed temperature (within " + g.window + " C) is put back by itself before the print."}[g.auto] || "";
+            return "When a print starts with the print head: " + guard + ". " + auto + " G-code that is harmful on this firmware (M420 Z or C, " +
+                "plain G29, G1029 W, G27) is " + (g.block ? "stopped" : "NOT stopped") + ". Change these in OctoPrint's Settings, under OctoBurn.";
+        });
+
         self.onDataUpdaterPluginMessage = function (plugin, data) {
             if (plugin !== PLUGIN || !data) return;
+            if (data.type === "bed_mesh") {
+                // the guard at a print's start: a print held, a warning, or a stored mesh put back
+                new PNotify({title: data.title || "OctoBurn", text: data.message,
+                             type: data.level === "error" ? "error" : (data.level === "info" ? "success" : "notice"),
+                             hide: data.level === "info"});
+                self.append(stamp(data.title + ". " + data.message));
+                self.refresh();
+                return;
+            }
             if (data.type === "detected") {
                 self.detected(data.detected);
                 self.refreshStatus();
