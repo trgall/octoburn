@@ -7,7 +7,6 @@ error; the image is composed only once the head is up.
 """
 import threading
 
-import pytest
 
 from helpers import Rig
 from lhp_pkg import closeup_job as cj

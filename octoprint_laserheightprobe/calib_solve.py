@@ -45,7 +45,6 @@ from __future__ import absolute_import
 
 import copy
 
-from .camera_model import CameraModel
 from .closeup_libs import CloseupError, np as _np
 
 # 13 x 18 squares of 15 mm (195 x 270 mm) fits A4 inside printer margins.

@@ -90,7 +90,7 @@ def find_objects(x, y, height, trusted, min_height=MIN_HEIGHT, region=None, uppe
         contour = max(contours, key=cv2.contourArea)
         outline = cv2.approxPolyDP(contour, 1.0, True).reshape(-1, 2) if len(contour) > 2 else contour.reshape(-1, 2)
         (rx, ry), (rw, rh), angle = cv2.minAreaRect(contour)
-        to_mm = lambda px, py: (float(x[0] + (px + x0) * step), float(y[0] + (py + y0) * step))
+        to_mm = lambda px, py, x0=x0, y0=y0: (float(x[0] + (px + x0) * step), float(y[0] + (py + y0) * step))
         heights = height[part][up]
         coverage = float((trusted[part] & mask).sum()) / float(mask.sum())
         if upper is not None:

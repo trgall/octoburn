@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security or safety problem
+    url: https://github.com/trgall/octoburn/security/advisories/new
+    about: Anything that could make the laser fire or the head move when it should not. Not a public issue.

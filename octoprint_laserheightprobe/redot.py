@@ -26,7 +26,6 @@ but the dot lands tens of mm away, so the height map's difference between the tw
 """
 from __future__ import absolute_import, division
 
-import math
 
 from .closeup_libs import CloseupError, cv as _cv, np as _np
 

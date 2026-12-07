@@ -28,6 +28,8 @@ Source = "https://github.com/chrisns/octoburn"
 # The close-up camera (stitched 10W head camera photos for LightBurn). The test machine's OctoPrint Python
 # already has both; the plugin installs with --no-deps and loads without them.
 closeup = ["numpy>=1.24", "opencv-python-headless>=4.8"]
+# What the tests and the lint need. The tests run without OctoPrint (see tests/conftest.py).
+dev = ["pytest>=7", "pytest-timeout>=2", "numpy>=1.24", "opencv-python-headless>=4.8", "pillow", "ruff>=0.6"]
 
 [project.entry-points."octoprint.plugin"]
 laserheightprobe = "octoprint_laserheightprobe"
@@ -43,3 +45,22 @@ octoprint_laserheightprobe = ["templates/*", "static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: takes more than a few seconds; leave out with -m 'not slow'"]
+# No test may hang: with pytest-timeout installed each one is stopped after this many seconds.
+timeout = 300
+
+[tool.ruff]
+target-version = "py39"
+line-length = 160
+extend-exclude = ["site", "hardware", "installed", "notes"]
+
+[tool.ruff.lint]
+# Errors that are bugs or hide bugs. Style is not enforced.
+select = ["E9", "F", "B"]
+ignore = [
+    "B904",  # raise without `from` inside except: the messages are written for the user
+    "B007",  # loop variable not used
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F811", "F841"]  # pytest fixtures imported by name; values kept for reading

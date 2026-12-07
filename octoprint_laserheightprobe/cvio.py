@@ -38,7 +38,7 @@ def gray(img):
 
 def phase_shift(a, b):
     """(dx, dy) to move b onto a, by phase correlation with a Hanning window, and the response."""
-    np, cv2 = _np(), _cv()
+    cv2 = _cv()
     ga, gb = gray(a), gray(b)
     win = cv2.createHanningWindow((ga.shape[1], ga.shape[0]), cv2.CV_32F)
     (dx, dy), response = cv2.phaseCorrelate(gb - gb.mean(), ga - ga.mean(), win)

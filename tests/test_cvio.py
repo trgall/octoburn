@@ -17,7 +17,6 @@ def model():
 
 
 def test_the_solver_numbers_the_corners_as_opencv_does():
-    import cv2
     board = cvio.charuco_board(cs.BOARD)
     opencv = board.getChessboardCorners()[:, :2] * 1000.0
     ids, xy = cs.board_corners()

@@ -1,0 +1,28 @@
+name: Feature request
+description: Something OctoBurn should do, or do more simply
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to get done and where it gets hard today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: What you would see and press. Rough is fine.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: How we will know it works
+      description: Checks a person could run at the machine or in the tests.
+  - type: textarea
+    id: risk
+    attributes:
+      label: Safety and machine risk
+      description: Does it move the head, heat anything or touch the laser? What must it refuse to do?

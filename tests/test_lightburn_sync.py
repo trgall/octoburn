@@ -6,7 +6,6 @@ LightBurn 2.1's prefs.ini (read on 2026-11-22): the whole file is JSON as Qt wri
 DeviceList[] and each device's rotary settings, Start GCode and cameras in its Settings.
 Nothing here may touch the real LightBurn folder: every test works on a copy in tmp_path.
 """
-import copy
 import datetime
 import importlib.util
 import json

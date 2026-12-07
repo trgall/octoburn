@@ -4255,7 +4255,6 @@ class LaserHeightProbePlugin(
         """Translate an uploaded LightBurn rotary file (data.path, an OctoPrint local file) into
         a Snapmaker B-axis file next to it, from the stored rotary result and the selected
         module's focus offset. Explicit only: nothing translates on upload."""
-        import io
         import re
         from . import rotary_gcode
         if not self._rotary or not self._rotary.get("complete"):

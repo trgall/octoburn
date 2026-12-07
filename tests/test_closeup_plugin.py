@@ -712,7 +712,6 @@ def test_red_dot_map_that_will_not_load_puts_the_old_map_back(module, tmp_path):
 
 
 def test_red_dot_readings_move_across_at_their_own_height(module, tmp_path):
-    from lhp_pkg import redot
     p = _dot_map_plugin(module, tmp_path)
     dm = p._dot_model()
     travels = []

@@ -187,7 +187,7 @@ def solve(matches, model0, slope0=(0.0, 0.0), fit_e=None):
     x, out = x0, None
     for _ in range(4):
         rows = keep
-        out = calib_solve.lm(lambda v: (gaps(v, rows) * scale[rows][:, None]).ravel(), x, STEPS,
+        out = calib_solve.lm(lambda v, rows=rows: (gaps(v, rows) * scale[rows][:, None]).ravel(), x, STEPS,
                              priors=priors, huber=calib_solve.HUBER_PX, max_iter=60)
         x = out["x"]
         miss = np.linalg.norm(gaps(x, slice(None)) * scale[:, None], axis=1)

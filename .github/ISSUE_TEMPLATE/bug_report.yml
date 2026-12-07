@@ -1,0 +1,62 @@
+name: Bug report
+description: Something moved, fired, measured or displayed wrongly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If this could make the laser fire or the head move when it should not, stop and follow SECURITY.md instead.
+        Remove LAN addresses, host names and API keys from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it again
+      placeholder: |
+        1. Laser 10W fitted, door shut, mode Flat
+        2. Pressed ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - LightBurn bridge
+        - Focus (probe, red dot, height map)
+        - Close-up camera
+        - Camera calibration
+        - Sheet markers
+        - Rotary
+        - Air purifier
+        - 3D printing (filament, bed levelling)
+        - Settings or tab layout
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: OctoBurn commit or version, OctoPrint version, Snapmaker firmware (M1005), laser module.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines
+      description: From octoprint.log around the time it happened. The plugin's lines contain "laserheightprobe".
+      render: text
+  - type: checkboxes
+    id: safe
+    attributes:
+      label: Safety
+      options:
+        - label: The machine did something unsafe (moved or fired unasked, hit something, misreported armed or safe)

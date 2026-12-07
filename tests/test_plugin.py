@@ -1368,7 +1368,7 @@ class _NoHA(object):
 
 
 def _air_plugin(module, tmp_path):
-    from lhp_pkg import air, purifier
+    from lhp_pkg import air
     rig = Rig()
     p = make_plugin(module, rig, tmp_path)
     p._detected = dict(laser=True, toolhead="10W LASER")

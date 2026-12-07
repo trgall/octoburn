@@ -7,7 +7,7 @@ active, records the head position before/after every reading, and stops if the h
 found below Z_STOP afterwards.
 Usage: thick.py OUT.csv x,y [x,y ...]
 """
-import json, os, sys, time, urllib.request
+import json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cam
 
