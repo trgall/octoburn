@@ -195,7 +195,8 @@ def test_the_lowest_clearance_and_its_place_are_reported():
     assert kept["burn_mm"] + kept["refused"]["mm"] == pytest.approx(28.0, abs=0.01)
     unknown = ss.simulate(sp.plan_flat(job("G0 X20Y30", "G1 X48S128F1500"),
                                        sp.Setup(sf.plane(RECT, 0.0), FOCUS, profile=sf.ModuleProfile.plate(2.0), start_z=60.0)))
-    assert unknown["clearance"]["over_unknown"] and unknown["clearance"]["lowest"] is None
+    assert unknown["clearance"]["over_unknown"] and unknown["clearance"]["lowest"] is None      # no ceiling: nothing to state
+    assert "over ground with no ceiling" in ss.report(unknown) and not kept["clearance"]["over_unknown"]
 
 
 # -- both strategies, side by side ------------------------------------------------------------------

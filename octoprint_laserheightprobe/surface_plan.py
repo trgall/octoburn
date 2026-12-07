@@ -10,8 +10,24 @@ F", one "M3 S0" before the first burn, "M5" at the end), each burn carrying wher
 
 Follow (continuous Z), class Follower
 -------------------------------------
-Takes one move at a time, so the live bridge can use it as an emitter (preamble, emit, end,
-laser_off, forget, as FlatEmitter); plan_follow() feeds it a whole job.
+Takes one move at a time, so the live bridge can use it as an emitter, with FlatEmitter's face;
+plan_follow() feeds it a whole job. The streaming entry points:
+
+    head = Follower(setup, chord_tol=0.02, knot_min=1.0, knot_max=2.5, min_block_s=0.02,
+                    dead_band=0.05, min_factor=0.1, fixed=None)
+    head.preamble() -> [str]          once, before the first move
+    head.emit(mv, check=True) -> [str]
+        mv: one rotary_gcode.Reader move, dict(g, fire, u, v, power, minutes[, n]) in LightBurn
+        mm (check is taken for FlatEmitter's signature); the lines that carry it out, nothing
+        held back for later (a knot may lie ahead of the move, on its line, but every line
+        returned is final). Raises SurfaceError for a burn it refuses (setup.refuse="raise")
+        and TranslateError for a move outside setup.bounds.
+    head.feed(mv, n=None) -> [Step]   the same as Steps, with each burn's meta
+    head.laser_off()                  an M5 went out: the next burn writes M3 S0 again
+    head.forget(), head.prev = None   the head is no longer where the last move left it
+    head.shift(dx, dy)                the crosshair pointer: later positions move by dx, dy
+    head.end() -> [str]               M5
+    head.dry_run = True               burns checked and timed as burns, written with S0
 
 - Z is set at knots along each straight run of G1 moves and is linear between them. From a knot
   the next one is put as far on as the surface stays within chord_tol (0.02 mm) of the straight
@@ -27,12 +43,17 @@ laser_off, forget, as FlatEmitter); plan_follow() feeds it a whole job.
   scaled by the same factor, as the rotary emitter does for B: Z speed (v tan(slope) <= v_z),
   and at each knot the bend (v <= sqrt(a_z R), R from the slopes either side, and the
   firmware's own junction rule for that bend, so the firmware never slows a burn by itself).
+  A burn that would have to be slowed below min_factor (a tenth) of its speed is refused: that
+  is a cliff or a crease, not a surface to follow. No burn's power is ever rounded down to S0.
 - Beam-off G1 moves (overscan, the steps between scan lines) follow the surface too. A G0
   goes straight if the module clears the upper bound all the way, and otherwise up, across and
   down, only as high as the path needs. Over ground nobody measured the head never comes down.
 - A burn over unmeasured ground, or where the module would come within margin of the surface, is
   refused: a SurfaceError naming the place (refuse="skip" drops the burn and lists it instead,
   for the simulator).
+- No move of Z alone is written smaller than the firmware makes (Limits.min_steps steps; Marlin
+  folds a smaller one into the next move): a smaller drop is left out, a smaller lift is made
+  that smallest move. Both strategies share this.
 - dynamic_power only changes "M3 S0" to "M4 S0" (the firmware then scales power with speed).
 - dry_run (an attribute, as the bridge's contexts have one): burns are checked, refused, timed
   and slowed exactly as burns, and written with the beam off.
@@ -187,6 +208,16 @@ class _Head(object):
         return u + self.setup.offset[0], v + self.setup.offset[1], zf + self.setup.focus_z
 
     def _z_step(self, zf, feed):
+        """A move of Z alone. The firmware leaves out a move of fewer than min_steps motor steps
+        (it folds it into the next move), so none is written that small: a drop that small is
+        left out (the head stays where it is, which is clearer, and the focus is off by less than
+        that one smallest move, 0.015 mm on the A350), and a lift that small is made that
+        smallest move instead, so the head is never lower than the plan says."""
+        lim = self.setup.limits
+        if self.zf is not None and abs(zf - self.zf) * lim.steps[2] < lim.min_steps:
+            if zf <= self.zf:
+                return
+            zf = max(zf, min(self.zf + (lim.min_steps + 0.01) / lim.steps[2], self.z_cap))
         self.out.append(Step("z", z=zf + self.setup.focus_z, f=feed))
         self.zf = zf
 
@@ -195,15 +226,17 @@ class _Head(object):
         self.out.append(Step("travel", x, y, z, f=int(self.setup.travel_feed)))
         self.pos, self.zf = (u, v), zf
 
-    def _g1(self, u, v, zf, power, speed, meta=None):
-        """A G1 to (u, v, zf): speed is mm/min across LightBurn's X, Y; F covers the 3D length."""
+    def _g1(self, u, v, zf, power, speed, meta=None, lit=False):
+        """A G1 to (u, v, zf): speed is mm/min across LightBurn's X, Y; F covers the 3D length.
+        lit: a burn, at this power and never below S1 (a burn is refused or burned, never
+        rounded away); otherwise the beam is off (S0)."""
         (pu, pv), pz = self.pos, self.zf
         flat = math.hypot(u - pu, v - pv)
         full = math.sqrt(flat * flat + (zf - pz) ** 2)
         feed = speed * (full / flat) if flat > 1e-9 else speed
         x, y, z = self._xyz(u, v, zf)
-        s = int(round(power))
-        self.out.append(Step("burn" if s > 0 else "feed", x, y, z, s=s, f=max(1, int(round(feed))), meta=meta))
+        s = max(1, int(round(power))) if lit else 0
+        self.out.append(Step("burn" if lit else "feed", x, y, z, s=s, f=max(1, int(round(feed))), meta=meta))
         self.pos, self.zf = (u, v), zf
 
     def _arm(self):
@@ -252,9 +285,7 @@ class _Head(object):
         if not self.setup.check_clearance:
             return None
         worst, where = INF, a
-        steps = max(1, int(math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]))))
-        for k in range(steps + 1):
-            t = k / float(steps)
+        for t in self.need_burn.stops(a, b):
             x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
             gap = za + (zb - za) * t - self.need_burn.at(x, y)
             if gap < worst:
@@ -278,9 +309,7 @@ class _Head(object):
         """True if a beam-off move from a at focal height za to b at zb keeps the margin all the way."""
         if not self.setup.check_clearance:
             return True
-        n = max(1, int(math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]))))
-        for k in range(n + 1):
-            t = k / float(n)
+        for t in self.need_burn.stops(a, b):              # both ends and every grid line crossed
             if za + (zb - za) * t < self._need_at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) + self.setup.margin - 1e-9:
                 return False
         return True
@@ -291,10 +320,7 @@ class _Head(object):
         unmeasured ground (want None) the head stays up: it never comes down there."""
         (pu, pv), level = self.pos, self.zf
         if self.setup.check_clearance:
-            n = max(1, int(math.ceil(math.hypot(u - pu, v - pv))))
-            for k in range(n + 1):
-                t = k / float(n)
-                level = max(level, self._cap(self._need_at(pu + (u - pu) * t, pv + (v - pv) * t) + self.setup.margin))
+            level = max(level, self._cap(self._need_over((pu, pv), (u, v)) + self.setup.margin))
         if level > self.zf + 1e-6:
             self._z_step(level, 1200)
         self._g1(u, v, level, 0.0, speed)
@@ -304,6 +330,10 @@ class _Head(object):
                 down = max(want, self._cap(self.need_burn.at(u, v) + self.setup.margin))
             if down < level - 1e-6:
                 self._z_step(down, 600)
+
+    def _need_over(self, a, b):
+        """The highest _need_at along the straight line from a to b."""
+        return max(self._need_at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for t in self.need_burn.stops(a, b))
 
     def _cap(self, zf):
         return min(zf, self.z_cap)
@@ -357,10 +387,8 @@ class _Head(object):
             if abs(z1 - z0) > 1e-6:
                 self._z_step(z1, 1200 if z1 > z0 else 600)
             return
-        n = max(1, int(math.ceil(dist)))
         highest, straight = -INF, True
-        for k in range(n + 1):
-            t = k / float(n)
+        for t in self.need_travel.stops((pu, pv), (u, v)):
             need = self.need_travel.at(pu + (u - pu) * t, pv + (v - pv) * t) + s.margin
             highest = max(highest, need)
             if z0 + (z1 - z0) * t < need - 1e-9:
@@ -399,10 +427,10 @@ class Follower(_Head):
     everything instead of the surface's (the flat baseline)."""
 
     def __init__(self, setup, chord_tol=0.02, knot_min=1.0, knot_max=2.5, min_block_s=0.02, dead_band=0.05,
-                 fixed=None):
+                 min_factor=0.1, fixed=None):
         _Head.__init__(self, setup)
         self.chord_tol, self.knot_min, self.knot_max = float(chord_tol), float(knot_min), float(knot_max)
-        self.min_block_s, self.dead_band = float(min_block_s), float(dead_band)
+        self.min_block_s, self.dead_band, self.min_factor = float(min_block_s), float(dead_band), float(min_factor)
         self.fixed = None if fixed is None else float(fixed)
         self.run = None
         self.slowed = 0
@@ -595,8 +623,26 @@ class Follower(_Head):
         z_s = za + (zb - za) * (s - sa) / (sb - sa) if known else None
         z_e = za + (zb - za) * (e - sa) / (sb - sa) if known else None
         fire, power = mv["fire"], mv["power"]
+        slope = (zb - za) / (sb - sa) if known else 0.0
+        v_s, k, limit = speed / 60.0, 1.0, None
+        if fire and known:
+            if v_s > lim.v_xy:
+                k, limit = lim.v_xy / v_s, "xy speed"
+            if abs(slope) * v_s * k > lim.v_z:
+                k, limit = lim.v_z / (abs(slope) * v_s), "z speed"
+            for j in (run.k, run.k + 1):
+                turn, bend = self._bend(run, j)
+                if turn > 1e-9:
+                    cap = min(math.sqrt(lim.a_z / bend), math.sqrt(8.0 * lim.a_z * lim.junction_deviation) / turn)
+                    if v_s * k > cap:
+                        k, limit = cap / v_s, "curvature"
         if fire:
             why = self._burn_fault(self.n, start, end, z_s, z_e) if known else self._unmeasured(self.n, end[0], end[1])
+            if not why and k < self.min_factor:
+                why = ("a burn at LightBurn X%.2f Y%.2f (line %s) crosses ground too steep or too sharply bent to "
+                       "follow at %.0f mm/min: Z could only keep up at %.0f %% of that (%.0f %% is the least "
+                       "allowed). Lower the speed, smooth the map, or keep the design off the edge"
+                       % (end[0], end[1], self.n, speed, 100 * k, 100 * self.min_factor))
             if why:
                 self._refuse(why, self.n, end[0], end[1], e - s)
                 fire, power = False, 0.0
@@ -608,24 +654,12 @@ class Follower(_Head):
             return
         if abs(self.zf - z_s) > 1e-6:
             self._z_step(z_s, 1200 if z_s > self.zf else 600)   # arrived lifted: down to the line, beam off
-        slope = (zb - za) / (sb - sa)
-        v_s, k, limit = speed / 60.0, 1.0, None
-        if v_s > lim.v_xy:
-            k, limit = lim.v_xy / v_s, "xy speed"
-        if abs(slope) * v_s * k > lim.v_z:
-            k, limit = lim.v_z / (abs(slope) * v_s), "z speed"
-        for j in (run.k, run.k + 1):
-            turn, bend = self._bend(run, j)
-            if turn > 1e-9:
-                cap = min(math.sqrt(lim.a_z / bend), math.sqrt(8.0 * lim.a_z * lim.junction_deviation) / turn)
-                if v_s * k > cap:
-                    k, limit = cap / v_s, "curvature"
         if k < 1.0:
             self.slowed += 1
         h0, h1 = self._h(start[0], start[1]), self._h(end[0], end[1])
         meta = dict(n=self.n, t0=t0, t1=t1, power=mv["power"], speed=speed, k=k, limit=limit, slope=slope,
                     err0=None if h0 is None else z_s - h0, err1=None if h1 is None else z_e - h1)
-        self._g1(end[0], end[1], z_e, 0.0 if self.dry_run else power * k, speed * k, meta)
+        self._g1(end[0], end[1], z_e, power * k, speed * k, meta, lit=not self.dry_run)
         self.burned += e - s
 
 
@@ -868,25 +902,30 @@ def plan_bands(moves, setup, thickness=0.3, hysteresis=0.05, min_piece=1.0, orde
 
 
 def _run_points(head, start, d, length, z, run_lift, pitch):
-    """A beam-off run of this length from start along d, as [(u, v, focal height)] going away
-    from start in equal moves of at least pitch: at the band's Z, raised where the module needs
-    it, and cut short where it would need more than run_lift, leave the work area, or cannot be
-    known."""
-    out, n = [], max(1, int(length / pitch + 1e-9))
-    bounds = head.setup.bounds
+    """A beam-off run of this length from start along d: ([(u, v, focal height)] going away from
+    start in equal moves of at least pitch, the focal height the run has at start itself).
+    Each point is at the band's Z, or as high as the module needs there. Where the straight line
+    between two points would still not clear (a cliff between them), both are raised above
+    everything along it. The run is cut short where it would need more than run_lift, leave the
+    work area, or cannot be known."""
+    n = max(1, int(length / pitch + 1e-9))
+    bounds, check, margin = head.setup.bounds, head.setup.check_clearance, head.setup.margin
+    pts, zs = [start], [z]
     for k in range(1, n + 1):
         s = length * k / n
-        u, v = start[0] + d[0] * s, start[1] + d[1] * s
-        if bounds is not None and not (bounds[0] <= u <= bounds[2] and bounds[1] <= v <= bounds[3]):
+        here = (start[0] + d[0] * s, start[1] + d[1] * s)
+        if bounds is not None and not (bounds[0] <= here[0] <= bounds[2] and bounds[1] <= here[1] <= bounds[3]):
             break
-        zf = z
-        if head.setup.check_clearance:
-            need = head._need_at(u, v) + head.setup.margin
-            if need > z + run_lift:                       # also where nothing is known and there is no ceiling
-                break
-            zf = max(z, need)
-        out.append((u, v, zf))
-    return out
+        want = max(z, head._need_at(here[0], here[1]) + margin) if check else z
+        before = zs[-1]
+        if check and not head._clear_along(pts[-1], here, before, want):
+            before = want = max(before, want, head._need_over(pts[-1], here) + margin)
+        if want > z + run_lift:                           # also where nothing is known and there is no ceiling
+            break
+        zs[-1] = before
+        pts.append(here)
+        zs.append(want)
+    return [(u, v, zf) for (u, v), zf in zip(pts[1:], zs[1:])], zs[0]
 
 
 def _band_piece(head, piece, lim, seg_max, run_factor, run_min, run_lift, knot_min, min_block_s):
@@ -898,22 +937,21 @@ def _band_piece(head, piece, lim, seg_max, run_factor, run_min, run_lift, knot_m
     d_in, d_out = first["seg"]["d"], last["seg"]["d"]
     def pitch(speed):                                     # no move under knot_min or min_block_s of motion
         return max(knot_min, min(speed / 60.0, lim.v_xy) * min_block_s)
-    run_in = _run_points(head, first["a"], (-d_in[0], -d_in[1]), reach(first["seg"]["speed"]), z, run_lift,
-                         pitch(first["seg"]["speed"]))
-    run_out = _run_points(head, last["b"], d_out, reach(last["seg"]["speed"]), z, run_lift, pitch(last["seg"]["speed"]))
+    run_in, z_in = _run_points(head, first["a"], (-d_in[0], -d_in[1]), reach(first["seg"]["speed"]), z, run_lift,
+                               pitch(first["seg"]["speed"]))
+    run_out, z_out = _run_points(head, last["b"], d_out, reach(last["seg"]["speed"]), z, run_lift,
+                                 pitch(last["seg"]["speed"]))
     if run_in:
         u, v, zf = run_in[-1]
         head._travel(u, v, zf)
-        if abs(head.zf - zf) > 1e-6:                      # the travel came down no further than is clear
-            run_in[-1] = (u, v, head.zf)
-        head._arm()
+        head._arm()                                       # (a travel that lands higher than asked is only clearer)
         for u, v, zf in list(reversed(run_in))[1:]:
             head._g1(u, v, zf, 0.0, first["seg"]["speed"])
-        head._g1(first["a"][0], first["a"][1], z, 0.0, first["seg"]["speed"])
+        head._g1(first["a"][0], first["a"][1], z_in, 0.0, first["seg"]["speed"])
     else:
         head._travel(first["a"][0], first["a"][1], z)
         head._arm()
-    if abs(head.zf - z) > 1e-6:
+    if abs(head.zf - z) > 1e-6:                           # a stop to set Z: only where the ground beside forces it
         head._z_step(z, 1200 if z > head.zf else 600)
     speed = first["seg"]["speed"]
     for sub in subs:
@@ -939,8 +977,10 @@ def _band_piece(head, piece, lim, seg_max, run_factor, run_min, run_lift, knot_m
             meta = dict(n=seg["n"], t0=t0, t1=t1, power=seg["power"], speed=speed, k=k,
                         limit="xy speed" if k < 1.0 else None, slope=0.0, band=piece["band"],
                         err0=None if h0 is None else z - h0, err1=None if h1 is None else z - h1)
-            head._g1(b[0], b[1], z, seg["power"] * k, speed * k, meta)
+            head._g1(b[0], b[1], z, seg["power"] * k, speed * k, meta, lit=True)
         head.burned += length
+    if run_out and z_out > head.zf + 1e-6:
+        head._z_step(z_out, 1200)                         # up in place before running out under higher ground
     for u, v, zf in run_out:
         head._g1(u, v, zf, 0.0, speed)
 

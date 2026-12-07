@@ -146,6 +146,21 @@ class _Need(object):
         self.beyond = float(field.ceiling) - profile.lowest
         self.highest = float(keep.max())
 
+    def stops(self, a, b):
+        """The places on the straight line from a to b (as fractions 0..1) at which to check a
+        move's clearance: both ends and every crossing of a grid line. That is enough: each node
+        covers the module's footprint widened by one cell on every side, so inside a cell the
+        module needs no more than the lowest of the cell's four corners, and so no more than
+        where the line enters or leaves the cell; Z is straight between the two."""
+        ts = [0.0, 1.0]
+        for p0, p1, origin, step, count in ((a[0], b[0], self.x0, self.sx, self.nx), (a[1], b[1], self.y0, self.sy, self.ny)):
+            if abs(p1 - p0) < 1e-12:
+                continue
+            lo, hi = sorted(((p0 - origin) / step, (p1 - origin) / step))
+            for k in range(max(0, int(math.ceil(lo))), min(count - 1, int(math.floor(hi))) + 1):
+                ts.append((origin + k * step - p0) / (p1 - p0))
+        return sorted(t for t in set(ts) if 0.0 <= t <= 1.0)
+
     def at(self, x, y):
         fx, fy = (x - self.x0) / self.sx, (y - self.y0) / self.sy
         if not (0.0 <= fx <= self.nx - 1 and 0.0 <= fy <= self.ny - 1):      # NaN lands here too
@@ -676,15 +691,13 @@ def clearance(field, x, y, z, profile=None, travel=False):
     return -INF if need == INF else z - need
 
 
-def segment_clearance(field, p0, p1, z0, z1, profile=None, travel=False, every=1.0):
+def segment_clearance(field, p0, p1, z0, z1, profile=None, travel=False):
     """(lowest clearance, (x, y) where) along a straight move of the beam from p0 at focal height
-    z0 to p1 at z1, sampled at both ends and every `every` mm between."""
+    z0 to p1 at z1: looked at at both ends and wherever the move crosses a line of the field's grid."""
     profile = ModuleProfile.plate() if profile is None else profile
     need = field.need(profile, travel)
-    n = max(1, int(math.ceil(math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / float(every))))
     worst, where = INF, p0
-    for k in range(n + 1):
-        t = k / float(n)
+    for t in need.stops(p0, p1):
         x, y = p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t
         need_here = need.at(x, y)
         gap = -INF if need_here == INF else z0 + (z1 - z0) * t - need_here
@@ -693,9 +706,9 @@ def segment_clearance(field, p0, p1, z0, z1, profile=None, travel=False, every=1
     return worst, where
 
 
-def segment_clear(field, p0, p1, z0, z1, margin=0.5, profile=None, travel=False, every=1.0):
-    """True if the module stays more than margin mm clear of the surface along the move."""
-    return segment_clearance(field, p0, p1, z0, z1, profile, travel, every)[0] >= margin
+def segment_clear(field, p0, p1, z0, z1, margin=0.5, profile=None, travel=False):
+    """True if the module stays at least margin mm clear of the surface along the move."""
+    return segment_clearance(field, p0, p1, z0, z1, profile, travel)[0] >= margin
 
 
 __all__ = ["CloseupError", "HeightField", "ModuleProfile", "SurfaceError", "clearance", "segment_clearance",

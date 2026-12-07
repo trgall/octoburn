@@ -14,7 +14,9 @@ JSON:
 - Z travel, Z travel with the beam on, and how often Z reverses;
 - time, split into burning, hops (moves of Z alone) and the rest (travel, run-ins, overscan);
 - lines, and the most lines started in any one second;
-- the lowest clearance of the module over the surface and where; the burns refused.
+- the lowest clearance of the module over the surface and where (and whether the module was
+  ever over unmeasured ground that has no ceiling, where no clearance can be stated); the burns
+  refused.
 
 compare() plans one job with each strategy and table() prints them side by side.
 advise_scan() says whether the job, turned 90 degrees, would need less Z motion.
@@ -252,7 +254,7 @@ def simulate(plan, limits=None, sample=SAMPLE):
     times = dict(burn=0.0, hops=0.0, travel=0.0)
     z_travel = z_burning = 0.0
     reversals, z_dir = 0, 0
-    lowest, lowest_at = INF, None
+    lowest, lowest_at, unknown = INF, None, False
     short = under_1mm = 0
     for b in blocks:
         dz = b.b[2] - b.a[2]
@@ -267,15 +269,15 @@ def simulate(plan, limits=None, sample=SAMPLE):
             short += 1
         if b.length < 1.0 and b.kind in ("burn", "feed"):
             under_1mm += 1
-        # clearance at both ends and every millimetre between
-        n = max(1, int(math.ceil(b.flat)))
-        for k in range(n + 1 if b.a[0] is not None and b.a[1] is not None else 0):
-            t = k / float(n)
+        # clearance at both ends and wherever the move crosses a line of the field's grid
+        placed = b.a[0] is not None and b.a[1] is not None
+        for t in need.stops((b.a[0] - ox, b.a[1] - oy), (b.b[0] - ox, b.b[1] - oy)) if placed else ():
             u, v = b.a[0] + (b.b[0] - b.a[0]) * t - ox, b.a[1] + (b.b[1] - b.a[1]) * t - oy
             at = need.at(u, v)
-            gap = -INF if at == INF else b.a[2] + dz * t - fz - at
-            if gap < lowest:
-                lowest, lowest_at = gap, [round(u, 2), round(v, 2)]
+            if at == INF:
+                unknown = True                            # over ground nobody measured, and no ceiling for it
+            elif b.a[2] + dz * t - fz - at < lowest:
+                lowest, lowest_at = b.a[2] + dz * t - fz - at, [round(u, 2), round(v, 2)]
         if b.kind != "burn":
             continue
         z_burning += abs(dz)
@@ -334,8 +336,8 @@ def simulate(plan, limits=None, sample=SAMPLE):
                   hops_s=round(times["hops"], 2)),
         lines=dict(count=len(plan.steps), moves=len(blocks), dropped=dropped, peak_per_s=peak,
                    under_20ms=short, under_1mm=under_1mm),
-        clearance=dict(lowest=None if lowest in (INF, -INF) else round(lowest, 3), at=lowest_at,
-                       over_unknown=lowest == -INF, profile=setup.profile.name, margin=setup.margin),
+        clearance=dict(lowest=None if lowest == INF else round(lowest, 3), at=lowest_at,
+                       over_unknown=unknown, profile=setup.profile.name, margin=setup.margin),
         refused=dict(count=len(plan.refused), mm=round(sum(r["mm"] for r in plan.refused), 2),
                      first=plan.refused[0]["why"] if plan.refused else None),
     )
@@ -398,8 +400,8 @@ def _rows(r):
         ("  burn / travel / hops, s", "%.0f / %.0f / %.0f" % (t["burn_s"], t["travel_s"], t["hops_s"])),
         ("lines (most in one second)", "%d (%d)" % (n["count"], n["peak_per_s"])),
         ("moves under 1 mm / under 20 ms", "%d / %d" % (n["under_1mm"], n["under_20ms"])),
-        ("lowest clearance, mm", "unknown ground" if c["over_unknown"] else
-         ("-" if c["lowest"] is None else "%.2f at X%g Y%g" % (c["lowest"], c["at"][0], c["at"][1]))),
+        ("lowest clearance, mm", ("-" if c["lowest"] is None else "%.2f at X%g Y%g" % (c["lowest"], c["at"][0], c["at"][1]))
+         + (" (and over ground with no ceiling)" if c["over_unknown"] else "")),
         ("burns refused, mm", "%.1f" % r["refused"]["mm"]),
     ]
     if r["options"].get("bands"):

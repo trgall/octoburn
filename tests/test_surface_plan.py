@@ -82,7 +82,7 @@ def burns_once(moves, plan, refused=()):
         for t, at in ((m["t0"], seg["a"]), (m["t1"], seg["b"])):
             assert at[0] == pytest.approx(a[0] + (b[0] - a[0]) * t, abs=1e-6)
             assert at[1] == pytest.approx(a[1] + (b[1] - a[1]) * t, abs=1e-6)
-        assert m["power"] == power and seg["s"] == int(round(power * m["k"]))
+        assert m["power"] == power and seg["s"] == max(1, int(round(power * m["k"])))
         got[m["n"]].append((m["t0"], m["t1"]))
     left_out = set(r["n"] for r in refused)
     assert set(got) | left_out == set(src)
@@ -212,6 +212,34 @@ def test_on_a_tight_curve_the_speed_is_held_to_what_z_can_accelerate_with_the_po
         assert min(b.v0, b.v1) >= 0.98 * b.f and b.peak == pytest.approx(b.f)
 
 
+def test_no_move_of_z_alone_is_written_smaller_than_the_firmware_makes():
+    head = sp.Follower(setup(sf.plane(RECT, 0.0)))        # A350: 400 steps/mm, 6 steps at least
+    head.out, head.zf = [], 10.0
+    head._z_step(10.004, 1200)                            # a lift too small to make: made 6 steps
+    assert head.zf == pytest.approx(10.0 + 6.01 / 400) and head.out[-1].z == pytest.approx(FOCUS + head.zf)
+    head._z_step(head.zf - 0.01, 600)                     # a drop too small: left out, the head stays higher
+    assert len(head.out) == 1 and head.zf == pytest.approx(10.0 + 6.01 / 400)
+    head._z_step(10.5, 1200)
+    assert head.zf == 10.5 and len(head.out) == 2
+
+
+def test_a_cliff_is_not_followed_at_a_crawl_but_refused_and_a_faint_burn_is_never_rounded_away():
+    field = sf.step_up(RECT, 3.0, at=50.0)                # a 3 mm cliff: one cell wide in the map
+    across = job("G0 X40Y30", "G1 X60S128F3000")
+    with pytest.raises(sf.SurfaceError, match=r"X\d+\.\d+ Y30\.00 \(line 4\) crosses ground too steep or too sharply bent "
+                                              r"to follow at 3000 mm/min: Z could only keep up at \d+ %"):
+        sp.plan_follow(across, setup(field))
+    kept = sp.plan_follow(across, setup(field, refuse="skip"))
+    assert 2.0 <= sum(r["mm"] for r in kept.refused) <= 8.0               # the knot intervals at the cliff
+    assert burns_once(across, kept, kept.refused) == 1
+    assert all(s.meta["k"] >= 0.1 and s.s >= 1 for s in kept.burns())
+    slow = sp.plan_follow(job("G0 X40Y30", "G1 X60S128F60"), setup(field))        # at 1 mm/s Z keeps up
+    assert not slow.refused
+    faint = sp.plan_follow(job("G0 X20Y30", "G1 X80S2F6000"), setup(sf.plane(RECT, 30.0)))
+    assert [s.s for s in faint.burns()] == [1] * 24       # S2 slowed to 69 %: S1, not off
+    assert sp.plan_bands(job("G0 X20Y30", "G1 X30S0.4F600"), setup(sf.plane(RECT, 5.0))).burns()[0].s == 1
+
+
 def test_a_gentle_dome_at_raster_speed_is_not_slowed():
     plan = sp.plan_follow(job(*raster(30, 70, 25, 6)), setup(SURFACES["dome"]()))
     assert plan.info["slowed"] == 0
@@ -228,7 +256,7 @@ def test_knots_are_between_one_and_two_and_a_half_millimetres_apart_by_chord_err
     assert 1.9 <= sorted(curved)[len(curved) // 2] <= 2.5     # s * s / (8 R) = 0.02 at 2.5 mm on R 40
     def crest(speed):
         plan = sp.plan_follow(job("G0 X42Y30", "G1 X58S128F%d" % speed),
-                              setup(sf.cylinder(RECT, 12.0, half_width=10.0, cell=0.25)), dead_band=0.0)
+                              setup(sf.cylinder(RECT, 12.0, half_width=10.0, cell=0.25)), dead_band=0.0, min_factor=0.0)
         return [s["b"][0] - s["a"][0] for s in path(plan) if s["kind"] == "burn"]
     tight = crest(1500)
     assert min(tight[:-1]) >= 1.0 - 1e-9 and max(tight) < 1.6           # 1.39 mm keeps 0.02 on R 12
@@ -676,7 +704,7 @@ def test_between_a_low_band_and_higher_ground_the_head_rises_before_it_crosses(o
     assert burns_once(moves, plan) == 3 and plan.info["bands"] == 2
     p = path(plan)
     for s in p[3:]:
-        gap, where = sf.segment_clearance(field, s["a"][:2], s["b"][:2], s["a"][2], s["b"][2], WALL, every=0.25)
+        gap, where = sf.segment_clearance(field, s["a"][:2], s["b"][:2], s["a"][2], s["b"][2], WALL)
         assert gap >= 0.5 - 1e-6, (s["step"].line(), where)
     assert ss.simulate(plan)["clearance"]["lowest"] >= 0.5 - 1e-6
     cross = [k for k, s in enumerate(p) if k > 3 and s["kind"] == "travel" and (s["a"][0] - 50) * (s["b"][0] - 50) < 0]
@@ -742,3 +770,4 @@ def test_a_dotted_line_is_cut_between_bands_with_its_gaps_and_dots_kept_whole_wh
     for piece in band_pieces(plan):
         assert piece[0]["kind"] == "burn" and piece[-1]["kind"] == "burn"      # a piece starts and ends on a burn
         assert any(s["kind"] == "feed" for s in piece)    # and runs through its gaps at the same Z
+
