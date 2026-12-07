@@ -13,16 +13,15 @@ the laser pages are hidden and it is shown by itself. Words you do not know are 
 
 ## What has been tried, and what has not
 
-Read this first. As of 7 December 2026:
+Read this first. As of build 2026.12.07.2:
 
 | Part | Status |
 |---|---|
-| Reading the printer's mesh, drawing it and describing it in words | **Tried on a real machine**, with the laser head fitted |
-| Everything else on this page **with the print head fitted**: Save as, Put back, the check when a print starts, the stopped G-codes, the whole Filament card | **Not yet tried on a machine.** Tested against recorded replies from the printer and a simulated printer only |
+| **Read the mesh**, and showing a mesh as a map and in words, **with the laser head fitted** | **Tried on a real machine.** That is the only part |
+| Everything else on this page, which all needs **the print head fitted**: Read the mesh with it, Save as, Put back, Compare against the printer, the check when a print starts, "Mesh for the bed temperature", the stopped G-code, the whole Filament card | **Not yet tried on a machine.** Tested only against recorded printer replies and a simulated printer |
 | The optional patched firmware | Written and built. **Not yet installed on any machine** |
 
 So treat the first use of each button as a test. Stand at the machine, and watch the first layer.
-
 Nothing on the bed mesh part of the pane moves the head or heats anything. The Filament card moves
 the head and changes the nozzle temperature, and only during a print you started.
 
@@ -44,7 +43,7 @@ is not asked anything. Its own `G28` switches levelling on with the flat placeho
 with the quick-swap kit, whose bed is at about 23 mm, the nozzle would then print about 27 mm
 above the bed. That figure is worked out from the numbers. It has not been tried.
 
-![The Printing pane with a laser fitted: the mesh card, a stored mesh drawn as a map, and the stored meshes](img/ui_printing_mesh.png)
+![A stored 5 x 5 mesh drawn as a map with the tilt removed, and its summary in words](img/ui_printing_mesh.png)
 
 ### Read the mesh
 
@@ -57,8 +56,9 @@ is written.
 
 - A **levelled mesh**: a line with the difference between the highest and lowest point, and how
   flat the bed is once its tilt is taken out. The card below draws it.
-- A **placeholder**: "... placeholder, not a levelled bed". It is not drawn. Level the bed at the
-  touchscreen, or put a stored mesh back.
+- A **placeholder**: "... placeholder, not a levelled bed (...)". It is not drawn. With a laser
+  fitted that is expected. Back on the print head, level the bed at the touchscreen, or put a
+  stored mesh back.
 - A **mesh that cannot be right**: a height outside 0 to 60 mm, or neighbours more than 3 mm
   apart. Level the bed again.
 
@@ -90,9 +90,7 @@ Do this with the **print head fitted and the bed freshly levelled**, before you 
   type the levelling temperature.
 - **Notes**: anything you want to remember.
 
-Then **Save**.
-
-**What happens:** OctoBurn reads the mesh from the printer and keeps a copy in OctoPrint, outside
+Then **Save**. **What happens:** OctoBurn reads the mesh from the printer and keeps a copy in OctoPrint, outside
 the printer, with the temperatures of that moment, the head and the firmware version. A
 placeholder is refused: "not saved: this is not a levelled bed".
 
@@ -113,8 +111,8 @@ After laser work, with the **print head fitted again**:
 reads the whole mesh back and compares it, and switches levelling on. If any step fails it writes
 back the mesh that was there before, and the message says whether that worked.
 
-**You should see:** "Stored bed mesh "..." written to the printer and read back: largest
-difference 0.000 mm, levelling ON."
+**You should see:** "Stored bed mesh "..." (...) written to the printer and read back: largest
+difference 0.000 mm, levelling ON." and whether it was saved to the printer's flash.
 
 **Caveats. Read them.**
 
@@ -188,15 +186,15 @@ line was stopped and why.
 
 | Line | What it would do |
 |---|---|
-| `M420 Z` with a number above 0 | Set a fade height. The first layers move: by an estimated 0.46 mm at a 0.2 mm layer with a 10 mm fade. Only the `Z` word is cut out. The rest of the line, such as `M420 S1`, is sent |
+| `M420 Z` with a number other than 0 | Set a fade height. The first layers move: by an estimated 0.46 mm at a 0.2 mm layer with a 10 mm fade |
 | `M420 C` | Subtract the middle of the mesh, which is about the bed's whole height, from every point |
 | `G29` without `W` | Ordinary bed probing. On this firmware it throws the Snapmaker's levelled mesh away |
 | `G1029 W` | Move the nozzle to Z 13, which is below the surface of a bed on the quick-swap kit |
 | `G27` | Park at a position outside the machine's travel |
 
-`M420 S`, `M420 V` and the other forms of `G1029` are not touched.
-
-If your slicer's start G-code has one of these lines, take it out there. Then no notice appears.
+From an `M420` line only the `Z` or `C` word is cut out: the rest, such as `M420 S1`, is sent.
+`M420 S`, `M420 V`, `M420 Z0`, `G29 W` and the other forms of `G1029` are not touched. If your
+slicer's start G-code has one of these lines, take it out there. Then no notice appears.
 
 ### A laser height map left in the printer
 
@@ -211,7 +209,7 @@ that was the placeholder, so level or **Put back** afterwards.
 
 ## Part 2: filament
 
-![The Filament card with a laser fitted: every button says why it is off](img/ui_printing_filament.png)
+![The Filament card with a laser fitted: every button is off and says why, then the run-out monitor and its settings](img/ui_printing_filament.png)
 
 ### What the printer does, and does not do, over USB
 
