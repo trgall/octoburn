@@ -67,6 +67,7 @@ def moves_z(sent):
     return [float(w[1:]) for line in sent if line.startswith(("G0", "G1")) for w in line.split() if w[0] == "Z"]
 
 
+@pytest.mark.slow
 def test_the_large_board_through_the_plugin_gives_the_print_scale_and_the_bed_slope(module, tmp_path, monkeypatch):
     monkeypatch.setattr(cplan, "BOARD_LARGE_LEVELS", ((110.0, 30.0), (330.0, 60.0)))
     p, rig, screen = ready(module, tmp_path, model=False)
@@ -208,6 +209,7 @@ def tied(tmp_path):
         json.dump(model, handle)
 
 
+@pytest.mark.slow
 def test_a_first_calibration_has_no_thickness_check(module, tmp_path):
     p, rig, screen = ready(module, tmp_path, model=False)
     board_session(tmp_path, 3.0)
@@ -219,6 +221,7 @@ def test_a_first_calibration_has_no_thickness_check(module, tmp_path):
     assert p._api_closeup_calib_accept({})["ok"]
 
 
+@pytest.mark.slow
 def test_a_board_about_as_thick_as_stated_passes_without_a_word(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     ruler = board_session(tmp_path, 0.4)
@@ -232,6 +235,7 @@ def test_a_board_about_as_thick_as_stated_passes_without_a_word(module, tmp_path
     assert p._api_closeup_calib_accept({})["ok"]
 
 
+@pytest.mark.slow
 def test_a_board_somewhat_thicker_than_stated_is_mentioned_and_can_be_used(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     ruler = board_session(tmp_path, 0.9)
@@ -244,6 +248,7 @@ def test_a_board_somewhat_thicker_than_stated_is_mentioned_and_can_be_used(modul
     assert p._api_closeup_calib_accept({})["ok"]
 
 
+@pytest.mark.slow
 def test_card_entered_as_paper_is_not_accepted_until_corrected_or_overridden(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     ruler = board_session(tmp_path, 3.0)
@@ -283,6 +288,7 @@ def two_sheet_scene(gap=3.0, along=2.0, turn=0.7):
     return page, dict(x0=15.0, y1=347.5, dpm=DPM)                    # the pair about LightBurn (160, 175)
 
 
+@pytest.mark.slow
 def test_two_sheets_through_the_plugin_are_read_sheet_by_sheet_and_each_measured(module, tmp_path, monkeypatch):
     monkeypatch.setattr(cplan, "BOARD_LARGE_LEVELS", ((110.0, 30.0), (330.0, 60.0)))
     p, rig, screen = ready(module, tmp_path, model=False)

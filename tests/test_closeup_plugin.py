@@ -95,6 +95,7 @@ def test_the_overview_photo_keeps_where_it_was_taken(module, tmp_path):
     assert (pose["x"], pose["y"], pose["z"]) == (232.0, 178.0, 290.0) and pose["quality"] == 8
 
 
+@pytest.mark.slow
 def test_a_close_up_through_the_plugin_puts_every_dot_in_place(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     p._api_head_photo({})
@@ -122,6 +123,7 @@ def test_a_close_up_through_the_plugin_puts_every_dot_in_place(module, tmp_path)
     assert not p._grbl or p._grbl.locked is None
 
 
+# Not marked slow, though it takes a few seconds: the quick run keeps the tests of the lock-out.
 def test_a_close_up_holds_a_print_and_locks_lightburn_out_while_it_runs(module, tmp_path):
     from lhp_pkg import grbl_bridge as gb
     p, rig, screen = ready(module, tmp_path)
@@ -205,6 +207,7 @@ def test_a_second_close_up_waits_for_the_first(module, tmp_path):
     assert rig.machine.z == 290.0
 
 
+@pytest.mark.slow
 def test_lightburns_m240_p1_redoes_the_last_close_up(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     with pytest.raises(ValueError, match="no close-up"):
@@ -224,6 +227,7 @@ def test_the_lightburn_camera_entry_points_at_the_close_up_stream(module, tmp_pa
     assert entry["ImageAlignments"][0]["ImageSizeX"] == 3200 and entry["DisplayName"] == "10W close-up"
 
 
+@pytest.mark.slow
 def test_the_self_test_reports_the_errors_on_this_machines_libraries(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     out = p._api_closeup_selftest(dict(dpm=10))
@@ -264,6 +268,7 @@ def cross_scene():
     return img, dict(x0=x0, y1=y1, dpm=dpm)
 
 
+@pytest.mark.slow
 def test_calibrating_through_the_plugin_recovers_the_camera(module, tmp_path, monkeypatch):
     from lhp_pkg import closeup_plan as cplan
     monkeypatch.setattr(cplan, "BOARD_LEVELS", ((45.0, 15.0), (60.0, 20.0)))
@@ -305,6 +310,7 @@ def test_calibrating_through_the_plugin_recovers_the_camera(module, tmp_path, mo
     assert rig.machine.z == 290.0
 
 
+@pytest.mark.slow
 def test_a_close_up_of_an_uneven_bed_follows_the_height_map(module, tmp_path):
     from lhp_pkg import compositor as comp
     p, rig, screen = ready(module, tmp_path)
@@ -336,6 +342,7 @@ def test_a_close_up_of_an_uneven_bed_follows_the_height_map(module, tmp_path):
     assert max(np.hypot(a - x, b - y) for (a, b), (x, y) in zip(found, DOTS)) <= 0.1
 
 
+@pytest.mark.slow
 def test_the_last_close_up_image_survives_an_octoprint_restart_but_its_request_does_not(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     p._api_head_photo({})
@@ -350,6 +357,7 @@ def test_the_last_close_up_image_survives_an_octoprint_restart_but_its_request_d
         again._macro_camera(1)                               # but M240 P1 does not replay an old height
 
 
+@pytest.mark.slow
 def test_m240_p1_only_repeats_a_fresh_request(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     p._api_closeup(dict(box=[140.0, 160.0, 165.0, 185.0], height=0))
@@ -445,6 +453,7 @@ def test_any_home_while_the_map_is_loaded_turns_levelling_straight_back_on(modul
     assert sent == []
 
 
+@pytest.mark.slow
 def test_planning_moves_nothing_and_a_close_up_first_brings_the_head_over_the_map(module, tmp_path):
     # Seen 2026-11-21: right after a G28 the head sits at the home position, outside the height
     # map's grid, where the firmware and the plugin extrapolate the map differently, so the
@@ -467,6 +476,7 @@ def test_planning_moves_nothing_and_a_close_up_first_brings_the_head_over_the_ma
     assert "Z290" in moves[0] and "X" not in moves[0]         # up first, then across
 
 
+@pytest.mark.slow
 def test_the_tab_gets_a_light_preview_while_lightburn_gets_full_resolution(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     p._api_closeup(dict(box=[140.0, 160.0, 165.0, 185.0], height=0))
@@ -477,6 +487,7 @@ def test_the_tab_gets_a_light_preview_while_lightburn_gets_full_resolution(modul
     assert len(p.closeup_preview().body) < len(p.closeup_image().body) / 3
 
 
+@pytest.mark.slow
 def test_lightburns_overview_macro_also_refreshes_the_close_up_image(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     p._api_closeup(dict(box=[140.0, 160.0, 165.0, 185.0], height=0))
@@ -490,6 +501,7 @@ def test_lightburns_overview_macro_also_refreshes_the_close_up_image(module, tmp
     assert p._closeup_last["time"] > before and p._closeup_last["tiles"] == 1
 
 
+# Not marked slow, though it takes a few seconds: the quick run keeps the tests of the lock-out.
 def test_lightburn_is_locked_out_while_the_close_up_image_is_rebuilt_after_its_head_photo(module, tmp_path):
     from lhp_pkg import grbl_bridge as gb
     p, rig, screen = ready(module, tmp_path)
@@ -504,6 +516,7 @@ def test_lightburn_is_locked_out_while_the_close_up_image_is_rebuilt_after_its_h
 
 
 
+@pytest.mark.slow
 def test_recompose_never_moves_the_head_even_off_the_maps_grid(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     p._api_closeup(dict(box=[140.0, 160.0, 165.0, 185.0], height=0))
@@ -518,6 +531,7 @@ def test_recompose_never_moves_the_head_even_off_the_maps_grid(module, tmp_path)
     assert not any(c.startswith(("G0", "G1")) for c in rig.machine.sent)
 
 
+@pytest.mark.slow
 def test_the_status_says_when_the_close_up_photos_are_older_than_the_overview(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     p._api_closeup(dict(box=[140.0, 160.0, 165.0, 185.0], height=0))
@@ -531,6 +545,7 @@ def test_the_status_says_when_the_close_up_photos_are_older_than_the_overview(mo
     assert last["photos_time"] == first["photos_time"] and last["overview_time"] > last["photos_time"]
 
 
+@pytest.mark.slow
 def test_the_tab_preview_works_after_a_restart_from_the_saved_image(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     p._api_closeup(dict(box=[140.0, 160.0, 165.0, 185.0], height=0))
@@ -541,6 +556,7 @@ def test_the_tab_preview_works_after_a_restart_from_the_saved_image(module, tmp_
     assert img.shape[1] == 1200
 
 
+@pytest.mark.slow
 def test_after_a_restart_the_status_still_describes_the_last_close_up(module, tmp_path):
     p, rig, screen = ready(module, tmp_path)
     p._api_closeup(dict(box=[140.0, 160.0, 165.0, 185.0], height=0))
@@ -821,6 +837,7 @@ def _slope_map(height, shift=(19.0, 10.0)):
     return built
 
 
+@pytest.mark.slow
 def test_a_close_up_follows_a_mapped_sloping_object(module, tmp_path):
     def height(x, y):
         return 10.0 + 0.15 * (np.asarray(y, float) - 122.5)     # 15 mm rise over the box

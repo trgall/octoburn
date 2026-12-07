@@ -13,6 +13,8 @@ from lhp_pkg import compositor as co
 from lhp_pkg import cvio
 from lhp_pkg import lightburn_camera as lbc
 
+pytestmark = pytest.mark.slow
+
 O = (4.0, -2.5)
 DOTS = [(x, y) for x in (118.0, 160.0, 202.0) for y in (128.0, 175.0, 222.0)]
 BOX = (115.0, 125.0, 205.0, 225.0)        # 90 x 100 mm: 2 x 2 tiles at Z50

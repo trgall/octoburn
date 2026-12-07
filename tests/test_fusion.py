@@ -103,6 +103,7 @@ def test_where_both_measured_they_are_averaged_or_the_higher_one_wins():
     assert low["source"][j, i] == fu.CONFLICT and abs(low["height"][j, i] - TOP) < 0.2
 
 
+@pytest.mark.slow
 def test_the_upper_bound_is_never_below_a_surface_that_meets_the_stated_assumptions():
     rng = np.random.RandomState(11)
     for trial in range(20):

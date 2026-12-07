@@ -92,6 +92,7 @@ def test_stage_a_recovers_the_camera_and_predicts_held_out_photos():
     assert np.abs(a - b).max() < 0.1
 
 
+@pytest.mark.slow
 def test_without_sideways_moves_the_scale_and_focal_length_are_reported_as_tangled():
     poses = [p for p in poses_for() if p["dx"] == 0 and p["dy"] == 0]
     obs = board_obs(true_model(), poses)

@@ -224,6 +224,7 @@ def test_with_the_rotary_fitted_the_refusal_is_kept_in_the_entry(module, tmp_pat
     assert not p._running() and rig_.machine.z == 290.0          # nothing moved
 
 
+@pytest.mark.slow
 def test_a_burn_close_up_end_to_end_keeps_a_crop_and_serves_it(module, tmp_path):
     from lhp_pkg import cvio
     p, rig_, screen, clock, bridge, session = plugin_with_bridge(module, tmp_path)

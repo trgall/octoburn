@@ -79,6 +79,7 @@ def test_the_usb_overview_parks_before_the_snapshot_and_comes_back(module, tmp_p
     assert (pose["x"], pose["y"], pose["z"]) == PARK and pose["source"] == "usb"
 
 
+@pytest.mark.slow
 def test_the_usb_base_puts_every_cross_within_half_a_millimetre(module, tmp_path):
     p, rig, screen, cam = usb_ready(module, tmp_path)
     p._api_head_photo({})
@@ -138,6 +139,7 @@ def test_the_usb_overview_is_refused_like_the_close_up_and_nothing_moves(module,
     assert cam.grabs == [] and screen.requests == []
 
 
+@pytest.mark.slow
 def test_a_usb_close_up_takes_its_overview_from_the_bed_camera_and_its_tiles_from_the_head(module, tmp_path):
     p, rig, screen, cam = usb_ready(module, tmp_path, raster="dots")
     plan = p._api_closeup_plan(dict(box=BOX, height=0))
@@ -167,6 +169,7 @@ def test_a_usb_close_up_without_a_bed_calibration_is_refused_and_nothing_moves(m
     assert not any(c.startswith(("G0", "G1")) for c in rig.machine.sent) and cam.grabs == []
 
 
+@pytest.mark.slow
 def test_the_default_base_never_asks_the_bed_camera(module, tmp_path):
     p, rig, screen, cam = usb_ready(module, tmp_path, closeup_base="headcam")
     p._api_head_photo({})
@@ -184,6 +187,7 @@ def _lightburn_entry(h):
                                        DistortionMatrix=DIST, CameraSizeX=1280, CameraSizeY=720, IsFisheye=False)])
 
 
+@pytest.mark.slow
 def test_calibrating_from_lightburn_then_the_crosses(module, tmp_path):
     p, rig, screen, cam = usb_ready(module, tmp_path, calibrated=False)
     # LightBurn's alignment, about 4 % and 5 mm out (as seen on 2026-11-21)

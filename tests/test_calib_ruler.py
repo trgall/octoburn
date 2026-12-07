@@ -120,6 +120,7 @@ def test_the_heads_moves_are_a_ruler_only_when_they_spread_both_ways():
     assert not cs.ruler(grid[:2])["ok"]                                                # two photos are a line
 
 
+@pytest.mark.slow
 def test_photos_from_one_spot_fall_back_to_the_old_fit_and_say_so():
     poses = [p for p in cp.calib_poses("board", TARGET, guess(), "large") if p["dx"] == 0 and p["dy"] == 0]
     for p in poses:
@@ -152,6 +153,7 @@ def test_the_boards_thickness_is_an_input_so_the_camera_is_measured_from_the_bed
     assert wrong.e == pytest.approx(TRUE["e"] - 2.9, abs=0.05)             # the camera 2.9 mm too close to the bed
 
 
+@pytest.mark.slow
 def test_an_uneven_print_is_put_right_corner_by_corner():
     _, bxy = cs.board_corners(cs.BOARD_LARGE["squares"], cs.BOARD_LARGE["square"])
     rng = np.random.default_rng(11)
@@ -191,6 +193,7 @@ def heights_of(pose, truth):
     return level(np.array([pose["heights"][str(i)] for i in ids])), level(np.asarray(truth, float)[ids])
 
 
+@pytest.mark.slow
 def test_a_rippled_board_is_measured_corner_by_corner_in_height():
     wave = ripples(0.7)                                                    # up to 1.4 mm from trough to crest
     obs = photos(lift=wave, noise=0.2)
@@ -222,6 +225,7 @@ def test_a_rippled_board_is_measured_corner_by_corner_in_height():
     assert same_view(fit, pose) <= 0.2 and same_view(flat, flat_pose) >= 0.4      # mm over a whole photo from Z150
 
 
+@pytest.mark.slow
 def test_a_flat_board_gets_heights_near_zero_and_the_same_camera():
     obs = photos(noise=0.2)
     old, _, old_rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER, refine=True, heights=False)
@@ -241,6 +245,7 @@ def pose_of(report):
     return report["board"]
 
 
+@pytest.mark.slow
 def test_a_lifted_or_sloping_sheet_is_the_cameras_height_and_the_beds_tilt_not_the_corners():
     wave = ripples(0.4)
     _, bxy = cs.board_corners(cs.BOARD_LARGE["squares"], cs.BOARD_LARGE["square"])
@@ -265,6 +270,7 @@ def test_a_lifted_or_sloping_sheet_is_the_cameras_height_and_the_beds_tilt_not_t
     assert np.abs(places).max() <= 0.03                                    # a true print: the corners stay put sideways
 
 
+@pytest.mark.slow
 def test_corner_heights_need_the_corners_seen_from_apart_and_can_be_left_out():
     near = [dict(x=TARGET[0] - 60.0 + dx, y=TARGET[1] + dy, z=z, holdout=(n % 5 == 4))
             for n, (z, dx, dy) in enumerate((z, dx, dy) for z in (330.0, 300.0) for dx in (-12.0, 0.0, 12.0) for dy in (-12.0, 0.0, 12.0))]
@@ -280,6 +286,7 @@ def test_corner_heights_need_the_corners_seen_from_apart_and_can_be_left_out():
     json.dumps(rep)
 
 
+@pytest.mark.slow
 def test_the_report_gives_every_height_and_warns_about_what_was_not_covered():
     obs = photos(noise=0.2)
     _, _, rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER)
@@ -300,6 +307,7 @@ def test_the_report_gives_every_height_and_warns_about_what_was_not_covered():
     assert "is the board lying flat" in " ".join(steep_rep["warnings"])
 
 
+@pytest.mark.slow
 def test_the_report_and_the_model_survive_json():
     fit, pose, rep = cs.solve_board(photos(), guess(), board="large", paper_h=PAPER, refine=True)
     json.dumps(rep)
@@ -308,6 +316,7 @@ def test_the_report_and_the_model_survive_json():
 
 
 # -- the bed's slope travels with the camera fitted against it --------------------------------
+@pytest.mark.slow
 def test_the_fit_leaves_its_slope_in_the_model_and_drops_one_it_did_not_fit():
     obs = photos()
     fit, pose, rep = cs.solve_board(obs, guess(), board="large", paper_h=PAPER)
@@ -413,6 +422,7 @@ def test_both_boards_are_known_by_name():
 
 
 # -- the board's thickness, checked against the camera in use ----------------------------------
+@pytest.mark.slow
 def test_a_board_thicker_than_stated_shows_as_its_true_thickness_against_the_camera_in_use():
     for thick in (0.1, 1.3, 3.0):
         fit, _, _ = cs.solve_board(photos(paper=thick), guess(), board="large", paper_h=0.1)
@@ -536,6 +546,7 @@ def test_two_sheets_laid_by_hand_are_each_measured_on_their_own():
     json.dumps(rep)
 
 
+@pytest.mark.slow
 def test_the_camera_does_not_change_with_where_the_second_sheet_lies():
     fits = []
     for gap, turn, along in ((3.0, 0.7, 0.0), (14.0, -1.6, 6.0), (0.5, 0.0, -4.0)):
@@ -566,6 +577,7 @@ def test_a_photo_with_a_few_corners_of_one_sheet_gives_what_it_has_and_a_sheet_m
         cs.solve_board([o for o in obs if 1 not in o["sheet"]], guess(), board="split", paper_h=PAPER)
 
 
+@pytest.mark.slow
 def test_a_sheet_that_is_not_down_is_reported_and_leaves_the_camera_alone():
     # card with something under it: sheet B 0.3 mm up. Its plane is its own, so the bed and the camera stay
     fit, pose, rep = cs.solve_board(split_photos(lift=(0.0, 0.3)), guess(), board="split", paper_h=PAPER)
@@ -590,6 +602,7 @@ def test_a_sheet_that_is_not_down_is_reported_and_leaves_the_camera_alone():
     assert "stands up to 0.50 mm above it" in " ".join(rep["warnings"]) and rep["holdout_max_mm"] <= 0.02
 
 
+@pytest.mark.slow
 def test_two_sheets_with_noisy_corners_and_one_of_them_up_still_give_the_camera():
     obs = split_photos(lift=(0.0, 0.3), noise=0.2)
     plain, _, plain_rep = cs.solve_board(obs, guess(), board="split", paper_h=PAPER)
@@ -615,6 +628,7 @@ def test_two_sheets_with_noisy_corners_and_one_of_them_up_still_give_the_camera(
     assert e_at_target(fit) == pytest.approx(TRUE["e"], abs=0.15) and rep["holdout_rms_mm"] <= 0.1
 
 
+@pytest.mark.slow
 def test_a_single_board_solves_to_the_same_numbers_as_before_there_were_sheets():
     # f, aspect, cx, cy, k1, e, the board's size, the bed's slope, the fit: as the solver gave them before
     was = (821.1989130337491, 0.9370996042609185, 522.5534335039998, 631.8917010818785, -0.023029644808282203,
