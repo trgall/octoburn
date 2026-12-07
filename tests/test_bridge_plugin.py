@@ -108,3 +108,86 @@ def test_a_failed_head_photo_still_lets_lightburn_back_in(module, tmp_path):
         p._api_head_photo({})
     assert p._grbl.locked is None
     assert p._grbl.machine_z == pytest.approx(rig.machine.z)          # read again where it stopped
+
+
+# -- OctoPrint shuts down or restarts (E01) ------------------------------------------------------
+
+def test_shutting_octoprint_down_stops_a_bridge_burn_and_turns_the_beam_off(module, tmp_path):
+    # The starvation guard and the link guard die with the process, and the firmware leaves the PWM
+    # at the last block's power: without a stop here the beam would sit on one spot.
+    from lhp_pkg import grbl_bridge
+    p, rig, printer = flat_bridge(module, tmp_path, armed=True)
+    assert send(p, "G90", "M4", "G0 X10 Y10", "G1 X60 S200 F600") == ["ok"] * 4
+    assert any(c.startswith("G1") and words(c).get("S", 0) > 0 for c in printer.lines())   # burning
+    session = grbl_bridge.GrblSession(p._grbl, lambda text: None)
+    assert session.handle("G1 X160 S200") == "ok"              # more of the job, not yet sent
+    assert p._grbl.queue
+    mark = len(printer.log)
+    p.on_shutdown()
+    after = printer.log[mark:]                                 # all of it before on_shutdown returned
+    assert ("M410", True) in [(c, force) for c, tags, force in after]     # ahead of OctoPrint's queue
+    assert "M5" in [c for c, tags, force in after]
+    assert not p._grbl.queue and not p._grbl.inflight          # the rest of the job is dropped...
+    assert not any(c.startswith("G1") or c.startswith("G0") for c, tags, force in after)
+    assert "error:" in send(p, "G1 X80 S200")[0]               # ...and what LightBurn sends next refused
+    assert not any(c.startswith("G1") for c in printer.lines(mark))
+    assert not p._grbl.context.laser_armed()[0]
+    assert p._grbl_stop.is_set()                               # the listener is closed as before
+
+
+def test_shutting_octoprint_down_switches_the_hand_pointer_off(module, tmp_path):
+    rig = Rig()
+    p = make_plugin(module, rig, tmp_path)
+    rig.machine.security, rig.machine.roll = 0, 0
+    assert p._api_pointer(dict(on=True))["pointer"] == "spot"
+    assert rig.machine.sent[-1] == "M3 S10"                    # the beam is on, held by a timer
+    timer = p._pointer_timer
+    mark = len(rig.machine.sent)
+    p.on_shutdown()
+    assert "M5" in rig.machine.sent[mark:] and "M3 S10" not in rig.machine.sent[mark:]
+    assert timer.finished.is_set() and p._pointer_timer is None
+
+
+def test_a_shutdown_with_no_mode_and_no_pointer_sends_nothing(module, tmp_path):
+    from lhp_pkg import grbl_bridge
+    rig = Rig()
+    p = make_plugin(module, rig, tmp_path)
+    printer = p._printer = Hooked(p)
+    p._grbl = grbl_bridge.Bridge(module._OctoSender(p))
+    p.on_shutdown()
+    assert printer.log == [] and rig.machine.sent == []        # no M410 into somebody else's print
+
+
+def test_a_shutdown_never_raises_and_every_step_still_runs(module, tmp_path):
+    p, rig, printer = flat_bridge(module, tmp_path, armed=True)
+    send(p, "G90", "M4", "G0 X10 Y10", "G1 X60 S200 F600")
+    stopped = []
+
+    def gone(commands, tags=None, force=False, **kwargs):
+        raise RuntimeError("the serial port is gone")
+    printer.commands = gone
+    p._air_stop = lambda reason: stopped.append("air")
+    p._stop_job = lambda reason: stopped.append("job")
+    p.SHUTDOWN_FLUSH_S = 0.2
+    p.on_shutdown()                                            # no exception
+    assert stopped == ["job", "air"] and p._grbl_stop.is_set()
+
+    def broken(reason):
+        raise RuntimeError("boom")
+    p._stop_job = broken
+    p._grbl_stop.clear()
+    p.on_shutdown()
+    assert p._grbl_stop.is_set()
+
+
+def test_a_shutdown_does_not_wait_long_for_a_printer_that_does_not_answer(module, tmp_path):
+    import time
+    p, rig, printer = flat_bridge(module, tmp_path, armed=True)
+    send(p, "G90", "G0 X10 Y10")
+    p._bridge.run = lambda commands, timeout=60.0: time.sleep(30.0)   # a routine holds the port
+    p.SHUTDOWN_FLUSH_S = 0.2
+    mark = len(printer.log)
+    started = time.time()
+    p.on_shutdown()
+    assert time.time() - started < 3.0
+    assert "M410" in printer.lines(mark) and "M5" in printer.lines(mark)

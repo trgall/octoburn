@@ -419,7 +419,8 @@ Prove it before trusting it. For the 10W, swap the probe back, go to the light p
 dx, dy and lower: the pin should land on the dot. The 2W IR's beam is invisible and its number
 trusts Snapmaker's crosshair calibration, so burn a small + at H1 + (dx, dy) on tape over the dot
 and check that it is centred. The 1064 nm beam needs 100%, 300 mm/min on masking tape; 30% leaves
-nothing. The pointer goes off by itself after `pointer_minutes`, and on a disconnect.
+nothing. The pointer goes off by itself after `pointer_minutes`, on a disconnect, and when
+OctoPrint shuts down or restarts.
 
 The plugin also records machine Z (from the M114 step counter) at both touches. If the work
 origin changed between the probe touch and the laser focus, the two disagree and the tab warns
@@ -752,7 +753,13 @@ latches Alarm, which stops, sends M5 and refuses until LightBurn's Stop. The arm
 job's first burn and held for that job. Stop (0x18) or a disconnect drops the queue, OctoPrint's
 sending hook drops older lines still queued, then M410 and M5. Pause stops feeding and sends M5,
 because the firmware leaves the PWM on when its queue runs dry. If LightBurn goes quiet after a
-burn the bridge sends M5 itself.
+burn the bridge sends M5 itself. When OctoPrint shuts down or restarts with a mode set, the
+bridge does the same as for Stop (queue dropped, M410, M5), refuses whatever LightBurn still
+sends, and waits up to 4 s for the printer to take those lines before OctoPrint goes on closing.
+That covers a normal stop or restart of OctoPrint only: if its process is killed, crashes or
+loses power in the middle of a burn, nothing is left to send M5, and the firmware finishes the
+moves it holds and leaves the beam at the last power. Stay with the machine, and do not restart
+OctoPrint during a burn.
 
 Proven 2026-11-17 on the A350, laser off: Frame traced the outline at focus height, and the 40 mm
 fill ran at S0 in 11:14 against LightBurn's 11:19 estimate, so the stream keeps up. LightBurn

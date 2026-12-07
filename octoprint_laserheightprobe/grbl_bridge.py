@@ -600,14 +600,16 @@ class Bridge(object):
         self.emitter.laser_off()                               # the preamble's M5: a burn after it re-arms (M3 S0)
         return self.emitter.preamble()
 
-    def fault(self, message):
+    def fault(self, message, resync=True):
         """Stop and hold an alarm from outside the stream (the link guard): LightBurn's next line
-        gets an error and its job ends; a reset (LightBurn's Stop, or disarming in OctoPrint) clears it."""
+        gets an error and its job ends; a reset (LightBurn's Stop, or disarming in OctoPrint) clears it.
+        resync=False: nothing will follow (OctoPrint is shutting down), so the position is not read."""
         with self.cond:
             self._pointer_off_locked()
             self._alarm(message)
             self.cond.notify_all()
-        self._resync()
+        if resync:
+            self._resync()
 
     def disarmed(self, message, wait=True):
         """The laser was disarmed in OctoPrint, or the door opened (wait=False: the caller is the serial

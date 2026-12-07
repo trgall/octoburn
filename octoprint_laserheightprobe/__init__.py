@@ -473,11 +473,65 @@ class LaserHeightProbePlugin(
         self._link_start()
         self._logger.info("laser height probe ready")
 
+    SHUTDOWN_FLUSH_S = 4.0                    # how long a shutdown waits for the printer to take the beam-off lines
+
     def on_shutdown(self):
+        """OctoPrint is stopping or restarting. The guards that turn the beam off (the bridge's
+        starvation guard, the link guard, the pointer's timer) die with the process, and the
+        firmware leaves the PWM at the last block's power, so the beam is switched off here,
+        first, and the printer is given a moment to take the lines. Never raises: every step
+        runs whatever the one before it did. A hard kill, a crash or a power cut of the OctoPrint
+        host cannot be covered from here."""
         self._frame_watching = False
-        self._stop_job("OctoPrint is shutting down")
-        self._bridge_stop()
-        self._air_stop("OctoPrint is shutting down")
+        sent = self._shutdown_step("the beam", self._shutdown_beam_off)
+        self._shutdown_step("the probe job", lambda: self._stop_job("OctoPrint is shutting down"))
+        if sent:
+            self._shutdown_step("waiting for the printer", self._shutdown_flush)
+        self._shutdown_step("the LightBurn bridge", self._bridge_stop)
+        self._shutdown_step("the air purifier", lambda: self._air_stop("OctoPrint is shutting down"))
+
+    def _shutdown_step(self, what, step):
+        try:
+            return step()
+        except Exception:                                    # noqa: BLE001 - a shutdown never raises
+            self._logger.exception("shutting down: %s", what)
+            return None
+
+    def _shutdown_beam_off(self):
+        """Bridge job or jog: queue dropped, M410, M5, and an alarm so that nothing LightBurn still
+        sends is accepted. Hand pointer: M5 (and the crosshair off). True if anything was sent."""
+        sent = False
+        bridge = self._grbl
+        if bridge is not None and bridge.context is not None:
+            sent = True
+            try:
+                bridge.context.laser_until = None
+                bridge.fault("OctoPrint is shutting down: stopped, laser off", resync=False)
+                self._logger.info("shutting down: LightBurn bridge stopped (M410, M5)")
+            except Exception:                                # noqa: BLE001
+                self._logger.exception("shutting down: the LightBurn bridge")
+        if getattr(self, "_pointer_kind", None) or getattr(self, "_pointer_timer", None) is not None:
+            sent = True
+            try:
+                self._pointer_light(False)
+                self._logger.info("shutting down: pointer off (M5)")
+            except Exception:                                # noqa: BLE001
+                self._logger.exception("shutting down: the pointer")
+        return sent
+
+    def _shutdown_flush(self):
+        """Wait (bounded) until the printer has run what was just sent: OctoPrint's send queue is
+        emptied by a thread that ends with the process."""
+        def flush():
+            try:
+                self._bridge.run([], self.SHUTDOWN_FLUSH_S)
+            except Exception as exception:                   # noqa: BLE001
+                self._logger.warning("shutting down: the printer did not confirm the beam-off lines (%s)", exception)
+        if self._bridge is None:
+            return
+        waiter = threading.Thread(target=flush, name="laserheightprobe-shutdown", daemon=True)
+        waiter.start()
+        waiter.join(self.SHUTDOWN_FLUSH_S + 0.5)             # the bridge's own lock may be held by a routine
 
     def on_event(self, event, payload):
         if event in (getattr(Events, "CONNECTED", "Connected"), getattr(Events, "DISCONNECTED", "Disconnected"),
