@@ -889,9 +889,15 @@ and whether a new one is waiting. The new one is shown as a short table (camera 
 measured size, bed slope, camera to laser) with a verdict for each row and one for the whole;
 good is 0.3 mm or less for the held-back photos and for the crosses, and the full numbers are
 under **Details**. If the verdict is good, **Use this calibration**; **Discard this attempt**
-throws the new one away. Nothing changes until **Use this calibration**. The same steps are API
-commands: `closeup_calib_capture` with `clear: true`, `closeup_calib_solve`, `closeup_calib_tie`,
-`closeup_calib_accept`, `closeup_calib_discard`.
+throws the new one away. Nothing changes until **Use this calibration**, which asks first, says
+what it replaces, and keeps the calibration it replaces (the last five, as
+`camera_model.replaced-<date>-<time>.json` beside `camera_model.json` in the plugin's data
+folder). **Go back to the previous calibration** puts the newest kept one back in use and keeps
+the one it replaces, so pressing it twice ends where it started. A calibration that is not lined
+up with the laser, or whose numbers no camera could have (a focal length or lens centre far
+outside the photo, or not a number), is refused. The same steps are API commands:
+`closeup_calib_capture` with `clear: true`, `closeup_calib_solve`, `closeup_calib_tie`,
+`closeup_calib_accept`, `closeup_calib_discard`, `closeup_calib_restore`.
 The photos keep which board they are of and the thickness you gave for it: **Solve the lens**
 uses those, also after the page is reloaded, unless you change the thickness or a box first.
 

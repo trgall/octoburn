@@ -761,7 +761,10 @@
         <li>For the red dot: draw a box on flat paper on the Camera tab with nothing tall to its right (the dot's light comes in from
           the right), tick the box above, then
           <button class="btn btn-small" data-bind="click: dotCalibrate, enable: canProbe() && printerReady() && !running() && closeupBox() && closeupCalibClear() && !dotBusy()">Calibrate the red dot there (about 3 min)</button></li>
-        <li><button class="btn btn-small btn-primary" data-bind="click: closeupCalibAccept, enable: canProbe() && !running() && closeupCalibReady()">Use this calibration</button></li>
+        <li><button class="btn btn-small btn-primary" data-bind="click: closeupCalibAccept, enable: canProbe() && !running() && closeupCalibReady()">Use this calibration</button>
+          It asks first, and keeps the calibration it replaces (the last five are kept).
+          <div><button class="btn btn-small" data-bind="click: closeupCalibRestore, enable: canProbe() && !running() && closeupCalibInfo().previous">Go back to the previous calibration</button>
+            <span class="muted lhp-small" data-bind="text: closeupCalibPreviousText"></span></div></li>
       </ol>
       <p data-bind="text: closeupCalibMessage, visible: closeupCalibMessage"></p>
     </details>

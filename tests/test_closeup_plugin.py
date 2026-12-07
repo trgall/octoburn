@@ -286,7 +286,7 @@ def test_calibrating_through_the_plugin_recovers_the_camera(module, tmp_path, mo
     with pytest.raises(ValueError, match="session"):
         p._api_closeup_calib_solve(dict(session="../../x"))
     assert rep["holdout_rms_mm"] <= 0.05 and abs(solved["model"]["f"] - truth.f) / truth.f < 0.005
-    with pytest.raises(ValueError, match="both"):
+    with pytest.raises(ValueError, match="not lined up with the laser yet"):
         p._api_closeup_calib_accept({})
     raster, rgeom = cross_scene()
     crosses = SceneScreen(rig.machine, truth, raster, rgeom)

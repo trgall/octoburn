@@ -1512,8 +1512,32 @@ $(function () {
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));
         };
+        // One calibration in plain words, for the questions below: what it covers and where it puts the camera.
+        function calibWhat(z_range, t) {
+            var covers = calibHeights(z_range);
+            return (covers ? covers + ", " : "") + "camera " +
+                (t || []).map(function (v) { return v.toFixed(2); }).join(", ") + " mm (X, Y) from the laser beam";
+        }
+        self.closeupCalibPreviousText = ko.pureComputed(function () {
+            var p = self.closeupCalibInfo().previous;
+            if (!p) return "No earlier calibration is kept.";
+            return "Kept: the calibration made on " + calibDay(p.created) + ", replaced " +
+                new Date(p.replaced * 1000).toLocaleString() + " (" + calibWhat(p.z_range, p.t) + ").";
+        });
         self.closeupCalibAccept = function () {
-            var board = (self.closeupCalibInfo().candidate || {}).board || {}, ask = {};
+            var c = self.closeupCalibInfo().candidate || {}, board = c.board || {}, ask = {};
+            var m = (self.closeupInfo() || {}).model;
+            // says what is replaced, and that it can be brought back: this changes where every
+            // close-up, red-dot reading and sheet marker is placed
+            var text = "Use the new calibration?\n\nNew: " + calibWhat(c.z_range, c.t) + ".\n" +
+                (m ? "It replaces the one in use since " + calibDay(m.since || m.created) + ": " + calibWhat(m.z_range, m.t) +
+                     ".\nThe one in use now is kept: \"Go back to the previous calibration\" brings it back."
+                   : "There is no calibration in use yet.");
+            if (c.summary && c.summary.tone !== "good") text += "\n\nNote: " + c.summary.verdict;
+            if (c.crosses_older) text += "\n\nNote: the crosses were photographed before the board. If the camera or the " +
+                "laser module was moved in between, the camera is lined up with the laser as it was then, and burns " +
+                "would land with the old offset: cancel and photograph fresh crosses.";
+            if (!window.confirm(text)) return;
             if (board.thickness_refused) {
                 // far from the stated thickness: only a camera moved on the head explains it
                 if (!window.confirm("The board looks about " + board.apparent_thickness.toFixed(1) + " mm thick against the " +
@@ -1521,8 +1545,21 @@ $(function () {
                                     "cancel, correct it and solve again. Use this calibration anyway (the camera was moved on the head)?")) return;
                 ask.thickness_ok = true;
             }
-            command("closeup_calib_accept", ask).done(function () {
-                self.closeupCalibMessage("The new calibration is in use.");
+            command("closeup_calib_accept", ask).done(function (out) {
+                self.closeupCalibMessage("The new calibration is in use." + (out.kept ? " The one before is kept: " +
+                    "\"Go back to the previous calibration\" brings it back." : ""));
+                self.refresh();
+            }).fail(fail(self.closeupCalibMessage));
+        };
+        self.closeupCalibRestore = function () {
+            var p = self.closeupCalibInfo().previous, m = (self.closeupInfo() || {}).model;
+            if (!p) return;
+            if (!window.confirm("Go back to the previous calibration?\n\nIt was made on " + calibDay(p.created) + ": " +
+                                calibWhat(p.z_range, p.t) + ".\n" +
+                                (m ? "It replaces the one in use now (" + calibWhat(m.z_range, m.t) + "), which is kept: " +
+                                     "pressing this button again brings that one back." : ""))) return;
+            command("closeup_calib_restore", {}).done(function () {
+                self.closeupCalibMessage("The previous calibration is in use again.");
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));
         };

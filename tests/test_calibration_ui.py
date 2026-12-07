@@ -5,7 +5,7 @@ of its own: test_js.py and test_templates.py say why the guards are what they ar
 import re
 
 from test_js import _function, _source
-from test_templates import _template
+from test_templates import _tags, _template
 
 
 def _card(marker):
@@ -52,3 +52,20 @@ def test_the_title_line_names_the_calibration_in_use_and_a_waiting_one():
     assert "In use since" in state and "Not calibrated yet" in state and "not in use yet" in state
     assert "summary" in _function(source, "closeupCalibSummary")       # the words come from the server
     assert "window.confirm" in _function(source, "closeupCalibDiscard")
+
+
+# -- Use this calibration (2026-12-07) -----------------------------------------------------------
+# One click replaced the calibration in use: no question, and no way back.
+def test_use_this_calibration_asks_first_and_says_what_it_replaces():
+    accept = _function(_source(), "closeupCalibAccept")
+    assert accept.index("window.confirm(text)") < accept.index('command("closeup_calib_accept"')
+    assert "It replaces the one in use since" in accept and "Go back to the previous calibration" in accept
+    assert "c.crosses_older" in accept and "old offset" in accept      # lined up with the laser as it was before
+
+
+def test_going_back_to_the_previous_calibration_is_a_button_that_asks_first():
+    restore = _function(_source(), "closeupCalibRestore")
+    assert restore.index("window.confirm") < restore.index('command("closeup_calib_restore"')
+    buttons = dict((text, bind) for bind, text in _tags(_card("laserheightprobe-calib")))
+    assert "click: closeupCalibRestore" in buttons["Go back to the previous calibration"]
+    assert "closeupCalibInfo().previous" in buttons["Go back to the previous calibration"]
