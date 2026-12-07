@@ -6,8 +6,9 @@ with the head at the park Y (300) does its photo line up with the calibration.
 import json
 import os
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from helpers import Rig
 from test_bedcam import H_LB, K, DIST, cross_raster, render, true_model as bed_truth

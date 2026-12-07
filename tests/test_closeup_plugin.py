@@ -9,8 +9,9 @@ import os
 import sys
 import time
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from helpers import Rig
 from test_plugin import _fake_tornado, make_plugin, module  # noqa: F401  (module is a fixture)

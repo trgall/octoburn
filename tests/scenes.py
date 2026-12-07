@@ -1,6 +1,8 @@
 """Synthetic photo sets for the photogrammetry tests: a speckled surface of known shape,
 photographed through a known small camera with compositor.render_photo."""
-import numpy as np
+import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from lhp_pkg import camera_model as cm
 from lhp_pkg import compositor as co

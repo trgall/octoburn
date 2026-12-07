@@ -6,8 +6,9 @@ with four ArUco markers at known LightBurn corners (test_closeup_plugin's rig an
 import json
 import os
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from test_closeup_plugin import O, SceneScreen, _Sender, ready, true_model, wait
 from test_plugin import _fake_tornado, module  # noqa: F401  (module is a fixture)

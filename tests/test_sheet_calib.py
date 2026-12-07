@@ -4,8 +4,9 @@ Synthetic with an exact answer: a speckled sheet, sloping a little and with a bl
 it, is photographed at two head heights through a known camera; the fit starts from a nominal
 camera and must come back to the known one.
 """
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 import scenes
 from lhp_pkg import camera_model as cm

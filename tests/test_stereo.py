@@ -8,8 +8,9 @@ One test runs on the real slate photos when they are on this machine.
 import json
 import os
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 import scenes
 from lhp_pkg import camera_model as cm

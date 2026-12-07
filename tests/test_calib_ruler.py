@@ -8,8 +8,9 @@ close and from high go into one fit. Without sideways moves the old fit is used,
 """
 import json
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from lhp_pkg import calib_solve as cs
 from lhp_pkg import camera_model as cm

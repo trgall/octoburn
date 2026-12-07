@@ -6,8 +6,9 @@ camera centre is C = (Hx + tx, Hy + ty, Z + e - d_bed); it only translates with 
 orientation R). Photos are 1024 x 1280, image right = +X, image up = +Y (the back of the bed).
 Measured 2026-11-20: px/mm = 814 / (Z + 5), so f is about 814 and e about 5.
 """
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from lhp_pkg import camera_model as cm
 

@@ -4,8 +4,9 @@ Synthetic end to end: a dot pattern on the bed is photographed through a realist
 (offset principal point, small tilt, barrel distortion, the camera 57 mm beside the beam), each
 photo goes through JPEG, and the composite must put every dot where it is on the bed.
 """
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from lhp_pkg import camera_model as cm
 from lhp_pkg import closeup_plan as cp
