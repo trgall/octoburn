@@ -1831,7 +1831,8 @@ $(function () {
                 return;
             }
             if (data.type === "refused") {
-                new PNotify({title: "Laser fitted", text: data.message, type: "error", hide: false});
+                // the door opening, or a heater command refused: the server says which
+                new PNotify({title: data.title || "OctoBurn", text: data.message, type: "error", hide: false});
                 self.append(stamp(data.message));
                 self.refreshStatus();                              // the door opening disarms
                 return;

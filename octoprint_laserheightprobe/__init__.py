@@ -1851,7 +1851,8 @@ class LaserHeightProbePlugin(
                 self._log_line("Enclosure door opened: %s." % (
                     "the job in progress was ended in an alarm, beam off" if ended else "laser disarmed"))
                 self._plugin_manager.send_plugin_message(self._identifier, dict(
-                    type="refused", message="The enclosure door opened: %s. Shut it and arm again." % (
+                    type="refused", title="Enclosure door opened",
+                    message="The enclosure door opened: %s. Shut it and arm again." % (
                         "the job was stopped and the laser is disarmed" if ended else "the laser is disarmed")))
 
     def _door_check(self):
@@ -3655,7 +3656,8 @@ class LaserHeightProbePlugin(
                "cycle first" % (self._detected.get("module") or "laser", self._detected.get("toolhead"),
                                 cmd.strip(), ", and cancelled the print" if printing else ""))
         self._log_line("Laser fitted: " + why + ".")
-        self._plugin_manager.send_plugin_message(self._identifier, dict(type="refused", message=why))
+        self._plugin_manager.send_plugin_message(self._identifier, dict(
+            type="refused", title="Heating refused: a laser is fitted", message=why))
         if printing:
             threading.Thread(target=self._printer.cancel_print, name="laserheightprobe-cancel",
                              daemon=True).start()
@@ -3665,7 +3667,8 @@ class LaserHeightProbePlugin(
         printing = self._printer.is_printing() or self._printer.is_paused()
         why = "refused \"%s\"%s: %s" % (cmd.strip(), " and cancelled the print" if printing else "", why)
         self._log_line("3D print head: " + why + ".")
-        self._plugin_manager.send_plugin_message(self._identifier, dict(type="refused", message=why))
+        self._plugin_manager.send_plugin_message(self._identifier, dict(
+            type="refused", title="Heating refused: ThermalRunaway is off", message=why))
         if printing:
             threading.Thread(target=self._printer.cancel_print, name="laserheightprobe-cancel",
                              daemon=True).start()

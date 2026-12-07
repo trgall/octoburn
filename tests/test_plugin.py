@@ -2211,3 +2211,24 @@ def test_the_door_opening_mid_job_shows_in_the_status_as_an_alarm_with_the_door_
     assert "the enclosure door opened in the middle of the job" in status["bridge"]["alarm"]
     p._api_bridge_mode(dict(mode="flat"))                     # setting the mode again clears it
     assert p._status_light()["bridge"]["alarm"] is None
+
+
+def test_the_door_and_heater_refusals_pop_up_under_titles_that_say_what_happened(module, tmp_path):
+    p, sender, session, written, stream = flat_bridge(module, tmp_path)
+    p._door = (0.0, "closed")
+    p.gcode_received(None, "laser limit: 10")                 # the door opens while armed
+    door = [m for m in p._plugin_manager.sent if m.get("type") == "refused"]
+    assert len(door) == 1 and door[0]["title"] == "Enclosure door opened" and "door opened" in door[0]["message"]
+    p._plugin_manager.sent[:] = []
+    p._api_detect({})
+    assert p.gcode_queuing(None, "queuing", "M104 S210", None, "M104") == (None,)
+    heat = [m for m in p._plugin_manager.sent if m.get("type") == "refused"]
+    assert len(heat) == 1 and heat[0]["title"] == "Heating refused: a laser is fitted"
+    p._plugin_manager.sent[:] = []
+    p._printer.machine.toolhead = "3DP"
+    p._api_detect({})
+    p._thermal_state = lambda: "disabled"
+    assert p.gcode_queuing(None, "queuing", "M104 S210", None, "M104") == (None,)
+    heat = [m for m in p._plugin_manager.sent if m.get("type") == "refused"]
+    assert len(heat) == 1 and heat[0]["title"] == "Heating refused: ThermalRunaway is off"
+    assert all(m["title"] != "Laser fitted" for m in door + heat)

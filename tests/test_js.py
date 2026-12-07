@@ -133,6 +133,12 @@ def test_the_status_is_read_again_when_the_server_reports_a_door_or_a_detection(
         assert "self.refreshStatus()" in block[:block.index("return;")], kind
 
 
+def test_refusals_pop_up_under_the_title_the_server_sends():
+    source = _source()
+    assert 'title: "Laser fitted"' not in source
+    assert 'title: data.title || "OctoBurn"' in _function(source, "onDataUpdaterPluginMessage")
+
+
 def test_the_bridges_alarm_is_read_from_the_status():
     source = _source()
     alarm = _function(source, "uiAlarm")
