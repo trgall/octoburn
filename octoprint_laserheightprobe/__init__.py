@@ -1206,7 +1206,11 @@ class LaserHeightProbePlugin(
             add("platform", "info", "Something %g mm tall is set as fitted on the bed: focus and clearances are "
                                     "measured from its top." % platform)
         if b is None:
-            add("bridge", "bad", "The LightBurn bridge is off in the settings.")
+            if self._settings.get_boolean(["bridge_enabled"]):
+                add("bridge", "bad", "The LightBurn bridge is switched on in the settings but starts only when "
+                                     "OctoPrint restarts: restart OctoPrint.")
+            else:
+                add("bridge", "bad", "The LightBurn bridge is off in the settings.")
             return checks
         add("lightburn", "ok" if self._grbl_client else "warn",
             "LightBurn is connected." if self._grbl_client else "LightBurn is not connected.")
@@ -3133,7 +3137,10 @@ class LaserHeightProbePlugin(
         """Whether there is a close-up image to show: the tab asks before it requests the preview."""
         if self._closeup_preview is not None or self._closeup_jpeg is not None:
             return True
-        return os.path.exists(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, CLOSEUP_FILE))
+        # polled every few seconds: look on disk once, then rely on the copies kept in memory
+        if getattr(self, "_closeup_on_disk", None) is None:
+            self._closeup_on_disk = os.path.exists(os.path.join(self.get_plugin_data_folder(), CLOSEUP_DIR, CLOSEUP_FILE))
+        return self._closeup_on_disk
 
     def _closeup_status(self):
         if self._closeup_last is None and not self._closeup_disk_read:
@@ -3564,6 +3571,7 @@ class LaserHeightProbePlugin(
         small = cvio.shrink_to(canvas, PREVIEW_WIDTH)
         self._closeup_preview = cvio.encode(small, 85)
         self._write_bytes(os.path.join(CLOSEUP_DIR, CLOSEUP_FILE), jpeg)
+        self._closeup_on_disk = True
         self._closeup_last = dict(time=time.time(), tiles=len(decoded), height=h, seam_mm=qa.get("seam_mm"),
                                   photos_time=self._closeup_photos_time if decoded else None,
                                   overview_time=(pose or {}).get("time"),
@@ -5350,7 +5358,7 @@ class LaserHeightProbePlugin(
             closeup=part("closeup", self._closeup_status),
             burns=part("burns", self._burns_status),
         )
-        printing = self._bed_status()
+        printing = part("printing", self._bed_status)
         # last: it reads what the parts above found (and keeps it for the polled status' setup_left)
         parts["setup"] = part("setup", lambda: self._setup_status(parts, printing))
         return dict(
