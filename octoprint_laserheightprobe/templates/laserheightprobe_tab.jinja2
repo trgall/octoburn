@@ -60,6 +60,10 @@
   <div class="alert alert-error lhp-alert" role="alert" data-bind="visible: error">
     <i class="fas fa-times-circle"></i> <span data-bind="text: error"></span>
   </div>
+  <div class="alert alert-error lhp-alert" role="alert" data-bind="visible: damagedText">
+    <i class="fas fa-exclamation-triangle"></i> <strong>Something stored could not be read or saved:</strong>
+    <span data-bind="text: damagedText"></span>
+  </div>
   <div class="alert alert-error lhp-alert" role="alert" data-bind="visible: settingsError">
     <i class="fas fa-cog"></i> <strong>The settings are not safe to use:</strong> <span data-bind="text: settingsError"></span>
   </div>
@@ -94,7 +98,7 @@
     <strong>The probe is connected.</strong> Never fire with the probe in the bay: park the laser beam-down on something that
     cannot burn. The laser refuses to fire unless it is seated on the head.
   </div>
-  <!-- ko if: isLaser -->
+  <!-- ko if: uiTabs().length -->
   <ul class="nav nav-pills lhp-nav" role="tablist" aria-label="OctoBurn pages" data-bind="foreach: uiTabs">
     <li role="presentation" data-bind="css: {active: $parent.uiActive() === id}">
       <a href="#" role="tab" data-bind="click: function () { $parent.uiSelect(id); }, attr: {'aria-selected': $parent.uiActive() === id ? 'true' : 'false'}"><i data-bind="css: icon"></i> <span data-bind="text: label"></span></a>
@@ -989,6 +993,134 @@
       <p class="muted lhp-small" data-bind="text: bedGuardTitle, visible: bedGuardTitle() && !bedHeld()"></p>
       <p class="muted lhp-small" data-bind="text: bedGuardMessage, visible: bedGuardMessage() && !bedHeld()"></p>
     </div>
+
+    <!-- filament card (filament.py): begin -->
+    <div class="lhp-card lhp-fil" data-bind="css: {'lhp-card-danger': filHeld}">
+      <h5><i class="fas fa-grip-lines-vertical"></i> Filament <span class="lhp-auto-note" data-bind="text: filMonitorText"></span></h5>
+      <p class="lhp-lead">
+        <strong data-bind="text: filSensorText, css: {'text-error': filSensorBad}"></strong>
+        <span class="muted lhp-small" data-bind="text: filSensorDetail"></span>
+      </p>
+      <p class="text-warning lhp-small" data-bind="text: filHeadText, visible: filHeadText"></p>
+
+      <!-- a print waits here -->
+      <div class="lhp-preview lhp-fil-hold" data-bind="visible: filHeld">
+        <strong data-bind="text: filHoldTitle"></strong>
+        <div data-bind="text: filHoldText"></div>
+        <div data-bind="text: filNozzleText"></div>
+      </div>
+
+      <div class="lhp-fil-row">
+        <button class="btn" data-bind="click: filChange, enable: filCan('change')"><i class="fas fa-pause"></i> Change filament</button>
+        <span class="muted lhp-small" data-bind="text: filChangeHelp"></span>
+        <span class="text-warning lhp-small" data-bind="text: filWhy('change'), visible: filWhy('change')"></span>
+      </div>
+      <div class="lhp-fil-row">
+        <button class="btn" data-bind="click: filUnload, enable: filCan('unload')"><i class="fas fa-arrow-up"></i> Unload</button>
+        <span class="muted lhp-small" data-bind="text: filUnloadHelp"></span>
+        <span class="text-warning lhp-small" data-bind="text: filWhy('unload'), visible: filWhy('unload')"></span>
+      </div>
+      <div class="lhp-fil-row">
+        <button class="btn" data-bind="click: filLoad, enable: filCan('load')"><i class="fas fa-arrow-down"></i> Load</button>
+        <span class="muted lhp-small" data-bind="text: filLoadHelp"></span>
+        <span class="text-warning lhp-small" data-bind="text: filWhy('load'), visible: filWhy('load')"></span>
+      </div>
+      <div class="lhp-fil-row">
+        <button class="btn" data-bind="click: filPurge, enable: filCan('purge')"><i class="fas fa-tint"></i> Purge</button>
+        <span class="muted lhp-small" data-bind="text: filPurgeHelp"></span>
+        <span class="text-warning lhp-small" data-bind="text: filWhy('purge'), visible: filWhy('purge')"></span>
+      </div>
+      <div class="lhp-fil-row">
+        <button class="btn btn-primary" data-bind="click: filResume, enable: filCan('resume')"><i class="fas fa-play"></i> Resume</button>
+        <span class="muted lhp-small" data-bind="text: filResumeHelp"></span>
+        <span class="text-warning lhp-small" data-bind="text: filWhy('resume'), visible: filWhy('resume')"></span>
+      </div>
+      <div class="lhp-fil-options" data-bind="visible: filHeld">
+        <label class="checkbox lhp-small"><input type="checkbox" data-bind="checked: filOverrideEmpty">
+          Resume although the sensor reads empty (filament is loaded and the sensor is wrong). The monitor then stays quiet until the sensor has read "loaded" again.</label>
+        <label class="checkbox lhp-small"><input type="checkbox" data-bind="checked: filMovedOk">
+          The head was moved by hand during the pause (jogged, not homed): go up to the parked height first, then across and down.</label>
+      </div>
+      <p class="lhp-msg text-error" role="status" aria-live="polite" data-bind="text: filNote, visible: filNote"></p>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: filServerNote, visible: filServerNote"></p>
+      <p class="muted lhp-small">
+        While the print waits you can also change the filament at the touchscreen (its own Load and Unload; not yet tried on a machine).
+        Press Resume here afterwards: it puts the extruder value back and checks where the head is.
+        Do not home or jog from the touchscreen during the pause.
+      </p>
+
+      <!-- the monitor, and what has to be measured before it is switched on -->
+      <h5><i class="fas fa-eye"></i> Run-out monitor</h5>
+      <p class="muted lhp-small">
+        The printer pauses on a run-out only for jobs started at its touchscreen. For a print streamed from OctoPrint it does
+        nothing: the nozzle prints air. With the monitor on, OctoBurn reads the print head's filament sensor during a print and,
+        when the filament ends, pauses the print, retracts, lifts and parks the head, and waits for you.
+        It is off until you switch it on, because three things about your machine have to be measured first, with the print head fitted:
+      </p>
+      <ul class="lhp-checks lhp-fil-checks">
+        <li data-bind="css: filCheckCss('polarity')">
+          <i data-bind="css: filCheckIcon('polarity')"></i>
+          <span><strong>Which word means "empty".</strong> <span data-bind="text: filPolarityText"></span></span>
+          <button class="btn btn-small" data-bind="click: filLearn, enable: filCan('learn')">Filament is loaded now</button>
+        </li>
+        <li data-bind="css: filCheckCss('polls')">
+          <i data-bind="css: filCheckIcon('polls')"></i>
+          <span><strong>What a reading costs.</strong> <span data-bind="text: filPollsText"></span></span>
+          <button class="btn btn-small" data-bind="click: filTime, enable: filCan('timing')">Time 20 readings</button>
+        </li>
+        <li data-bind="css: filCheckCss('lengths')">
+          <i data-bind="css: filCheckIcon('lengths')"></i>
+          <span><strong>How long the filament path is.</strong> <span data-bind="text: filLengthsText"></span></span>
+        </li>
+      </ul>
+      <div class="lhp-actions">
+        <button class="btn" data-bind="click: filToggle, enable: canProbe() && !filBusy() && filKnown(), css: {'btn-primary': !filMonitorOn()}">
+          <i class="fas fa-power-off"></i> <span data-bind="text: filMonitorOn() ? 'Switch the monitor off' : 'Switch the monitor on'"></span></button>
+        <button class="btn" data-bind="click: filRead, enable: filCan('timing')" title="One M119: shows the word the sensor gives right now. Pull the filament out and press again to see it change."><i class="fas fa-search"></i> Read the sensor now</button>
+      </div>
+      <p class="muted lhp-small" data-bind="text: filPollStats, visible: filPollStats"></p>
+      <p class="text-warning lhp-small" data-bind="text: filScriptsText, visible: filScriptsText"></p>
+
+      <details class="lhp-details lhp-fil-settings">
+        <summary>Settings <span class="muted">what moves, how far and how fast</span></summary>
+        <div class="lhp-fil-grid">
+          <label>Retract <input type="number" class="input-mini" min="0" max="20" step="0.5" data-bind="value: filForm.filament_retract_mm"> mm (0 to 20)
+            at <input type="number" class="input-mini" min="60" max="6000" step="60" data-bind="value: filForm.filament_retract_feed"> mm/min (60 to 6000)</label>
+          <label>Lift <input type="number" class="input-mini" min="0" max="50" step="1" data-bind="value: filForm.filament_lift_mm"> mm (0 to 50; kept 1 mm below the top of the Z travel)
+            at <input type="number" class="input-mini" min="60" max="3000" step="60" data-bind="value: filForm.filament_z_feed"> mm/min (60 to 3000)</label>
+          <label>Park at X <input type="number" class="input-mini" min="-50" max="400" step="1" data-bind="value: filForm.filament_park_x"> mm
+            Y <input type="number" class="input-mini" min="-50" max="400" step="1" data-bind="value: filForm.filament_park_y"> mm (must be inside the printer's soft limits, read with M211; jog there by hand once, door shut, to see that it is clear)
+            at <input type="number" class="input-mini" min="300" max="12000" step="100" data-bind="value: filForm.filament_travel_feed"> mm/min (300 to 12000)</label>
+          <label>Nozzle standby <input type="number" class="input-mini" min="0" max="200" step="5" data-bind="value: filForm.filament_standby_temp"> C (0 to 200; 0 = off; never above the job's own temperature)
+            after <input type="number" class="input-mini" min="0.5" max="120" step="0.5" data-bind="value: filForm.filament_standby_min"> minutes of waiting (0.5 to 120). The bed is left as it is.</label>
+          <label>Unload <input type="number" class="input-mini" min="0" max="300" step="5" data-bind="value: filForm.filament_unload_mm"> mm (0 to 300)
+            at <input type="number" class="input-mini" min="30" max="3000" step="30" data-bind="value: filForm.filament_unload_feed"> mm/min (30 to 3000)</label>
+          <label>Load <input type="number" class="input-mini" min="0" max="300" step="5" data-bind="value: filForm.filament_load_mm"> mm (0 to 300)
+            at <input type="number" class="input-mini" min="30" max="1200" step="30" data-bind="value: filForm.filament_load_feed"> mm/min (30 to 1200)</label>
+          <label class="checkbox"><input type="checkbox" data-bind="checked: filLengthsMeasured">
+            I have measured the load and unload lengths on this machine (Load and Unload stay off until this is ticked and saved)</label>
+          <label>Purge <input type="number" class="input-mini" min="1" max="50" step="1" data-bind="value: filForm.filament_purge_mm"> mm (1 to 50)
+            at <input type="number" class="input-mini" min="30" max="600" step="10" data-bind="value: filForm.filament_purge_feed"> mm/min (30 to 600)</label>
+          <label>No filament move below <input type="number" class="input-mini" min="170" max="280" step="5" data-bind="value: filForm.filament_min_temp"> C (170 to 280; the firmware itself refuses below 170)</label>
+          <label>Read the sensor every <input type="number" class="input-mini" min="1" max="60" step="1" data-bind="value: filForm.filament_poll_s"> s (1 to 60),
+            run-out after <input type="number" class="input-mini" min="1" max="10" step="1" data-bind="value: filForm.filament_confirm"> "empty" readings in a row (1 to 10)</label>
+          <label>M119 word that means "empty"
+            <select class="input-medium" data-bind="value: filForm.filament_empty_word">
+              <option value="TRIGGERED">TRIGGERED</option>
+              <option value="open">open</option>
+            </select> (set by "Filament is loaded now"; change it by hand only if you know)</label>
+          <label class="checkbox"><input type="checkbox" data-bind="checked: filForm.filament_guard_codes">
+            Never send a job's M600, M25 or M76 to the printer with the print head fitted (on this firmware they are meant for
+            touchscreen jobs): M600 starts a filament change here, M25 pauses in OctoPrint, M76 is dropped</label>
+        </div>
+        <div class="lhp-actions">
+          <button class="btn btn-small" data-bind="click: filSave, enable: canProbe() && !filBusy() && filKnown()">Save these settings</button>
+          <span class="muted lhp-small">Saving moves nothing. Every value is checked again before it is used.</span>
+        </div>
+      </details>
+    </div>
+    <!-- filament card: end -->
+
   </div>
 
   <!-- the log drawer -->

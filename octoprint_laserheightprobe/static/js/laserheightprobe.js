@@ -8,6 +8,19 @@ $(function () {
         return (response && response.statusText) || "failed";
     }
 
+    // Pop-ups show their title and text as HTML, and both can carry text that came from the
+    // printer, a G-code file or the server (a refused line is quoted in full). Every pop-up goes
+    // through notify(), which escapes them: nothing in a message is ever markup.
+    function escapeHtml(text) {
+        return String(text === null || text === undefined ? "" : text)
+            .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+
+    function notify(title, text, type, hide) {
+        return new PNotify({title: escapeHtml(title || "OctoBurn"), text: escapeHtml(text), type: type, hide: !!hide});
+    }
+
     function stamp(text) {
         var now = new Date();
         function two(v) { return (v < 10 ? "0" : "") + v; }
@@ -36,6 +49,7 @@ $(function () {
         self.log = ko.observable("");
         self.error = ko.observable("");
         self.settingsError = ko.observable("");
+        self.damagedText = ko.observable("");       // stored files the server could not read, from the status
         self.espUrl = ko.observable("");
         self.setupConfirmed = ko.observable(false);
         self.heightsMissing = ko.observableArray([]);
@@ -496,7 +510,7 @@ $(function () {
             command("abort").fail(function (response) {
                 var text = "Stop did not get through: " + errorText(response);
                 self.error(text);
-                new PNotify({title: "OctoBurn", text: text, type: "error", hide: false});
+                notify("OctoBurn", text, "error", false);
             });
         };
 
@@ -845,6 +859,7 @@ $(function () {
         // what the buttons' guards read. refreshStatus copies this in every few seconds, so
         // nothing here may touch a field the user types in.
         function applyState(data) {
+            self.damagedText((data.damaged || []).map(function (d) { return d.what + ": " + d.why; }).join("; "));
             self.running(!!data.running);
             self.mode(data.mode || "");
             var p = data.progress;
@@ -856,6 +871,7 @@ $(function () {
             put(self.meshState, data.mesh || {});
             bedApplyLight(data);
             put(self.detected, data.detected || null);
+            put(self.filament, data.filament || null);             // filament: the Filament card
             put(self.bridge, data.bridge || {});
             armSync((data.bridge || {}).laser_seconds_left);
             put(self.purifierInfo, data.purifier || {});
@@ -1476,7 +1492,7 @@ $(function () {
         });
         self.markersSeenUrl = ko.pureComputed(function () {
             var m = self.markersInfo();
-            return m && m.seen && m.session ? "plugin/laserheightprobe/markers/" + m.session + "/seen.json" : "";
+            return m && m.seen && m.session ? "plugin/laserheightprobe/markers/" + encodeURIComponent(m.session) + "/seen.json" : "";
         });
         self.markersSeenName = ko.pureComputed(function () {
             var m = self.markersInfo();
@@ -1902,7 +1918,7 @@ $(function () {
         self.uiRunTitle = ko.pureComputed(function () {
             var names = {calibrate: "Calibration touch", closeup: "Close-up", rotary: "Measuring the rotary object",
                          probe: "Measuring the points", job: "Measuring the points", here: "Probe here",
-                         tap: "Tap test", dot: "Red dot", markers: "Finding the markers",
+                         tap: "Tap test", dot: "Red dot", photo: "Taking a photo", markers: "Finding the markers",
                          closeup_calib: "Taking the calibration photos"};
             return names[self.mode()] || "Working";
         });
@@ -2062,7 +2078,7 @@ $(function () {
             command("bridge_laser", {laser: false}).done(self.refresh).fail(function (response) {
                 var text = "The laser was NOT disarmed: " + errorText(response);
                 self.laserMessage(text);
-                new PNotify({title: "OctoBurn", text: text, type: "error", hide: false});
+                notify("OctoBurn", text, "error", false);
             });
         };
 
@@ -2564,13 +2580,256 @@ $(function () {
                 "plain G29, G1029 W, G27) is " + (g.block ? "stopped" : "NOT stopped") + ". Change these in OctoPrint's Settings, under OctoBurn.";
         });
 
+        // ====================================================================================
+        // -- 3D printing: filament run-out (filament.py) ---------------------------------------
+        // The Filament card on the Printing pane. Everything for it is in this block, except three
+        // marked lines ("filament:") in UI_TABS / uiTabs, applyState and onDataUpdaterPluginMessage.
+        // The server decides what may be pressed (status.filament.why); this only shows it.
+        self.filament = ko.observable(null);                 // status.filament, every few seconds
+        self.filBusy = ko.observable(false);                 // a request from this page is out
+        self.filNote = ko.observable("");                    // the last answer or refusal, for this page
+        self.filOverrideEmpty = ko.observable(false);
+        self.filMovedOk = ko.observable(false);
+        self.filLengthsMeasured = ko.observable(false);
+        var FIL_NUMBERS = ["filament_poll_s", "filament_confirm", "filament_retract_mm", "filament_retract_feed",
+                           "filament_lift_mm", "filament_z_feed", "filament_park_x", "filament_park_y",
+                           "filament_travel_feed", "filament_standby_temp", "filament_standby_min",
+                           "filament_unload_mm", "filament_unload_feed", "filament_load_mm", "filament_load_feed",
+                           "filament_purge_mm", "filament_purge_feed", "filament_min_temp"];
+        self.filForm = {filament_empty_word: ko.observable("TRIGGERED"), filament_guard_codes: ko.observable(true)};
+        FIL_NUMBERS.forEach(function (key) { self.filForm[key] = ko.observable(""); });
+        var filFormLoaded = false;
+
+        function fil() { return self.filament() || {}; }
+        function filSet() { return fil().settings || {}; }
+        function filAgo(seconds) {
+            if (seconds === null || seconds === undefined) return "";
+            if (seconds < 90) return seconds + " s ago";
+            if (seconds < 5400) return Math.round(seconds / 60) + " min ago";
+            return Math.round(seconds / 3600) + " h ago";
+        }
+        function filDate(seconds) { return "on " + new Date(seconds * 1000).toLocaleDateString(); }
+        function filMs(value) { return value === null || value === undefined ? "-" : Math.round(value) + " ms"; }
+        function filXyz(p) { return p ? "X" + (+p.x).toFixed(1) + " Y" + (+p.y).toFixed(1) + " Z" + (+p.z).toFixed(1) : "?"; }
+
+        // The form shows the saved settings once, and again after a save: never while the user types.
+        self.filament.subscribe(function (f) {
+            if (!f || !f.settings || filFormLoaded) return;
+            Object.keys(self.filForm).forEach(function (key) {
+                if (f.settings[key] !== undefined && f.settings[key] !== null) self.filForm[key](f.settings[key]);
+            });
+            self.filLengthsMeasured(!!f.settings.filament_lengths_set);
+            filFormLoaded = true;
+        });
+
+        self.filKnown = ko.pureComputed(function () { return !!self.filament(); });
+        self.filHeld = ko.pureComputed(function () { return !!fil().hold; });
+        self.filMonitorOn = ko.pureComputed(function () { return !!fil().monitor; });
+        self.filMonitorText = ko.pureComputed(function () {
+            var f = fil();
+            if (!self.filament()) return "";
+            if (!f.monitor) return "Run-out monitor: off";
+            if (f.hold) return "Run-out monitor: on, the print is paused";
+            if (f.active) return "Run-out monitor: on, watching this print";
+            if (!f.print_head) return "Run-out monitor: on, waiting for the print head";
+            return "Run-out monitor: on, waiting for a print";
+        });
+        self.filSensorText = ko.pureComputed(function () {
+            var s = fil().sensor || {};
+            if (s.state === "loaded") return "Filament: loaded";
+            if (s.state === "empty") return "Filament: EMPTY";
+            return "Filament: not read yet";
+        });
+        self.filSensorBad = ko.pureComputed(function () { return (fil().sensor || {}).state === "empty"; });
+        self.filSensorDetail = ko.pureComputed(function () {
+            var f = fil(), s = f.sensor || {};
+            if (!self.filament()) return "";
+            if (s.state !== "loaded" && s.state !== "empty") {
+                return f.capability ? "The firmware reports changes by itself; none has come yet."
+                    : "The sensor is read while a print runs with the monitor on, or with \"Read the sensor now\".";
+            }
+            if (s.how === "pushed") return "Reported by the firmware " + filAgo(s.age_s) + ".";
+            return "Read " + filAgo(s.age_s) + " with M119, which said \"" + (s.word || "?") + "\".";
+        });
+        self.filHeadText = ko.pureComputed(function () {
+            var f = fil();
+            if (!self.filament() || f.print_head) return "";
+            return f.head ? "The print head is not fitted (the printer reports \"" + f.head + "\"): the filament buttons are off."
+                : "Not known yet what is fitted: press Detect while nothing is printing.";
+        });
+        self.filUnmeasured = ko.pureComputed(function () { return fil().unmeasured || []; });
+        function filNotMeasured(what) { return self.filUnmeasured().indexOf(what) >= 0; }
+        self.filCheckCss = function (what) { return filNotMeasured(what) ? "lhp-check-warn" : "lhp-check-ok"; };
+        self.filCheckIcon = function (what) {
+            return filNotMeasured(what) ? "fas fa-exclamation-triangle text-warning" : "fas fa-check text-success";
+        };
+        self.filPolarityText = ko.pureComputed(function () {
+            var s = filSet();
+            if (fil().capability) return "Not needed: this firmware says OUT or IN itself.";
+            if (!s.filament_polarity_learned) {
+                return "Not confirmed. Assumed from the firmware's source: \"" + (s.filament_empty_word || "TRIGGERED") +
+                    "\" means empty. With filament loaded in the print head, press the button: the word M119 gives then is \"loaded\".";
+            }
+            return "\"" + s.filament_empty_word + "\" means empty (learned " +
+                filDate(s.filament_polarity_learned) + ").";
+        });
+        self.filPollsText = ko.pureComputed(function () {
+            var s = filSet();
+            if (fil().capability) return "Not needed: this firmware reports changes by itself, nothing is polled.";
+            if (!s.filament_poll_timed) {
+                return "Not measured. Each reading is an M119 with a 13-line answer; one user reports stutter from it. " +
+                    "The button times 20 readings while nothing prints. Whether a print stutters has to be watched on a test print.";
+            }
+            return "An idle reading takes " + filMs(s.filament_poll_ms) + " (timed " + filDate(s.filament_poll_timed) +
+                "). Watch and listen for stutter on a test print before trusting it.";
+        });
+        self.filLengthsText = ko.pureComputed(function () {
+            var s = filSet();
+            if (!s.filament_lengths_set) {
+                return "Not set. Load and Unload stay off until you have measured them (marked filament or a ruler: " +
+                    "sensor to drive gear, drive gear to nozzle), typed them under Settings below and ticked the box there.";
+            }
+            return "Load " + s.filament_load_mm + " mm, unload " + s.filament_unload_mm + " mm.";
+        });
+        self.filPollStats = ko.pureComputed(function () {
+            var p = fil().polls || {};
+            if (!p.n && !p.missed) return "";
+            return "Readings since this print started: " + (p.n || 0) + ", answered in " + filMs(p.mean_ms) +
+                " on average (longest " + filMs(p.max_ms) + ", longest wait in OctoPrint's queue " + filMs(p.wait_max_ms) +
+                "), " + (p.missed || 0) + " without an answer.";
+        });
+        self.filScriptsText = ko.pureComputed(function () {
+            var names = fil().scripts || [];
+            if (!names.length) return "";
+            return "OctoPrint's own GCODE script" + (names.length > 1 ? "s " : " ") + names.join(" and ") +
+                (names.length > 1 ? " are" : " is") + " not empty and would run as well as the moves made here. " +
+                "Empty them (Settings, GCODE Scripts) while this monitor is in use.";
+        });
+        self.filHoldTitle = ko.pureComputed(function () {
+            var h = fil().hold;
+            if (!h) return "";
+            return "Paused for a filament change: " + h.why + " (" + filAgo(h.for_s) + ")";
+        });
+        self.filHoldText = ko.pureComputed(function () {
+            var h = fil().hold;
+            if (!h) return "";
+            if (h.phase !== "parked") return "The head is being retracted, lifted and parked.";
+            var text = (h.is_parked ? "The head is parked at " : "The head is lifted at ") + filXyz(h.parked) +
+                "; the print stopped at " + filXyz(h.origin) + ".";
+            if (h.notes && h.notes.length) text += " Note: " + h.notes.join("; ") + ".";
+            if (h.error) text += " Problem: " + h.error + ".";
+            return text;
+        });
+        self.filNozzleText = ko.pureComputed(function () {
+            var f = fil(), h = f.hold, n = f.nozzle || {};
+            if (!h) return "";
+            var text = "Nozzle " + (n.actual === null || n.actual === undefined ? "?" : Math.round(n.actual)) + " C";
+            if (h.target === null || h.target === undefined) return text + ". This job's nozzle target is not known, so the nozzle is left as it is and filament is not moved.";
+            text += ", the job's target " + Math.round(h.target) + " C.";
+            if (h.cooled) return text + " It is at its standby temperature (" + h.standby_temp + " C): any filament button, and Resume, reheat it first.";
+            if (h.standby_left_s !== null && h.standby_left_s !== undefined) {
+                return text + " It goes to " + h.standby_temp + " C in " + uiClock(h.standby_left_s) + " (min:s) unless a button is pressed. The bed stays as it is.";
+            }
+            return text;
+        });
+        self.filWhy = function (what) {
+            if (!self.filament()) return "Waiting for OctoPrint's answer.";
+            if (!self.canProbe()) return "You do not have permission to run this.";
+            return (fil().why || {})[what] || "";
+        };
+        self.filCan = function (what) { return !self.filBusy() && self.filWhy(what) === ""; };
+        self.filServerNote = ko.pureComputed(function () {
+            var f = fil();
+            return f.error || f.message || "";
+        });
+        self.filChangeHelp = ko.pureComputed(function () {
+            var s = filSet();
+            return "Pauses the print, then retracts " + s.filament_retract_mm + " mm, lifts " + s.filament_lift_mm +
+                " mm and moves the head to X" + s.filament_park_x + " Y" + s.filament_park_y + ". The bed stays hot.";
+        });
+        self.filUnloadHelp = ko.pureComputed(function () {
+            var s = filSet();
+            return "Heats the nozzle to the job's temperature, pushes 5 mm, then pulls " + s.filament_unload_mm + " mm out. The head does not move.";
+        });
+        self.filLoadHelp = ko.pureComputed(function () {
+            return "Heats the nozzle to the job's temperature, then pushes " + filSet().filament_load_mm + " mm in. The head does not move.";
+        });
+        self.filPurgeHelp = ko.pureComputed(function () {
+            return "Heats the nozzle to the job's temperature, then pushes " + filSet().filament_purge_mm + " mm through. Press it again until the colour is clean.";
+        });
+        self.filResumeHelp = "Reads the sensor and the head's position, reheats the nozzle, takes the head back up, across and down " +
+            "to where the print stopped, and lets OctoPrint go on. Use this button, not OctoPrint's own Resume.";
+
+        function filDo(name, data, done) {
+            self.filBusy(true);
+            self.filNote("");
+            return command(name, data).done(function (result) {
+                if (done) done(result || {});
+            }).fail(function (response) {
+                self.filNote(errorText(response));
+            }).always(function () {
+                self.filBusy(false);
+                self.refreshStatus();
+            });
+        }
+        self.filChange = function () {
+            if (!window.confirm("Pause the print for a filament change? " + self.filChangeHelp())) return;
+            filDo("filament_change");
+        };
+        self.filUnload = function () { filDo("filament_unload"); };
+        self.filLoad = function () { filDo("filament_load"); };
+        self.filPurge = function () { filDo("filament_purge"); };
+        self.filResume = function () {
+            filDo("filament_resume", {override_empty: self.filOverrideEmpty(), moved_ok: self.filMovedOk()}, function () {
+                self.filOverrideEmpty(false);
+                self.filMovedOk(false);
+            });
+        };
+        self.filLearn = function () {
+            if (!window.confirm("Is filament loaded in the print head right now, past the sensor? " +
+                                "The word M119 gives at this moment is saved as \"loaded\".")) return;
+            filDo("filament_learn", {}, function (r) {
+                self.filNote("With filament loaded M119 says \"" + r.loaded_word + "\", so \"" + r.empty_word + "\" means empty. Saved.");
+                filFormLoaded = false;
+            });
+        };
+        self.filTime = function () {
+            filDo("filament_time_polls", {count: 20}, function (r) {
+                self.filNote(r.n + " readings: " + filMs(r.mean_ms) + " on average, " + filMs(r.min_ms) + " to " + filMs(r.max_ms) +
+                    ", " + r.missed + " without an answer.");
+            });
+        };
+        self.filRead = function () {
+            filDo("filament_read", {}, function (r) {
+                self.filNote("M119 says \"" + r.word + "\", taken as " + r.state + " (answered in " + filMs(r.ms) + ").");
+            });
+        };
+        self.filToggle = function () {
+            filDo("filament_settings", {values: {filament_monitor: !self.filMonitorOn()}});
+        };
+        self.filSave = function () {
+            var values = {};
+            Object.keys(self.filForm).forEach(function (key) { values[key] = self.filForm[key](); });
+            filDo("filament_settings", {values: values, lengths_measured: self.filLengthsMeasured()}, function () {
+                self.filNote("Settings saved.");
+                filFormLoaded = false;
+            });
+        };
+        // A run-out, a refusal or a finished button, pushed by the server.
+        self.filMessage = function (data) {
+            notify(data.title, data.message, data.level || "notice", data.level === "success");
+            self.append(stamp(data.message));
+            self.refreshStatus();
+        };
+        // -- end of the filament block ---------------------------------------------------------
+
         self.onDataUpdaterPluginMessage = function (plugin, data) {
             if (plugin !== PLUGIN || !data) return;
             if (data.type === "bed_mesh") {
                 // the guard at a print's start: a print held, a warning, or a stored mesh put back
-                new PNotify({title: data.title || "OctoBurn", text: data.message,
-                             type: data.level === "error" ? "error" : (data.level === "info" ? "success" : "notice"),
-                             hide: data.level === "info"});
+                notify(data.title, data.message,
+                       data.level === "error" ? "error" : (data.level === "info" ? "success" : "notice"),
+                       data.level === "info");
                 self.append(stamp(data.title + ". " + data.message));
                 self.refresh();
                 return;
@@ -2580,13 +2839,17 @@ $(function () {
                 self.refreshStatus();
                 return;
             }
+            if (data.type === "filament") {                    // filament: a run-out, a refusal, a finished button
+                self.filMessage(data);
+                return;
+            }
             if (data.type === "burns") {                       // Recent burns changed
                 self.refresh();
                 return;
             }
             if (data.type === "refused") {
                 // the door opening, or a heater command refused: the server says which
-                new PNotify({title: data.title || "OctoBurn", text: data.message, type: "error", hide: false});
+                notify(data.title, data.message, "error", false);
                 self.append(stamp(data.message));
                 self.refreshStatus();                              // the door opening disarms
                 return;
@@ -2604,8 +2867,7 @@ $(function () {
                 self.message(data.message);
                 if (data.waiting_for_tap !== undefined) self.waitingForTap(!!data.waiting_for_tap);
                 if (data.waiting_for_tap) {
-                    new PNotify({title: "OctoBurn", text: "Tap the probe pin with a finger now.",
-                                 type: "info", hide: true});
+                    notify("OctoBurn", "Tap the probe pin with a finger now.", "info", true);
                 }
                 if (data.total) {
                     self.done(data.done);
@@ -2622,10 +2884,9 @@ $(function () {
                 if (data.type === "failed") self.error("Failed: " + data.message);
                 self.append(stamp(data.type === "done" ? "Done." : (data.type === "failed"
                     ? "Failed: " + data.message : data.message)));
-                new PNotify({title: "OctoBurn",
-                             text: data.type === "done" ? "Done." : data.message,
-                             type: data.type === "done" ? "success" : (data.type === "failed" ? "error" : "notice"),
-                             hide: data.type !== "failed"});
+                notify("OctoBurn", data.type === "done" ? "Done." : data.message,
+                       data.type === "done" ? "success" : (data.type === "failed" ? "error" : "notice"),
+                       data.type !== "failed");
                 self.refresh();
             }
         };

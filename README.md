@@ -52,8 +52,9 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
   the time left), LightBurn's connection, the enclosure door, whether the printer follows a height map
   ("Flat" when none is loaded), the rotary measurement and the air purifier. It refreshes by itself every few seconds while it can be seen,
   the armed time counts down, and it says "Status unknown" once OctoPrint has not answered for 10 s.
-- **Safety bar**: appears only while the laser is armed (with Disarm), a job runs (with Stop), a
-  tap is needed, LightBurn's job ended in an alarm (with the reason and how to clear it), or
+- **Safety bar**: appears only while the laser is armed (with Disarm), a job or a routine that
+  moves the head runs (with Stop: it also ends a red-dot measurement, map, calibration or check
+  and the head photo before their next move), a tap is needed, LightBurn's job ended in an alarm (with the reason and how to clear it), or
   something failed. The armed and running bars stay in view while you scroll.
 - **Sidebar and Control tab**: the OctoBurn entry in OctoPrint's sidebar and the panel in the
   Control tab show the same state on every OctoPrint tab: "LASER ARMED" with the time left and a
@@ -65,7 +66,7 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
   rotary, rotary when the rotary is plugged in and its measurement is current. Pressing
   **Off** pauses this until a mode is picked, and stays so across an OctoPrint restart. With `auto_home` on (off by default) the head also homes by
   itself (G28: Z up, then X and Y) after OctoPrint connects, and once more to clear a work origin that stops the mode
-  being set: only with the door not open, the rotary unplugged and nothing running. A dry run is one click. Then arm the laser. Arm is a two-step click, and when it
+  being set: only with the door read since the printer connected and not open (a printer with no enclosure reports none and is not held back), the rotary unplugged and nothing running. A dry run is one click. Then arm the laser. Arm is a two-step click, and when it
   cannot arm the button says why: no mode, door open, laser not seated or printer busy.
 - **Camera**: the close-up camera, drawing a box, measuring it with the red dot and marking it as an
   obstacle; obstacles show in red on the photo.
@@ -74,6 +75,9 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
   check and turning the rotary.
 - **Probe**: the multi-point job, points, results, heights and the probe hardware tools.
 - **Calibrate**: the laser module, the focus offset, and the close-up camera and red dot calibration.
+- **Printing** (with any head fitted): the Filament card for 3D prints sent from OctoPrint: the
+  filament sensor, the run-out monitor, and Change filament, Unload, Load, Purge and Resume
+  ([3D printing: filament](#3d-printing-filament)).
 - **Activity log**: the drawer at the bottom.
 
 The everyday single-spot probe stays in the Control tab panel, which links to this tab.
@@ -361,7 +365,9 @@ follows the surface without LightBurn knowing.
    plane fits exactly and tight curves less well. It warns when the worst miss is over the
    tolerance, when the mesh dips below the lowest point just outside the probed area, and when
    the height range is bigger than the Module gap (the setting: how far the laser module's lowest point is above its focus). A lost mesh would then leave the head
-   at the low focus height over the tall parts.
+   at the low focus height over the tall parts. A map is **refused**, when it is made and again when it is
+   loaded, if the dip outside the probed area would leave less than 0.5 mm of that gap: the head runs that much
+   lower there and the module could touch. Probe a wider area and make the map again.
 3. Press **Load into the printer** with the laser fitted. The plugin checks the toolhead (M1006)
    is a laser, keeps a copy of the current mesh, writes the map (G1029, M421),
    reads it back, then turns fade off and levelling on (M420 Z0 S1). Nothing moves.
@@ -792,18 +798,27 @@ motion is locked until a keyed job has arrived. That would refuse Frame before t
 The key would also travel in plain text. Encryption needs a tunnel (stunnel or SSH) between the
 two computers.
 
-The close-up camera images (`/plugin/laserheightprobe/closeup.mjpg`, `closeup.jpg`,
-`headcam.jpg`) are served **without an API key**, because LightBurn's network camera cannot send
-OctoPrint's key header: anyone on the LAN can view them. The plugin's commands
+The camera images LightBurn reads (`/plugin/laserheightprobe/closeup.mjpg`, `headcam.mjpg`,
+`closeup.jpg`, `headcam.jpg`) are served **without an API key**, because LightBurn's network
+camera cannot send OctoPrint's key header: anyone on the LAN can view them. At most 8 of the
+streams are open at once. The plugin's other files (the tab's preview of the close-up, the
+calibration board and photos, the marker positions, the burn close-ups) need a login or an API
+key with the View permission. The plugin's commands
 (`/api/plugin/laserheightprobe`) do need OctoPrint's API key or a logged-in session plus the
-plugin permissions below. LightBurn's own UDP control port, 19840, which loads and starts files
+plugin permissions below. Every number a command takes is checked before anything moves: one
+that is not a finite number (JSON's `NaN` and `Infinity` included) or is outside its range is
+refused with a message that says the range. LightBurn's own UDP control port, 19840, which loads and starts files
 from scripts, listens on 127.0.0.1 of the computer running LightBurn only.
 
 1. Pick the mode in OctoPrint: `{"command": "bridge_mode", "mode": "rotary" | "flat" | "off",
    "laser": false, "dry_run": false}`. Rotary binds the stored rotary measurement and the
    module's focus offset; flat binds the last Probe here (under an hour old) plus the offset, and
    the M211 soft limits less the beam offset. The work-offset guard (step counters - M114 + M206)
-   must be zero. A new probe job, a printer disconnect or another mode drops it.
+   must be zero. A new probe job, a printer disconnect or another mode drops it. Flat mode
+   also takes `focus_z` (the focus height itself) or `height` (mm above the bare bed). A
+   `focus_z` is refused when it is more than 1 mm under the bare bed's own focus (the bed
+   height plus the module's focus offset, or the loaded height map's base focus) or above the
+   printer's Z limit; with no bed height set it must be at least `module_gap`.
 2. Arm the laser for `bridge_arm_minutes`: `{"command": "bridge_laser", "laser": true}`. Unarmed,
    only S0 motion runs (Frame, jog); a burn is refused. `dry_run` sends every burn at S0. A
    LightBurn disconnect disarms it (the mode stays).
@@ -1102,8 +1117,8 @@ close-up's path, and so on). Nothing fails loudly.
 The history keeps the last 50 jobs in `burns.json` in the plugin's data folder, each with its
 time, duration, mode, burned bounds (LightBurn mm), dose in joules, maximum power, focus Z and
 close-up status; the crops are `burns/<id>.jpg`, served at
-`/plugin/laserheightprobe/burns/<id>.jpg`. They are open like `closeup.jpg`, and only ids in the
-history are served.
+`/plugin/laserheightprobe/burns/<id>.jpg`. They need the View permission (a login or an API
+key), and only ids in the history are served.
 **Clear the list** (API command `burns_clear`, PROBE permission) wipes the history and its photos.
 Turn the automatic close-up off with **Take a close-up of the burned area after each LightBurn
 burn** (`burn_closeup_after`, on by default) in the settings, under Head camera and close-ups;
@@ -1193,6 +1208,180 @@ must parse to exactly the planned settings or nothing is written.
 Exit codes: 0 nothing to do or applied, 1 changes pending (dry run), 2 refused (LightBurn running
 on `--apply`, stale or incomplete measurement, device not found, status unreadable).
 
+## 3D printing: filament
+
+Status: written and tested against a simulated printer. **Not yet tried on a machine**: the print
+head has not been fitted since. Everything here is off until you switch it on.
+
+### The problem
+
+The Snapmaker 2.0 firmware (4.7.2) looks at the print head's filament sensor only for jobs started
+at the touchscreen. A print streamed from OctoPrint gets no pause and no message when the spool
+ends: the nozzle prints air. The sensor can still be read. `M119` prints
+`filament_extruder0: open` or `TRIGGERED`, and the optional
+[patched firmware](docs/firmware/README.md) announces changes by itself (`Filament OUT T0`).
+
+### What OctoBurn does
+
+On the tab's **Printing** pane, the **Filament** card. With the print head fitted (`M1006` says
+`3DP`), a job printing and the monitor switched on:
+
+1. **It reads the sensor.** One `M119` every 5 s (a setting), sent by itself with no `M400`, and
+   never a second one while the first is unanswered. With the patched firmware nothing is polled:
+   the pushed lines are used. Nothing is sent when no job is printing, when another head is fitted
+   or when the monitor is off.
+2. **Run-out** is two "empty" readings in a row (a setting). One "empty" between two "loaded" is a
+   blip and counts for nothing. A pushed `Filament OUT` counts at once, because the firmware has
+   already waited a second. A sensor that reads "empty" from the first reading of a job gives a
+   warning, not a pause: the head may have no working sensor, or the polarity setting is wrong.
+3. **Pause.** OctoBurn asks OctoPrint to pause (so OctoPrint's `PrintPaused` event fires, and
+   OctoBurn also fires `FilamentChange` for notification plugins), waits until the buffered moves
+   have finished, reads the position (`M114`) and the soft limits (`M211`), then sends:
+
+   ```
+   G90
+   M83
+   G1 E-4 F1800        ; retract (only with the nozzle at 170 C or more)
+   G1 Z<z + 10> F600   ; lift, kept 1 mm below the top of the Z travel
+   G1 X0 Y0 F6000      ; the park position, refused if it is outside the soft limits
+   ```
+
+   The lift is an absolute move to a height worked out from `M114`, not `G91 / G1 Z10 / G90`: the
+   number can then be checked against the limit, and a line sent twice cannot lift twice.
+4. **While it waits.** The bed keeps its temperature (a cooling bed lets go of the part). After
+   5 minutes the nozzle goes to a standby temperature (150 C; 0 switches it off). The standby is
+   never above the job's own nozzle temperature, and nothing here ever raises a heater above what
+   the job had set.
+5. **Unload, Load, Purge.** Each first reheats the nozzle to the job's temperature and waits
+   (`M109`), reads it back, and refuses below 170 C (the firmware's own cold-extrusion limit). The
+   moves are relative extruder moves; the head does not move. Purge can be pressed again and again.
+6. **Resume**, on the card. It reads the sensor and refuses while it reads "empty" (a tick box
+   overrides that, and then quiets the monitor until the sensor has read "loaded" again). It reads
+   the position and refuses if the head is not where it was parked (a second tick box, for a head
+   that was jogged by hand). It reheats the nozzle. Then the way back runs, all in absolute moves:
+
+   ```
+   G90
+   M83
+   G1 E-4 F1800        ; only after a purge: the filament is retracted for the trip
+   G1 Z<parked z> F600
+   G1 X<x0> Y<y0> F6000
+   G1 Z<z0> F600
+   G1 E4 F1800         ; un-retract
+   G92 E<e0>           ; the extruder value the job expects
+   G1 F<the job's feed rate>
+   G90 or G91          ; as the job had it
+   M82 or M83          ; as the job had it, last
+   ```
+
+   The job's modes, feed rate and extruder value come from the lines that were sent to the printer;
+   `M114` is the authority for the position.
+
+**OctoPrint's own Resume button.** OctoPrint has no way for a plugin to refuse a resume. It does
+ask every plugin for lines to add to its "before print resumed" script, and that script is queued
+in front of the job's next line. OctoBurn hands the way back over there, for every resume, whoever
+pressed it. So OctoPrint's own Resume also takes the head back up, across and down, reheats first
+if the nozzle was in standby, and restores the job's modes: the head cannot go from the park
+position straight into the print. What it skips is the two checks. If the sensor still reads
+"empty", the monitor pauses the print again a few readings later. Use the card's Resume.
+
+**Cancel while paused.** OctoPrint's cancel script switches the heaters off; OctoBurn sends
+`M104 S0` and `M140 S0` as well, in case that script was emptied. The head is not moved: it stays
+parked, and nothing travels over the part.
+
+**`M600`, `M25`, `M76` in a job file.** On this firmware they are stubs for touchscreen jobs
+(`M600` only makes the firmware believe the filament is out). With the print head fitted they are
+never sent: `M600` starts the filament change described above, `M25` pauses the job in OctoPrint
+(when it is one of OctoPrint's "pausing commands", as it is by default), `M76` is dropped. Each
+gives one notice per job. Lines you type in the terminal are not touched. A setting switches this
+off. `M125`, `M701` and `M702` are not compiled into the firmware (it answers "unknown command"),
+so they are left alone. OctoBurn itself never sends `G27`, `M600`, `M25` or `M76`.
+
+**OctoPrint's own pause and resume GCODE scripts.** If "After print job is paused" or "Before
+print job is resumed" is not empty, it runs as well as the moves above. OctoBurn does not edit
+your scripts: the card and a notice tell you, and the way back runs after your resume script, so
+the job's modes are restored last.
+
+### Before you switch it on: three things to measure
+
+With the print head fitted. The card lists them and marks each as done.
+
+1. **Which word means "empty".** From the firmware's source `TRIGGERED` should mean "no filament",
+   but that has not been seen on a real print head. Load filament, then press **Filament is loaded
+   now**: the word `M119` gives at that moment is saved as "loaded". The monitor cannot be switched
+   on before this (the patched firmware says OUT and IN itself and does not need it).
+   **Read the sensor now** shows the word at any time: pull the filament out and press it again.
+2. **What a reading costs.** An `M119` reply is 13 lines, and one user reports that polling made
+   prints stutter. **Time 20 readings** measures the answer time while nothing prints. During a
+   print the card shows how long each reading took and how long it waited in OctoPrint's queue.
+   Whether your prints stutter has to be watched and heard on a test print; raise the interval if
+   they do.
+3. **The filament path lengths.** Measure with marked filament or a ruler: from the sensor to the
+   drive gear, and from the drive gear to the nozzle. Type the load and unload lengths under
+   Settings on the card and tick "I have measured". Load and Unload stay off until then; Purge does
+   not need them. The first length also tells you how much filament is left when the sensor opens:
+   at 10 mm³/s (4.2 mm/s of 1.75 mm filament) two readings 5 s apart use up to 42 mm.
+
+Also jog the head to the park position by hand once, door shut, to see that it is clear.
+
+### The touchscreen during a pause
+
+The firmware tells the touchscreen "idle" during an OctoPrint job and runs the touchscreen's
+extruder moves in any state. So the touchscreen's own Load and Unload can probably be used while
+the print waits here. **This has not been tried on a machine.** If you use them, press Resume on
+the card afterwards: it puts the extruder value back and checks where the head is. Do not home or
+jog from the touchscreen during the pause; if the machine was homed or its origin changed, cancel
+the print.
+
+### Risks
+
+- **A hot nozzle standing still** oozes, can clog and cooks the material. The standby temperature
+  and a purge before resuming reduce it.
+- **A blob and a weak layer at the pause point.** The head stops wherever the buffered moves end,
+  possibly in the middle of a wall. The retract and lift reduce the blob. The shorter the wait,
+  the better the layer bonds.
+- **Too late.** If the readings are too far apart for the flow rate, the end of the filament
+  passes the nozzle and the print has a gap.
+- **Two owners.** The touchscreen shows "idle" during an OctoPrint job and accepts jog, home, heat
+  and filament actions at any time. OctoBurn checks the position before the card's Resume, but it
+  cannot stop anyone pressing things, and it cannot tell a jogged head from a changed origin.
+- **Position after the pause.** Nothing is homed and the motors stay powered, so X, Y and Z come
+  back exactly unless the head was pushed hard enough to lose steps. That cannot be detected.
+- **The nozzle temperature of new filament.** Resume goes back to the job's own target. A
+  different material needs its temperature set by hand after the resume.
+- **OctoPrint restarts during the pause.** The nozzle is sent to standby as OctoPrint stops; the
+  pause itself is forgotten, and the print has to be cancelled.
+- Dual extruder heads are not handled: only extruder 0's sensor is used.
+
+### Settings
+
+All on the card, under Settings; each is checked when saved and again before it is used.
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `filament_monitor` | off | | The run-out monitor. Cannot be switched on before the polarity is learned |
+| `filament_poll_s` | 5 | 1 to 60 s | Time between `M119` readings during a print |
+| `filament_confirm` | 2 | 1 to 10 | "Empty" readings in a row that mean run-out |
+| `filament_empty_word` | `TRIGGERED` | `TRIGGERED`, `open` | The `M119` word that means "empty"; set by "Filament is loaded now" |
+| `filament_retract_mm`, `filament_retract_feed` | 4, 1800 | 0 to 20 mm, 60 to 6000 mm/min | Retract at the pause, un-retract at the resume |
+| `filament_lift_mm`, `filament_z_feed` | 10, 600 | 0 to 50 mm, 60 to 3000 mm/min | Lift, kept 1 mm below the Z soft limit |
+| `filament_park_x`, `filament_park_y`, `filament_travel_feed` | 0, 0, 6000 | inside the soft limits (`M211`), 300 to 12000 mm/min | Park position |
+| `filament_standby_temp`, `filament_standby_min` | 150, 5 | 0 to 200 C, 0.5 to 120 min | Nozzle standby while waiting; never above the job's temperature |
+| `filament_unload_mm`, `filament_unload_feed` | 80, 1500 | 0 to 300 mm, 30 to 3000 mm/min | Unload (after 5 mm pushed out to soften the tip) |
+| `filament_load_mm`, `filament_load_feed` | 60, 300 | 0 to 300 mm, 30 to 1200 mm/min | Load |
+| `filament_purge_mm`, `filament_purge_feed` | 10, 150 | 1 to 50 mm, 30 to 600 mm/min | Purge |
+| `filament_min_temp` | 170 | 170 to 280 C | No filament move below this |
+| `filament_guard_codes` | on | | Never send a job's `M600`, `M25`, `M76` with the print head fitted |
+
+The lengths and the park position are starting values, not measurements of any machine.
+
+API commands, all needing the `PROBE` permission: `filament_change`, `filament_unload`,
+`filament_load`, `filament_purge`, `filament_resume` (`override_empty`, `moved_ok`),
+`filament_learn`, `filament_time_polls` (`count`), `filament_read`, `filament_settings` (`values`,
+`lengths_measured`). The status (`GET`) has a `filament` entry: the sensor state and when and how
+it was read, the monitor, the readings' timing, the pause in progress (why, since when, where the
+head is, the nozzle and its standby countdown) and, for each button, why it cannot be pressed.
+
 ## Probe buttons
 
 - **Deploy**, **Stow** and **Reset alarm** drive the pin by hand. Reset clears a probe alarm,
@@ -1223,6 +1412,21 @@ pane). The table lists the ones most often asked about, by their label on the pa
 mesh ones by their key: their labels are "When a print starts", "Mesh for the bed temperature"
 with its "within" box, "Save to the printer's flash" and "Stop G-code that is harmful on this
 firmware").
+
+A save with a value that is not safe to use is refused as a whole: nothing in OctoBurn's
+settings changes, and a pop-up and the activity log say which value and why ("The OctoBurn
+settings were NOT saved: ..."). OctoPrint's own dialog closes as if the save had worked, so
+look for that message.
+
+**Updating from a version whose X backlash default was 0.52 mm.** `bridge_backlash_x` (X
+backlash, under LightBurn bridge) used to default to 0.52 mm, the value measured on the machine
+the bridge was written on. The default is now 0: no correction until you have measured your
+own machine. An install that never set the value has been burning with 0.52 mm, so on its
+first start with this version the plugin writes 0.52 into its settings and says so once in
+OctoPrint's log and in the activity log. Nothing changes until you change it: measure your
+machine's backlash with split-line burns, set the value (0 if it has none), and set the bridge
+mode again. An install that already holds a value, or already uses a setting that only exists
+since the default changed (`auto_home`), is left as it is.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -1260,7 +1464,13 @@ firmware").
 | `mesh_restore_save` | off | `M500` after a stored mesh is put back, so it survives a power cycle |
 | `block_harmful_gcode` | on | With the print head fitted, do not send `M420 Z`/`C`, plain `G29`, `G1029 W` or `G27` |
 
-The last results are saved as `last_results.json` in the plugin's data folder.
+The last results are saved as `last_results.json` in the plugin's data folder. Every file the
+plugin keeps there (results, the height map, the print mesh copy, the rotary measurement, the
+calibrations) is written whole or not at all: to a temporary file, flushed to the disk, then
+renamed over the old one, so a power cut leaves the old file. A file that cannot be written or
+read is named in a red line at the top of the tab ("Something stored could not be read or saved") and
+in the activity log. A height map is not loaded into the printer unless the copy of the print
+mesh is on disk first.
 
 ## Development
 

@@ -46,13 +46,38 @@ def groups(source):
     return out
 
 
+# The filament run-out settings are edited on the Printing pane, in the Filament card (they are measured and
+# tried there, with the print head on): each has an input in that card's form, or is kept by one of its buttons.
+PRINTING_PANE = ("filament_retract_mm", "filament_retract_feed", "filament_lift_mm", "filament_z_feed", "filament_park_x",
+                 "filament_park_y", "filament_travel_feed", "filament_standby_temp", "filament_standby_min",
+                 "filament_unload_mm", "filament_unload_feed", "filament_load_mm", "filament_load_feed",
+                 "filament_purge_mm", "filament_purge_feed", "filament_min_temp", "filament_poll_s", "filament_confirm",
+                 "filament_empty_word", "filament_guard_codes")
+PRINTING_PANE_BUTTONS = dict(                 # the setting: what on the Filament card sets it
+    filament_monitor='click: filToggle',                          # Switch the monitor on / off
+    filament_lengths_set='checked: filLengthsMeasured',           # "I have measured the load and unload lengths"
+    filament_polarity_learned='click: filLearn',                  # Filament is loaded now
+    filament_poll_ms='click: filTime',                            # Time 20 readings
+    filament_poll_timed='click: filTime',
+)
+
+
+def filament_card():
+    tab = open(os.path.join(os.path.dirname(PAGE), "laserheightprobe_tab.jinja2")).read()
+    start = tab.index('<div class="lhp-card lhp-fil"')
+    return tab[start:tab.index("<!-- the log drawer -->", start)]           # the last card of the Printing pane
+
+
 def test_every_setting_has_a_field_on_the_settings_page_or_is_listed_as_internal():
     on_page = [key for _, _, key in controls(page())]
     assert sorted(set(on_page)) == sorted(on_page)                         # no setting has two fields
     assert set(on_page) <= set(settings.DEFAULTS)                          # and no field is for a setting that is gone
     assert not set(on_page) & set(settings.INTERNAL)
-    missing = sorted(set(settings.DEFAULTS) - set(on_page) - set(settings.INTERNAL))
-    assert missing == [], "no field on the settings page, and not in settings.INTERNAL: %s" % missing
+    elsewhere = set(PRINTING_PANE) | set(PRINTING_PANE_BUTTONS)
+    assert not elsewhere & (set(on_page) | set(settings.INTERNAL))
+    missing = sorted(set(settings.DEFAULTS) - set(on_page) - set(settings.INTERNAL) - elsewhere)
+    assert missing == [], ("no field on the settings page, not in settings.INTERNAL and not on the Printing pane: %s"
+                           % missing)
     assert set(settings.INTERNAL) <= set(settings.DEFAULTS)
     assert all(where.strip() for where in settings.INTERNAL.values())      # each says where it is set instead
     # the ones the review found unreachable, and the ones added since
@@ -62,6 +87,38 @@ def test_every_setting_has_a_field_on_the_settings_page_or_is_listed_as_internal
                 "closeup_jpeg_quality", "closeup_stream_s", "closeup_repeat_minutes", "mesh_guard", "mesh_auto",
                 "mesh_temp_window", "mesh_restore_save", "block_harmful_gcode", "platform_height"):
         assert key in on_page, key
+
+
+def test_the_filament_settings_are_edited_on_the_printing_pane_each_with_an_input_there():
+    from lhp_pkg import filament
+    assert set(PRINTING_PANE) | set(PRINTING_PANE_BUTTONS) == set(filament.DEFAULTS)       # all of them, and no other
+    assert all(key.startswith("filament_") for key in filament.DEFAULTS)
+    card = filament_card()
+    for key in PRINTING_PANE:
+        fields = re.findall(r"<(?:input|select)\b[^>]*data-bind=\"(?:value|checked): filForm\.%s\"[^>]*>" % key, card)
+        assert len(fields) == 1, key
+        if key in filament.RANGES:                           # and the limits shown are the server's
+            low, high = filament.RANGES[key]
+            assert 'min="%g"' % low in fields[0] and 'max="%g"' % high in fields[0], key
+    for key, binding in PRINTING_PANE_BUTTONS.items():
+        assert binding in card, key
+    assert "filament_" not in page().replace("Filament card", "")           # none on the settings page: one place to edit them
+    assert "Filament card on the tab's Printing pane, which also holds its settings" in re.sub(r"\s+", " ", page())
+
+
+def test_the_bed_mesh_settings_have_their_fields_on_the_settings_page():
+    by_key, on_page = groups(page()), dict((key, (tag, attrs)) for tag, attrs, key in controls(page()))
+    assert on_page["mesh_guard"][0] == "select" and on_page["mesh_auto"][0] == "select"
+    for key, choices in (("mesh_guard", settings.MESH_GUARDS), ("mesh_auto", settings.MESH_AUTOS)):
+        assert sorted(re.findall(r'<option value="(\w+)">', by_key[key].split("</select>")[0])) == sorted(choices), key
+    low, high = settings.RANGES["mesh_temp_window"]
+    assert attr(on_page["mesh_temp_window"][1], "type") == "number"
+    assert (attr(on_page["mesh_temp_window"][1], "min"), attr(on_page["mesh_temp_window"][1], "max")) == ("%g" % low, "%g" % high)
+    for key in ("mesh_restore_save", "block_harmful_gcode"):
+        assert attr(on_page[key][1], "type") == "checkbox" and key in settings.BOOLEANS, key
+    section = page()[page().index("<h4>3D printing: the bed mesh</h4>"):]
+    for key in ("mesh_guard", "mesh_auto", "mesh_temp_window", "mesh_restore_save", "block_harmful_gcode"):
+        assert "laserheightprobe.%s\"" % key in section and '<span class="help-block">' in by_key[key], key
 
 
 def test_every_number_field_takes_its_limits_from_the_servers_own():

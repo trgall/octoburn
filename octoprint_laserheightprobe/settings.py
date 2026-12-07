@@ -28,6 +28,8 @@ from __future__ import absolute_import
 
 import re
 
+from . import filament as _filament
+
 
 class SettingsError(ValueError):
     """A setting was refused before it could reach the machine."""
@@ -100,7 +102,7 @@ DEFAULTS = dict(
     # mm from the laser module's lowest point down to its focus (10: the bare 10W hood; an air-assist
     # nozzle makes it less). One setting for everything that needs it: the close-ups' and marker
     # search's clearance, the obstacle guard, and the height map's "a lost mesh would put the head
-    # into the object" warning. Until settings version 2 the last had its own, map_focus_gap.
+    # into the object" warning. Until settings version 3 the last had its own, map_focus_gap.
     module_gap=10.0,
     focus_after_frame=False,
     auto_mode=True,             # set flat or rotary mode by itself, from whether the rotary is plugged in
@@ -292,6 +294,10 @@ RANGES = dict(
     purifier_alarm_pm25=(10.0, 2000.0),
     purifier_tau_s=(10.0, 7200.0),
 )
+# 3D printing: the filament run-out settings (filament_*). Their defaults, ranges and checks live in
+# filament.py (filament.config); they are added here so that OctoPrint knows them as settings.
+DEFAULTS.update(_filament.DEFAULTS)
+
 HEIGHTS = ("safe_z", "z_floor")              # in RANGES, but with no default
 OPTIONAL = ("flat_bed_z", "rotary_ref_offset", "rotary_ref_slope", "rotary_ref_housing_z",
             "closeup_height", "purifier_tau_s")  # in RANGES, may stay unset
@@ -302,9 +308,6 @@ INTEGERS = ("samples", "max_samples", "probe_feed", "z_feed", "xy_feed", "here_s
 BOOLEANS = ("home_first", "focus_after_frame", "auto_mode", "auto_home", "auto_mode_paused", "lightburn_invert", "tap_test", "bridge_enabled", "verify_pin", "closeup_fresh_overview",
             "purifier_enabled", "purifier_enclosure_fan", "burn_closeup_after",
             "mesh_restore_save", "block_harmful_gcode")
-
-SETTINGS_VERSION = 2                       # 2: map_focus_gap merged into module_gap (merged_gap)
-
 
 def merged_gap(module_gap, map_focus_gap):
     """The one module gap that replaces the two settings that asked for the same distance: the
@@ -413,8 +416,10 @@ def grid(x0, y0, x1, y1, nx, ny):
     try:
         x0, y0, x1, y1 = (float(v) for v in (x0, y0, x1, y1))
         nx, ny = int(nx), int(ny)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise SettingsError("grid: the corners must be numbers and the counts whole numbers")
+    if any(v != v for v in (x0, y0, x1, y1)):            # NaN passes the +/- check below
+        raise SettingsError("grid: the corners must be numbers")
     if not (1 <= nx <= 20 and 1 <= ny <= 20):
         raise SettingsError("grid: 1 to 20 points along each side")
     if nx * ny > MAX_POINTS:

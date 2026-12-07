@@ -1,0 +1,13 @@
+Reporting endstop status
+x_min: open
+x_max: open
+y_min: open
+y_max: open
+z_min: open
+z_max: open
+z_probe_proximity_switch: TRIGGERED
+z_probe_left_optocoupler: TRIGGERED
+z_probe_right_optocoupler: TRIGGERED
+filament_extruder0: TRIGGERED
+filament_extruder1: TRIGGERED
+ok

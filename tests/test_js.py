@@ -137,12 +137,13 @@ def test_the_status_is_read_again_when_the_server_reports_a_door_or_a_detection(
 def test_refusals_pop_up_under_the_title_the_server_sends():
     source = _source()
     assert 'title: "Laser fitted"' not in source
-    assert 'title: data.title || "OctoBurn"' in _function(source, "onDataUpdaterPluginMessage")
+    assert 'notify(data.title, data.message, "error", false)' in _function(source, "onDataUpdaterPluginMessage")
+    assert 'title || "OctoBurn"' in _function(source, "notify")
 
 
 def test_a_stop_that_does_not_get_through_says_so():
     stop = _function(_source(), "abort")
-    assert ".fail(" in stop and "Stop did not get through" in stop and "PNotify" in stop
+    assert ".fail(" in stop and "Stop did not get through" in stop and "notify(" in stop
 
 
 def test_the_run_bar_has_a_name_for_every_job_the_server_starts():
@@ -170,4 +171,79 @@ def test_the_one_line_state_never_says_safe_while_the_status_is_unknown():
 
 def test_a_disarm_that_does_not_get_through_says_so_wherever_it_was_pressed():
     disarm = _function(_source(), "uiDisarm")
-    assert ".fail(" in disarm and "NOT disarmed" in disarm and "PNotify" in disarm
+    assert ".fail(" in disarm and "NOT disarmed" in disarm and "notify(" in disarm
+
+
+# -- pop-ups never show a message as markup (2026-12-07) -----------------------------------------------
+# PNotify renders its title and text as HTML. A refusal quotes the refused G-code line in full, and a
+# failure message can carry text from the printer or a file name.
+
+ATTACK = 'refused "M104 S200 <img src=x onerror=alert(1)>" & <script>alert(2)</script>'
+
+
+def test_every_pop_up_goes_through_the_one_function_that_escapes_it():
+    source = _source()
+    assert source.count("new PNotify(") == 1
+    body = _function(source, "notify")
+    assert "new PNotify(" in body
+    assert "title: escapeHtml(" in body and "text: escapeHtml(text)" in body
+
+
+def test_nothing_in_the_page_writes_text_as_html():
+    source = _source()
+    for sink in ("innerHTML", "outerHTML", ".html(", "insertAdjacentHTML", "document.write", "$('<", '$("<'):
+        assert sink not in source, sink
+    templates = os.path.join(os.path.dirname(JS), os.pardir, os.pardir, "templates")
+    for name in sorted(os.listdir(templates)):
+        with open(os.path.join(templates, name)) as handle:
+            text = handle.read()
+        assert not re.search(r"\bhtml\s*:", text), name       # Knockout's html binding
+        assert "|safe" not in text.replace(" ", ""), name
+
+
+def _run_in_node(script):
+    import shutil
+    import subprocess
+    node = shutil.which("node") or shutil.which("nodejs")
+    if node is None:
+        import pytest
+        pytest.skip("node is not installed: the page's own code cannot be run here")
+    done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_a_message_with_markup_reaches_the_pop_up_escaped():
+    """The page's own message handler, run in node with a recording PNotify: a refusal, a failure
+    and a stop that did not get through, each carrying an <img onerror> and a <script>."""
+    import json
+    source = _source()
+    script = """
+        var notes = [];
+        function PNotify(options) { notes.push(options); }
+        var PLUGIN = "laserheightprobe";
+        function escapeHtml(text) { %(escape)s }
+        function notify(title, text, type, hide) { %(notify)s }
+        function stamp(text) { return text; }
+        function errorText(response) { return response.responseJSON.error; }
+        var self = new Proxy({}, {get: function (target, key) { return key in target ? target[key] : function () {}; }});
+        function command() { return {fail: function (f) { f({responseJSON: {error: ATTACK}}); }}; }
+        var ATTACK = %(attack)s;
+        self.onDataUpdaterPluginMessage = function (plugin, data) { %(handler)s };
+        self.abort = function () { %(abort)s };
+        self.onDataUpdaterPluginMessage(PLUGIN, {type: "refused", title: ATTACK, message: ATTACK});
+        self.onDataUpdaterPluginMessage(PLUGIN, {type: "failed", mode: "job", message: ATTACK});
+        self.onDataUpdaterPluginMessage(PLUGIN, {type: "aborted", mode: "job", message: ATTACK});
+        self.abort();
+        console.log(JSON.stringify(notes));
+    """ % dict(escape=_function(source, "escapeHtml"), notify=_function(source, "notify"), attack=json.dumps(ATTACK),
+               handler=_function(source, "onDataUpdaterPluginMessage"), abort=_function(source, "abort"))
+    notes = json.loads(_run_in_node(script))
+    assert len(notes) == 4
+    for note in notes:
+        for part in (note["title"], note["text"]):
+            assert "<" not in part and ">" not in part, part
+        assert "&lt;img src=x onerror=alert(1)&gt;" in note["text"] and "&amp; &lt;script&gt;" in note["text"]
+        assert "&quot;M104 S200" in note["text"]
+    assert notes[0]["title"].startswith("refused &quot;M104")   # the server's title is escaped too
+    assert notes[1]["title"] == "OctoBurn"

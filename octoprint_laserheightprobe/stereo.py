@@ -395,19 +395,25 @@ def height_map(result, start, spacing, grid=11, offset=(0.0, 0.0), min_confidenc
     compositor.surface_from_map(nodes, start, spacing, offset). start and spacing are the mesh's,
     in machine mm (heightmap.firmware_geometry()); offset is machine minus B frame. Each node is
     the median of the trusted cells within reach mm (default: half a node spacing); a node with
-    none takes its nearest measured neighbour's. coverage is the share of nodes that had cells."""
+    none takes its nearest measured neighbour's. coverage is the share of nodes that had cells.
+
+    The nodes are sampled where the printer lays them, heightmap.node_pitch(spacing) apart (the
+    A350 makes 28 mm into 27), which is also where surface_from_map reads them back. Sampled at
+    the stated spacing, a slope of 5 mm per 100 mm read 0.5 mm high at the tenth node."""
+    from . import heightmap
     np = _np()
     ok = trusted(result, min_confidence)
     if not ok.any():
         raise CloseupError("stereo found no height it trusts: the surface needs visible detail")
-    reach = 0.5 * min(spacing) if reach is None else float(reach)
+    pitch = heightmap.node_pitch(spacing)
+    reach = 0.5 * min(pitch) if reach is None else float(reach)
     xs, ys, h = np.asarray(result["x"]), np.asarray(result["y"]), result["height"]
     nodes = np.full((grid, grid), np.nan)
     for i in range(grid):
-        bx = start[0] + i * spacing[0] - offset[0]
+        bx = start[0] + i * pitch[0] - offset[0]
         i0, i1 = np.searchsorted(xs, [bx - reach, bx + reach])
         for j in range(grid):
-            by = start[1] + j * spacing[1] - offset[1]
+            by = start[1] + j * pitch[1] - offset[1]
             j0, j1 = np.searchsorted(ys, [by - reach, by + reach])
             cells = h[j0:j1, i0:i1][ok[j0:j1, i0:i1]]
             if cells.size:

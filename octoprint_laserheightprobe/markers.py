@@ -103,7 +103,11 @@ def close_poses(markers, model, limits, z, o, h=0.0, d_bed=0.0):
 
 
 def _reach(value, lo, hi):
-    """value to 0.1 mm, or the nearest 0.1 mm inside lo..hi."""
+    """value to 0.1 mm, or the nearest 0.1 mm inside lo..hi. Not a number: refused (min and max
+    pass NaN through, and the pose would be reported as reached, not clamped)."""
+    if not all(math.isfinite(v) for v in (value, lo, hi)):
+        raise CloseupError("a marker's place came out as %s, which is not a position: its corners are not numbers"
+                           % (value,))
     return min(max(round(value + 0.0, 1), math.ceil(lo * 10.0 - 1e-6) / 10.0), math.floor(hi * 10.0 + 1e-6) / 10.0)
 
 

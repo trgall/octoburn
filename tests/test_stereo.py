@@ -248,3 +248,32 @@ def test_the_real_rim_where_ruled_paper_and_bed_slats_repeat_offers_no_false_hei
     assert ok.mean() > 0.1                                      # a corner of the coverage: most of it has too few views
     assert float(above[ok].max()) < 14.0 and float(above[ok].min()) > -1.5
     assert (ok & ~((above < 1.0) | (above > 9.0))).sum() < 0.01 * ok.sum()      # paper or slate, nothing between
+
+
+# -- the height map's nodes are where the printer lays them (2026-12-07) -----------------------
+# The A350 turns a stated spacing of 28 mm into 27 (whole mm // 3 * 3). The nodes were sampled 28 mm
+# apart and read back 27 mm apart: every test above used spacings that divide by 3 and saw nothing.
+
+def sloping_result(slope=0.05, step=2.0):
+    """What stereo.measure would give for a plane rising `slope` mm per mm along X and Y, all trusted."""
+    xs = ys = np.arange(0.0, 341.0, step)
+    gx, gy = np.meshgrid(xs, ys)
+    shape = gx.shape
+    return dict(x=xs, y=ys, height=slope * (gx + gy), confidence=np.ones(shape), views=np.full(shape, 4),
+                baseline=np.full(shape, 60.0), window=3)
+
+
+def test_a_slope_is_read_at_the_printers_own_node_pitch_not_the_stated_spacing():
+    from lhp_pkg import heightmap
+    start, spacing = heightmap.firmware_geometry()            # (52, 43), (28, 28): the A350's mesh
+    assert heightmap.node_pitch(spacing) == (27.0, 27.0) and heightmap.node_pitch((30.0, 33.0)) == (30.0, 33.0)
+    hm = st.height_map(sloping_result(), start, spacing)
+    nodes = np.array(hm["nodes"])
+    for i, j in ((0, 0), (10, 0), (0, 10), (10, 10), (5, 7)):
+        there = 0.05 * (start[0] + 27.0 * i + start[1] + 27.0 * j)      # the plane where that node really is
+        assert nodes[i, j] == pytest.approx(there, abs=0.02), (i, j)
+    # ... and so the surface the compositor reads back is the plane, out to the far corner (it read
+    # 0.5 mm high there per axis when the nodes were sampled 28 mm apart)
+    surface = co.surface_from_map(hm["nodes"], hm["start"], hm["spacing"], (0.0, 0.0))
+    xs, ys = np.array([60.0, 180.0, 320.0, 320.0]), np.array([50.0, 200.0, 60.0, 310.0])
+    assert np.abs(surface(xs, ys) - 0.05 * (xs + ys)).max() < 0.03

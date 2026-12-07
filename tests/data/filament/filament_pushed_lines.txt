@@ -1,0 +1,16 @@
+# line <TAB> expected: "tool state" or "-" for a line that is not a sensor report
+Filament OUT T0	0 empty
+Filament IN T0	0 loaded
+Filament OUT T1	1 empty
+Filament IN T1	1 loaded
+echo:Filament IN T0	0 loaded
+echo:Filament OUT T0	0 empty
+Filament OUT	-
+Filament IN	-
+echo:Filament runout ON	-
+echo:Filament runout OFF	-
+No filemant!	-
+Filament OUT T0 extra	-
+ filament out t0	-
+Cap:FILAMENT_SENSOR_REPORT:1	-
+ok	-

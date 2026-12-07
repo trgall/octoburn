@@ -88,12 +88,13 @@ def test_the_automatic_flat_mode_uses_what_is_fitted_too(module, tmp_path):
 def test_a_focus_above_the_machines_z_limit_is_refused(module, tmp_path):
     # the fake machine's Z ends at 330 (M211): a bed at Z200 with 130 mm fitted cannot be focused on
     p, _ = flat(module, tmp_path, flat_bed_z=200.0, platform_height=130.0)
-    with pytest.raises(ValueError, match=r"focus would be at Z338\.60 .* above the machine's Z limit \(Z330\)"):
+    with pytest.raises(ValueError, match=r"focus would be Z338\.6 \(bed Z200\.00 \+ 10W offset 8\.60 \+ platform 130\), outside "
+                                         r"the Z travel \(above Z0, up to Z330\)"):
         p._api_bridge_mode(dict(mode="flat", height=0))
     assert p._grbl.context is None
     p._homed = True
     p._api_detect({})
-    assert p._auto_mode_step() is None and "Z limit" in p._auto_why        # and it is not set automatically either
+    assert p._auto_mode_step() is None and "outside the Z travel" in p._auto_why   # and it is not set automatically either
     p._settings.values["platform_height"] = 120.0                          # Z328.6: inside
     p._api_bridge_mode(dict(mode="flat", height=0))
     assert p._grbl.context.focus_z == pytest.approx(328.6)

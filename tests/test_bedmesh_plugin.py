@@ -719,7 +719,7 @@ def test_what_levelling_needs_is_not_blocked(module, tmp_path):
     p, machine = make(module, tmp_path)
     p._detected = dict(at=time.time(), toolhead="3DP", laser=False)
     for line in ("M420 S1", "M420 S0", "M420 V", "M420 Z0", "G1029 P5", "G1029 A", "G1029 S", "G1029 D0.1",
-                 "G28", "G1 X1 Y1", "M421 I0 J0 Z23.0", "M600", "M25", "M76"):
+                 "G28", "G1 X1 Y1", "M421 I0 J0 Z23.0"):                # M600, M25, M76: the filament guard's (filament.py)
         assert p.gcode_queuing(None, "queuing", line, None, line.split()[0], tags=FILE) is None, line
     assert notes(p, "refused") == []
 

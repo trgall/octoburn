@@ -377,3 +377,22 @@
     .lhp-chip-bad, .lhp-arm-pending { animation: none; }
     .lhp-arm-pending { box-shadow: 0 0 0 4px rgba(198, 40, 40, 0.35); }
 }
+
+/* the Filament card (Printing pane) */
+.lhp-fil-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 8px; }
+.lhp-fil-row .btn { flex: 0 0 150px; text-align: left; }
+.lhp-fil-row .btn i { margin-right: 3px; }
+.lhp-fil-row span { flex: 1 1 260px; }
+.lhp-fil-row .text-warning { flex-basis: 100%; margin-left: 160px; }
+.lhp-fil-hold { margin-bottom: 10px; }
+.lhp-fil-options { margin: 0 0 8px 160px; }
+.lhp-fil-options label.checkbox { margin-bottom: 3px; }
+.lhp-fil-checks li { align-items: flex-start; }
+.lhp-fil-checks li i { margin-top: 3px; }
+.lhp-fil-checks li .btn { flex: 0 0 auto; }
+.lhp-fil-grid label { display: block; font-size: 12px; line-height: 20px; margin-bottom: 6px; }
+.lhp-fil-grid input[type=number], .lhp-fil-grid select { margin: 0 2px; height: auto; padding: 2px 4px; }
+.lhp-fil-grid input[type=number] { width: 58px; }
+@media (max-width: 600px) {
+    .lhp-fil-row .text-warning, .lhp-fil-options { margin-left: 0; }
+}

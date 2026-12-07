@@ -3,6 +3,9 @@
     Every value here ends up in a move or decides when the head stops going down. The plugin checks each value when you
     save and again before each job, and a value outside its range is refused: the range is under each field. The probe
     routines never switch the laser on. Burns come only from LightBurn, through the bridge, while the laser is armed.
+    Heaters are left alone, with one exception for 3D printing: while a print is paused for a filament change (the
+    Filament card on the tab's Printing pane, which also holds its settings), the nozzle is cooled to a standby
+    temperature and reheated, never above what the job itself had set.
   </div>
 
   <h4>The bed and the laser module</h4>
@@ -50,7 +53,7 @@
         <input type="number" id="lhp-set-module_gap" min="0" max="30" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.module_gap">
         <span class="add-on">mm</span>
       </div>
-      <span class="help-block">How far the laser module's lowest point is above the work when the laser is in focus. 10 for the bare 10W hood; measure it if an air-assist nozzle or anything else hangs lower (a few mm is usual with a nozzle). Everything that keeps the module off the work uses this one number: close-ups and the marker search keep clear by it, the obstacle guard counts an object taller than it as in the way, and the height map warns when an object's height range reaches it. Allowed: 0 to 30 mm.</span>
+      <span class="help-block">How far the laser module's lowest point is above the work when the laser is in focus. 10 for the bare 10W hood; measure it if an air-assist nozzle or anything else hangs lower (a few mm is usual with a nozzle). Everything that keeps the module off the work uses this one number: close-ups and the marker search keep clear by it, the obstacle guard counts an object taller than it as in the way, the height map warns when an object's height range reaches it, and a height map that dips so far below its lowest probed point, outside the probed area, that the module could touch there is refused. Allowed: 0 to 30 mm.</span>
     </div>
   </div>
   <div class="control-group">
