@@ -21,7 +21,7 @@ advise_scan() says whether the job, turned 90 degrees, would need less Z motion.
 
 The motion model, and what it leaves out
 ----------------------------------------
-From the firmware's planner as tasks/research note section 1.2 reads it (Marlin 2.0 with
+From the firmware's planner as read in the Snapmaker2-Controller source, v4.7.2 (Marlin 2.0 with
 junction deviation; not yet checked against a timed run on the machine):
 
 - Positions are rounded to motor steps (160, 160, 400 per mm). A move of fewer than 6 steps on
@@ -501,7 +501,11 @@ def _n(v):
     return "0" if text in ("-0", "") else text
 
 
-def comparison_pattern(origin=(0.0, 0.0), power=128, line_power=64, seed=1, line_step=0.1, raster_speed=3000.0):
+PATTERN_PARTS = ("fill", "dither", "hairlines", "grid", "circles")
+
+
+def comparison_pattern(origin=(0.0, 0.0), power=128, line_power=64, seed=1, line_step=0.1, raster_speed=3000.0,
+                       parts=PATTERN_PARTS):
     """The comparison pattern (about 40 x 30 mm from origin, LightBurn mm) as the plain GRBL lines
     LightBurn streams: absolute G0 and G1 for vectors, and for the two rasters an absolute G0, then
     G91 relative G1 runs with S0 overscan (2.5 % of the speed in mm/s) and line steps, then G90.
@@ -511,8 +515,13 @@ def comparison_pattern(origin=(0.0, 0.0), power=128, line_power=64, seed=1, line
     - a dithered patch (half the 0.1 mm dots on, from a seeded generator), X 14..24, Y 12..20;
     - a grid of lines 2 mm apart, X 26..34, Y 12..22, at 1500 mm/min;
     - three circles (radius 4.5, 3.5 and 2.5) along the bottom, at 1500 mm/min.
+
+    parts: which of PATTERN_PARTS to write (each stays where it is in the whole pattern).
     """
     import random
+    unknown = [name for name in parts if name not in PATTERN_PARTS]
+    if unknown:
+        raise SurfaceError("the pattern has no part %r: %s" % (unknown[0], ", ".join(PATTERN_PARTS)))
     ox, oy = origin
     out = ["G00 G17 G40 G21 G54", "G90", "M4", "M8"]
     over = 0.025 * raster_speed / 60.0
@@ -520,6 +529,8 @@ def comparison_pattern(origin=(0.0, 0.0), power=128, line_power=64, seed=1, line
     rows = int(round(8.0 / line_step))
     for x0, dithered in ((2.0, False), (14.0, True)):
         width, dots = 10.0, int(round(10.0 / line_step))
+        if ("dither" if dithered else "fill") not in parts:
+            continue
         out += ["G0 X%sY%s" % (_n(ox + x0 - over), _n(oy + 12.0)), "G91"]
         first = True
         for row in range(rows):
@@ -548,15 +559,15 @@ def comparison_pattern(origin=(0.0, 0.0), power=128, line_power=64, seed=1, line
         out.append("G0 X%sY%s" % (_n(ox + points[0][0]), _n(oy + points[0][1])))
         for k, (x, y) in enumerate(points[1:]):
             out.append("G1 X%sY%s%s" % (_n(ox + x), _n(oy + y), "S%dF%s" % (line_power, _n(speed)) if k == 0 else ""))
-    for k, speed in enumerate((300.0, 900.0, 1500.0)):
+    for k, speed in enumerate((300.0, 900.0, 1500.0) if "hairlines" in parts else ()):
         path([(0.0, 24.0 + 2 * k), (34.0, 24.0 + 2 * k)], speed)
-    for k, speed in enumerate((300.0, 900.0, 1500.0)):
+    for k, speed in enumerate((300.0, 900.0, 1500.0) if "hairlines" in parts else ()):
         path([(36.0 + 2 * k, 0.0), (36.0 + 2 * k, 30.0)], speed)
-    for k in range(5):
+    for k in range(5 if "grid" in parts else 0):
         path([(26.0 + 2 * k, 12.0), (26.0 + 2 * k, 22.0)] if k % 2 == 0 else [(26.0 + 2 * k, 22.0), (26.0 + 2 * k, 12.0)], 1500.0)
-    for k in range(6):
+    for k in range(6 if "grid" in parts else 0):
         path([(26.0, 12.0 + 2 * k), (34.0, 12.0 + 2 * k)] if k % 2 == 0 else [(34.0, 12.0 + 2 * k), (26.0, 12.0 + 2 * k)], 1500.0)
-    for cx, cy, r in ((5.0, 5.0, 4.5), (15.0, 4.0, 3.5), (23.0, 3.0, 2.5)):
+    for cx, cy, r in ((5.0, 5.0, 4.5), (15.0, 4.0, 3.5), (23.0, 3.0, 2.5)) if "circles" in parts else ():
         n = max(24, int(math.ceil(math.pi / math.acos(1.0 - 0.01 / r))))
         path([(cx + r * math.cos(2 * math.pi * k / n), cy + r * math.sin(2 * math.pi * k / n)) for k in range(n + 1)], 1500.0)
     out += ["M9", "G1 S0", "M5", "G90", "M2"]
@@ -564,4 +575,4 @@ def comparison_pattern(origin=(0.0, 0.0), power=128, line_power=64, seed=1, line
 
 
 __all__ = ["Limits", "Setup", "simulate", "simulate_lines", "simulate_job", "steps_from_lines", "load_job", "compare", "table",
-           "report", "advise_scan", "comparison_pattern", "PATTERN_SIZE"]
+           "report", "advise_scan", "comparison_pattern", "PATTERN_SIZE", "PATTERN_PARTS"]

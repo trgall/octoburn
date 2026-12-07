@@ -272,7 +272,7 @@ def test_on_flat_ground_in_focus_the_clearance_is_the_modules_gap():
 @pytest.mark.parametrize("gap, r, degrees", [(2.0, 3.0, 27.0), (2.0, 5.0, 17.0), (2.0, 10.0, 9.0), (2.0, 20.0, 4.0),
                                              (10.0, 10.0, 44.0), (10.0, 20.0, 25.0)])
 def test_a_part_at_radius_r_clears_the_slopes_the_design_note_lists_with_half_a_millimetre(gap, r, degrees):
-    """Note 4.5: the steepest plane a low part r from the beam clears with 0.5 mm to spare."""
+    """The design study's table: the steepest plane a low part r from the beam clears with 0.5 mm to spare."""
     f = sf.plane((0, 0, 80, 80), degrees, cell=0.25).with_ceiling("max")
     pad = sf.ModuleProfile([(-r, -r, r, r, gap)])
     exact = gap - r * math.tan(math.radians(degrees))

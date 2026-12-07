@@ -52,7 +52,8 @@ with Z fixed at its middle, so the focus error inside a band is at most T / 2.
 - Every piece gets a beam-off run-in and run-out along its own direction, long enough to reach
   speed (v * v / 2a, times run_factor). They cross the neighbouring bands, so their Z rises
   wherever the module would otherwise come within margin of the ground, by at most run_lift;
-  past that, or over unmeasured ground with no ceiling, the run is cut short.
+  past that, or over unmeasured ground with no ceiling, the run is cut short. A run is written
+  as equal moves of at least 1 mm and 20 ms, as follow's knots are.
 - Order: highest band first (order="down"). Z between bands then only ever steps down, with
   gravity; an error in the map or a Z axis that lost steps shows as a focus error on the high
   ground while the module is still clear of everything, and the closest pass, low beside higher
@@ -793,7 +794,7 @@ def _cut(stroke, field, thickness, hysteresis, min_piece, edge_margin, every=0.1
 
 
 def plan_bands(moves, setup, thickness=0.3, hysteresis=0.05, min_piece=1.0, order="down", seg_max=5.0,
-               gap_max=5.0, run_factor=1.25, run_min=0.5, run_lift=2.0, link=1.0):
+               gap_max=5.0, run_factor=1.25, run_min=0.5, run_lift=2.0, link=1.0, knot_min=1.0, min_block_s=0.02):
     """The whole job in height bands: a Plan. See the module's text."""
     if not thickness > 0:
         raise SurfaceError("a band's thickness must be above 0")
@@ -855,7 +856,7 @@ def plan_bands(moves, setup, thickness=0.3, hysteresis=0.05, min_piece=1.0, orde
     for band in sorted(bands, reverse=(order == "down")):
         for region in bands[band]:
             for p in region:
-                _band_piece(head, p, lim, seg_max, run_factor, run_min, run_lift)
+                _band_piece(head, p, lim, seg_max, run_factor, run_min, run_lift, knot_min, min_block_s)
                 count += 1
     if moves and head.pos is not None and moves[-1]["g"] == 0:
         last = moves[-1]                          # LightBurn's own last travel, to its finish position
@@ -866,20 +867,21 @@ def plan_bands(moves, setup, thickness=0.3, hysteresis=0.05, min_piece=1.0, orde
                 dict(burned_mm=head.burned, bands=len(bands), pieces=count, thickness=thickness, order=order))
 
 
-def _run_points(head, start, d, length, z, run_lift):
+def _run_points(head, start, d, length, z, run_lift, pitch):
     """A beam-off run of this length from start along d, as [(u, v, focal height)] going away
-    from start, every millimetre: at the band's Z, raised where the module needs it, and cut
-    short where it would need more than run_lift, leave the work area, or cannot be known."""
-    out, n = [], int(math.ceil(length - 1e-9))
+    from start in equal moves of at least pitch: at the band's Z, raised where the module needs
+    it, and cut short where it would need more than run_lift, leave the work area, or cannot be
+    known."""
+    out, n = [], max(1, int(length / pitch + 1e-9))
     bounds = head.setup.bounds
     for k in range(1, n + 1):
-        s = min(float(k), length)
+        s = length * k / n
         u, v = start[0] + d[0] * s, start[1] + d[1] * s
         if bounds is not None and not (bounds[0] <= u <= bounds[2] and bounds[1] <= v <= bounds[3]):
             break
         zf = z
         if head.setup.check_clearance:
-            need = (head.need_burn if head._h(u, v) is not None else head.need_travel).at(u, v) + head.setup.margin
+            need = head._need_at(u, v) + head.setup.margin
             if need > z + run_lift:                       # also where nothing is known and there is no ceiling
                 break
             zf = max(z, need)
@@ -887,15 +889,18 @@ def _run_points(head, start, d, length, z, run_lift):
     return out
 
 
-def _band_piece(head, piece, lim, seg_max, run_factor, run_min, run_lift):
+def _band_piece(head, piece, lim, seg_max, run_factor, run_min, run_lift, knot_min, min_block_s):
     subs, z = piece["subs"], piece["z"]
     first, last = subs[0], subs[-1]
 
     def reach(speed):
         return max(run_min, run_factor * (min(speed / 60.0, lim.v_xy) ** 2) / (2.0 * lim.a_xy))
     d_in, d_out = first["seg"]["d"], last["seg"]["d"]
-    run_in = _run_points(head, first["a"], (-d_in[0], -d_in[1]), reach(first["seg"]["speed"]), z, run_lift)
-    run_out = _run_points(head, last["b"], d_out, reach(last["seg"]["speed"]), z, run_lift)
+    def pitch(speed):                                     # no move under knot_min or min_block_s of motion
+        return max(knot_min, min(speed / 60.0, lim.v_xy) * min_block_s)
+    run_in = _run_points(head, first["a"], (-d_in[0], -d_in[1]), reach(first["seg"]["speed"]), z, run_lift,
+                         pitch(first["seg"]["speed"]))
+    run_out = _run_points(head, last["b"], d_out, reach(last["seg"]["speed"]), z, run_lift, pitch(last["seg"]["speed"]))
     if run_in:
         u, v, zf = run_in[-1]
         head._travel(u, v, zf)

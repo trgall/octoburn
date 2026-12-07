@@ -644,6 +644,7 @@ def test_every_band_piece_has_a_beam_off_run_in_and_run_out_long_enough_to_reach
         run, j = 0.0, k - 1
         while p[j]["kind"] == "feed":
             assert p[j]["s"] == 0 and p[j]["f"] >= 3000
+            assert math.hypot(p[j]["b"][0] - p[j]["a"][0], p[j]["b"][1] - p[j]["a"][1]) >= 1.0      # no move under 1 mm
             run += math.hypot(p[j]["b"][0] - p[j]["a"][0], p[j]["b"][1] - p[j]["a"][1])
             j -= 1
         assert run >= need * 1.2 and p[j]["kind"] in ("travel", "z")
@@ -706,6 +707,7 @@ def test_a_band_run_in_beside_a_wall_is_lifted_or_cut_short_never_driven_into_it
     assert out and max(s["b"][0] for s in out) < 49.0     # cut short of the 6.25 mm it would like
     free = [s for s in path(plan) if s["kind"] == "feed" and 30.0 < s["b"][0] < 40.0 and abs(s["b"][1] - 32) < 1e-9]
     assert max(s["b"][0] for s in free) == pytest.approx(30.0 + 1.25 * 100.0 ** 2 / 2000.0)
+    assert [round(s["b"][0] - s["a"][0], 4) for s in free] == [2.0833] * 3     # equal moves, none under 20 ms at 100 mm/s
 
 
 def test_bands_cross_unmeasured_ground_above_its_ceiling_and_refuse_to_burn_on_it():

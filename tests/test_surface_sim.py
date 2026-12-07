@@ -117,8 +117,8 @@ def test_the_focus_error_of_a_flat_job_on_a_ramp_is_the_ramps_own_height():
 
 
 def test_dots_shorter_than_a_millimetre_are_held_back_as_the_firmware_holds_them():
-    """Section 1.2 of the note: a block under 1 mm is capped at v2 = length / 0.18 x acceleration:
-    0.1 mm dots at 23.6 mm/s on flat work, so 3000 mm/min dots take about twice their time."""
+    """As the firmware's planner reads: a block under 1 mm is capped at v2 = length / 0.18 x
+    acceleration: 0.1 mm dots at 23.6 mm/s on flat work, so 3000 mm/min dots take about twice their time."""
     field, s = flat_at_focus()
     fast = ss.simulate(sp.plan_flat(job(*dots(30, 30, 400, 3000)), s))
     cap = math.sqrt(0.1 / 0.18 * 1000.0)
@@ -316,6 +316,22 @@ def test_the_comparison_pattern_holds_what_the_protocol_asks_for():
     assert sum(math.hypot(m["u"] - p["u"], m["v"] - p["v"]) for p, m in circles) == pytest.approx(2 * math.pi * 10.5, rel=0.01)
 
 
+def test_the_pattern_can_be_written_a_part_at_a_time_each_where_it_lies_in_the_whole():
+    whole = sp.read_job(ss.comparison_pattern())
+    total = 0.0
+    for part in ss.PATTERN_PARTS:
+        moves = sp.read_job(ss.comparison_pattern(parts=[part]))
+        burnt = sum(math.hypot(m["u"] - p["u"], m["v"] - p["v"]) for p, m in zip(moves, moves[1:]) if m["fire"])
+        assert burnt > 50.0
+        total += burnt
+    assert total == pytest.approx(sum(math.hypot(m["u"] - p["u"], m["v"] - p["v"]) for p, m in zip(whole, whole[1:]) if m["fire"]))
+    dither = sp.read_job(ss.comparison_pattern(parts=["dither"]))
+    assert min(m["u"] for m in dither if m["fire"]) >= 14.0 - 1e-6 and max(m["u"] for m in dither if m["fire"]) <= 24.0 + 1e-6
+    assert ss.comparison_pattern(parts=["dither"])[4] == "G0 X12.75Y12"
+    with pytest.raises(sf.SurfaceError, match="no part 'stars'"):
+        ss.comparison_pattern(parts=["fill", "stars"])
+
+
 def test_a_saved_gcode_file_is_read_as_it_is_and_a_stream_log_without_its_status_queries(tmp_path):
     path = tmp_path / "job.gcode"
     path.write_text("G90\nM3\nG0 X1Y1\n; a comment\nG1 X5S10F600\n")
@@ -376,6 +392,8 @@ def test_the_tool_writes_the_test_pattern_and_says_what_is_missing(tool, tmp_pat
     assert tool.main(["--make-test-pattern", str(out), "--at", "100", "60"]) == 0
     assert "40 x 30 mm from X100 Y60" in capsys.readouterr().out
     assert out.read_text().splitlines() == ss.comparison_pattern(origin=(100.0, 60.0))
+    assert tool.main(["--make-test-pattern", str(tmp_path / "grid.gcode"), "--parts", "grid"]) == 0
+    assert (tmp_path / "grid.gcode").read_text().splitlines() == ss.comparison_pattern(parts=["grid"])
     assert tool.main(["--job", str(out), "--synthetic", "ramp:10"]) == 2
     assert "unknown synthetic surface" in capsys.readouterr().err
     assert tool.main(["--job", str(tmp_path / "missing.gcode"), "--synthetic", "flat"]) == 2

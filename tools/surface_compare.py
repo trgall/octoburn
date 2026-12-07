@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Score the two ways of burning on a surface that is not flat, offline: no printer, no OctoPrint.
 
-  surface_compare.py --make-test-pattern OUT.gcode [--at X Y]
+  surface_compare.py --make-test-pattern OUT.gcode [--at X Y] [--parts LIST]
       Writes the comparison pattern (about 40 x 30 mm: hairlines along and across at 300, 900 and
       1500 mm/min, a half-power fill and a dithered patch at 3000 mm/min with 0.1 mm lines, a grid,
-      three circles) as the plain GRBL lines LightBurn sends.
+      three circles) as the plain GRBL lines LightBurn sends. --parts fill,dither,hairlines,grid,circles
+      writes only some of it, each part where it lies in the whole.
 
   surface_compare.py --job FILE (--field FILE | --synthetic SPEC) [options]
       Plans the job on the surface with each strategy, runs each plan through the motion model and
@@ -133,6 +134,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--make-test-pattern", metavar="OUT")
     ap.add_argument("--at", type=float, nargs=2, default=(0.0, 0.0), metavar=("X", "Y"))
+    ap.add_argument("--parts", default=",".join(surface_sim.PATTERN_PARTS))
     ap.add_argument("--job")
     ap.add_argument("--after")
     ap.add_argument("--until")
@@ -156,7 +158,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         if args.make_test_pattern:
-            lines = surface_sim.comparison_pattern(origin=tuple(args.at))
+            lines = surface_sim.comparison_pattern(origin=tuple(args.at),
+                                                   parts=[p.strip() for p in args.parts.split(",") if p.strip()])
             with open(args.make_test_pattern, "w") as handle:
                 handle.write("\n".join(lines) + "\n")
             print("wrote %s: %d lines, %g x %g mm from X%g Y%g"
