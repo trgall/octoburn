@@ -1938,6 +1938,16 @@ $(function () {
             var b = self.bridge() || {};
             return "Laser armed: " + (self.uiModeName() || "?") + " mode, " + self.uiArmClock() + " left";
         });
+        // For a screen reader: the laser's state in one line that changes only when the state does.
+        // The chips are worked out again every second while armed (the clock), so they are not a
+        // live region; this hidden line beside them is. No time in it, on purpose.
+        self.uiSafetySpoken = ko.pureComputed(function () {
+            if (self.uiStatusUnknown()) return "Status unknown: OctoPrint is not answering. The laser may be armed.";
+            if (!self.uiStatusKnown()) return "";
+            if (self.uiAlarm()) return "Alarm: LightBurn's job was stopped. " + self.uiAlarm();
+            if (self.uiArmed()) return "The laser is armed: " + (self.uiModeName() || "no") + " mode. LightBurn can fire the laser now.";
+            return self.uiState().text + ".";
+        });
         self.uiChips = ko.pureComputed(function () {
             var chips = [];
             if (self.uiStatusUnknown()) {

@@ -10,6 +10,7 @@
 
   <!-- the status strip: what is fitted and what can fire, on every pane -->
   <div class="lhp-head">
+    <span class="lhp-sr" role="status" aria-live="polite" data-bind="text: uiSafetySpoken"></span>
     <div class="lhp-chips" data-bind="foreach: uiChips">
       <span data-bind="css: $parent.uiChipCss(level), attr: {title: title || ''}">
         <i data-bind="css: icon"></i>
@@ -50,16 +51,16 @@
     </div>
     <button class="btn btn-danger" data-bind="click: abort"><i class="fas fa-stop"></i> Stop</button>
   </div>
-  <div class="lhp-bar lhp-bar-tap" data-bind="visible: waitingForTap">
+  <div class="lhp-bar lhp-bar-tap" role="alert" data-bind="visible: waitingForTap">
     <i class="fas fa-hand-point-up"></i>
     <strong>Tap the probe pin with a finger now.</strong>
     <span class="lhp-bar-note">Push the deployed pin up gently. The job starts when the probe feels it, and gives up after 60 s.</span>
     <button class="btn btn-danger" data-bind="click: abort"><i class="fas fa-stop"></i> Stop</button>
   </div>
-  <div class="alert alert-error lhp-alert" data-bind="visible: error">
+  <div class="alert alert-error lhp-alert" role="alert" data-bind="visible: error">
     <i class="fas fa-times-circle"></i> <span data-bind="text: error"></span>
   </div>
-  <div class="alert alert-error lhp-alert" data-bind="visible: settingsError">
+  <div class="alert alert-error lhp-alert" role="alert" data-bind="visible: settingsError">
     <i class="fas fa-cog"></i> <strong>The settings are not safe to use:</strong> <span data-bind="text: settingsError"></span>
   </div>
 
@@ -70,7 +71,7 @@
     <h4>No laser fitted</h4>
     <p class="muted"><span data-bind="text: detectedText"></span> Heating and 3D prints are allowed, so the laser tools are hidden.</p>
   </div>
-  <div class="alert alert-error lhp-alert" data-bind="visible: !headSwapReady()">
+  <div class="alert alert-error lhp-alert" role="alert" data-bind="visible: !headSwapReady()">
     <h4><i class="fas fa-ban"></i> Not ready to 3D print</h4>
     <p data-bind="text: headSwapText"></p>
     <button class="btn btn-primary" data-bind="click: readyToPrint, enable: canProbe() && printerReady()">Get ready to 3D print</button>
@@ -86,7 +87,7 @@
   <div class="alert alert-info lhp-alert" data-bind="visible: headSwapInfo().restart">
     <i class="fas fa-redo"></i> Restart OctoPrint (System menu, Restart OctoPrint) to apply the ThermalRunaway change.
   </div>
-  <p class="lhp-msg" data-bind="text: headSwapMessage, visible: headSwapMessage"></p>
+  <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: headSwapMessage, visible: headSwapMessage"></p>
 
   <div class="alert lhp-alert" data-bind="visible: isLaser() && detectedWarning() && uiProbeOnline() && !uiArmed()">
     <i class="fas fa-exclamation-triangle"></i>
@@ -94,9 +95,9 @@
     cannot burn. The laser refuses to fire unless it is seated on the head.
   </div>
   <!-- ko if: isLaser -->
-  <ul class="nav nav-pills lhp-nav" data-bind="foreach: uiTabs">
-    <li data-bind="css: {active: $parent.uiActive() === id}">
-      <a href="#" data-bind="click: function () { $parent.uiSelect(id); }"><i data-bind="css: icon"></i> <span data-bind="text: label"></span></a>
+  <ul class="nav nav-pills lhp-nav" role="tablist" aria-label="OctoBurn pages" data-bind="foreach: uiTabs">
+    <li role="presentation" data-bind="css: {active: $parent.uiActive() === id}">
+      <a href="#" role="tab" data-bind="click: function () { $parent.uiSelect(id); }, attr: {'aria-selected': $parent.uiActive() === id ? 'true' : 'false'}"><i data-bind="css: icon"></i> <span data-bind="text: label"></span></a>
     </li>
   </ul>
   <!-- /ko -->
@@ -140,7 +141,7 @@
         </label>
         <button class="btn btn-small btn-primary" data-bind="click: uiPlatformSave, visible: uiPlatformChanged, enable: canProbe() && !running()">Save what is on the bed</button>
         <p class="lhp-small" data-bind="text: uiPlatformText"></p>
-        <p class="lhp-msg" data-bind="text: uiPlatformMessage, visible: uiPlatformMessage"></p>
+        <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: uiPlatformMessage, visible: uiPlatformMessage"></p>
       </fieldset>
       <label class="radio lhp-choice">
         <input type="radio" name="lhp_focus" value="bed" data-bind="checked: uiFocusMode">
@@ -173,7 +174,7 @@
         <button class="btn" data-bind="click: function () { bridgeMode('off'); }, enable: canProbe() && bridge().mode" title="LightBurn can no longer move the head. Nothing sets a mode by itself until you pick one again, also after OctoPrint restarts"><i class="fas fa-stop"></i> Off</button>
       </div>
       <p class="lhp-describe" data-bind="visible: bridge().mode, text: bridgeDescribeText"></p>
-      <p class="lhp-msg" data-bind="text: focusMessage, visible: focusMessage"></p>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: focusMessage, visible: focusMessage"></p>
       <p class="muted lhp-small">
         <i class="fas fa-shield-alt"></i> <span data-bind="text: obstaclesText"></span>
         <span data-bind="text: obstacleRuleText"></span>
@@ -224,7 +225,7 @@
       </div>
       <p class="lhp-preview text-warning" data-bind="visible: !uiArmed() && uiArmBlock(), text: uiArmBlock"></p>
       <p class="muted lhp-small" data-bind="visible: !uiArmed() && !uiArmBlock(), text: uiArmNote"></p>
-      <p class="lhp-msg text-error" data-bind="text: laserMessage, visible: laserMessage"></p>
+      <p class="lhp-msg text-error" role="status" aria-live="polite" data-bind="text: laserMessage, visible: laserMessage"></p>
     </div>
 
     <div class="lhp-card">
@@ -234,7 +235,7 @@
         <button class="btn btn-small" data-bind="click: purifierStop, enable: purifierInfo().power || (purifierInfo().phase && purifierInfo().phase !== 'idle')"><i class="fas fa-stop"></i> Stop the purifier</button>
         <button class="btn btn-small" data-bind="click: purifierTest, enable: canProbe() && printerReady() && purifierInfo().phase === 'idle' && !running()" title="Socket on, gear 1 for 5 s, then off: checks the wiring">Test (5 s)</button>
       </div>
-      <p class="lhp-msg" data-bind="text: purifierMessage, visible: purifierMessage"></p>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: purifierMessage, visible: purifierMessage"></p>
     </div>
 
     <div class="lhp-card">
@@ -260,7 +261,7 @@
         <button class="btn btn-small" data-bind="click: burnClear, enable: canProbe() && !running()"><i class="fas fa-trash"></i> Clear the list</button>
       </div>
       <p class="muted lhp-small" data-bind="visible: !(burnHistory() || {}).enabled">The close-up after a burn is off (OctoBurn settings, Head camera and close-ups).</p>
-      <p class="lhp-msg text-error" data-bind="text: burnMessage, visible: burnMessage"></p>
+      <p class="lhp-msg text-error" role="status" aria-live="polite" data-bind="text: burnMessage, visible: burnMessage"></p>
     </div>
   </div>
 
@@ -278,7 +279,8 @@
       <!-- ko if: closeupImage -->
       <div class="lhp-closeup laserheightprobe-closeup">
         <img data-bind="attr: {src: closeupSrc}" alt="Photo of the bed from above">
-        <svg viewBox="0 0 320 350" preserveAspectRatio="none"
+        <svg viewBox="0 0 320 350" preserveAspectRatio="none" role="img"
+             aria-label="The bed: your box in yellow, where the module will go dashed in red, obstacles in red. Drag with the mouse to draw the box."
              data-bind="event: {mousedown: closeupDragStart, mousemove: closeupDragMove, mouseup: closeupDragEnd, mouseleave: closeupDragEnd}">
           <!-- ko if: closeupPlanData -->
           <rect fill="none" stroke="#e33" stroke-width="0.8" stroke-dasharray="3,2"
@@ -314,7 +316,7 @@
         <span data-bind="text: closeupStandoffWarning"></span>
         <button class="btn btn-mini" data-bind="click: closeupStandoffFix, enable: canProbe() && !running(), visible: closeupStandoffSuggest() !== null">Set Stand-off to <span data-bind="text: closeupStandoffSuggest"></span> mm</button>
       </p>
-      <p class="lhp-msg" data-bind="text: closeupMessage, visible: closeupMessage"></p>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: closeupMessage, visible: closeupMessage"></p>
     </div>
 
     <div class="lhp-card">
@@ -327,9 +329,9 @@
         <button class="btn" data-bind="click: obstacleClear, enable: canProbe() && obstacles().length">Clear obstacles</button>
       </div>
       <p class="muted lhp-small" data-bind="text: dotText"></p>
-      <p class="lhp-msg" data-bind="text: dotMessage, visible: dotMessage"></p>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: dotMessage, visible: dotMessage"></p>
       <p class="muted lhp-small" data-bind="text: obstaclesText"></p>
-      <p class="lhp-msg text-error" data-bind="text: obstacleMessage, visible: obstacleMessage"></p>
+      <p class="lhp-msg text-error" role="status" aria-live="polite" data-bind="text: obstacleMessage, visible: obstacleMessage"></p>
     </div>
 
     <div class="lhp-card">
@@ -360,7 +362,7 @@
         </tbody>
       </table>
       <p class="muted lhp-small" data-bind="visible: markersRows().length">Positions are in LightBurn millimetres. A marker's side should measure the size you entered.</p>
-      <p class="lhp-msg" data-bind="text: markersMessage, visible: markersMessage"></p>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: markersMessage, visible: markersMessage"></p>
     </div>
 
     <div class="lhp-card">
@@ -440,7 +442,7 @@
         <button class="btn" data-bind="click: buildMap, enable: canProbe() && rows().length && !running()">From the probe results</button>
         <span class="muted lhp-small">Run a grid of points on the Probe tab first.</span>
       </div>
-      <p class="lhp-msg" data-bind="text: mapMessage, visible: mapMessage"></p>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: mapMessage, visible: mapMessage"></p>
     </div>
   </div>
 
@@ -471,11 +473,11 @@
       <!-- ko ifnot: rotary -->
       <p class="muted">Not measured yet.</p>
       <!-- /ko -->
-      <p class="lhp-msg" data-bind="text: uiRotaryCheck, visible: uiRotaryCheck"></p>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: uiRotaryCheck, visible: uiRotaryCheck"></p>
       <details class="lhp-small lhp-demo">
         <summary>What a rotary burn looks like</summary>
         <video class="lhp-demo-video" src="plugin/laserheightprobe/static/img/rotary-burn.mp4" poster="plugin/laserheightprobe/static/img/rotary-burn.jpg"
-               preload="none" muted loop playsinline controls></video>
+               preload="none" muted loop playsinline controls aria-label="A rotary burn, filmed from the side: described below"></video>
         <p class="muted">The 2W infrared burning a photo onto a 79 mm steel bottle from LightBurn. Each line runs along
           the bottle and the chuck turns between lines. The white spot is the beam. Side camera, double speed.</p>
       </details>
@@ -506,7 +508,7 @@
         <button class="btn btn-small" data-bind="click: uiRotaryResume, visible: rotary() && rotary().partial, enable: canProbe() && !running() && printerReady() && sessionOk()">Resume</button>
         <span class="muted lhp-small" data-bind="visible: !sessionOk() || !probeConfigured(), text: probeNeedText"></span>
       </div>
-      <p class="lhp-msg" data-bind="text: uiRotaryMeasure, visible: uiRotaryMeasure"></p>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: uiRotaryMeasure, visible: uiRotaryMeasure"></p>
     </div>
 
     <div class="lhp-card">
@@ -515,7 +517,7 @@
       <div class="lhp-actions">
         <button class="btn" data-bind="click: uiRotaryDotCheck, enable: uiHasCamera() && canProbe() && printerReady() && !running() && !dotBusy() && dotInfo().calibrated && rotary() && rotary().complete"><i class="far fa-dot-circle"></i> Check the height</button>
       </div>
-      <p class="lhp-msg" data-bind="text: uiRotaryDot, visible: uiRotaryDot"></p>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: uiRotaryDot, visible: uiRotaryDot"></p>
     </div>
 
     <div class="lhp-card">
@@ -568,19 +570,19 @@
         <code>ref</code> after the point on the bare bed, and <code>datum</code> after the point you will focus LightBurn on
         (the first point if you mark none).
       </p>
-      <textarea rows="6" class="input-block-level laserheightprobe-points" data-bind="value: pointsText, enable: canProbe"></textarea>
+      <textarea rows="6" class="input-block-level laserheightprobe-points" aria-label="Points to measure, one X Y per line" data-bind="value: pointsText, enable: canProbe"></textarea>
       <div class="lhp-actions">
         <button class="btn btn-small" data-bind="click: savePoints, enable: canProbe">Save points</button>
         <button class="btn btn-small" data-bind="click: addPosition, enable: canProbe() && !running()"
                 title="Reads M114 and adds where the pin is now: head position plus the probe XY offset">Add current position</button>
       </div>
       <form class="form-inline laserheightprobe-grid lhp-fields" data-bind="submit: makeGrid">
-        Grid from X <input type="number" step="any" class="input-mini" data-bind="value: gridX0">
-        Y <input type="number" step="any" class="input-mini" data-bind="value: gridY0">
-        to X <input type="number" step="any" class="input-mini" data-bind="value: gridX1">
-        Y <input type="number" step="any" class="input-mini" data-bind="value: gridY1">,
-        <input type="number" step="1" min="1" max="20" class="input-mini" data-bind="value: gridNx"> by
-        <input type="number" step="1" min="1" max="20" class="input-mini" data-bind="value: gridNy"> points
+        Grid from X <input type="number" step="any" class="input-mini" aria-label="Grid from X" data-bind="value: gridX0">
+        Y <input type="number" step="any" class="input-mini" aria-label="Grid from Y" data-bind="value: gridY0">
+        to X <input type="number" step="any" class="input-mini" aria-label="Grid to X" data-bind="value: gridX1">
+        Y <input type="number" step="any" class="input-mini" aria-label="Grid to Y" data-bind="value: gridY1">,
+        <input type="number" step="1" min="1" max="20" class="input-mini" aria-label="Points along X" data-bind="value: gridNx"> by
+        <input type="number" step="1" min="1" max="20" class="input-mini" aria-label="Points along Y" data-bind="value: gridNy"> points
         <button class="btn btn-small" type="submit" data-bind="enable: canProbe">Replace the list</button>
       </form>
     </div>
@@ -612,7 +614,7 @@
               <td data-bind="text: $parent.num(height, true)"></td>
               <td data-bind="text: $parent.num(focus, false)"></td>
               <td><strong data-bind="text: $parent.num(lightburn, true)"></strong></td>
-              <td><input type="radio" name="laserheightprobe_datum" data-bind="checked: $parent.datumText, value: String(index)"></td>
+              <td><input type="radio" name="laserheightprobe_datum" data-bind="checked: $parent.datumText, value: String(index), attr: {'aria-label': 'Point ' + (index + 1) + ' is the datum'}"></td>
             </tr>
             <!-- /ko -->
           </tbody>
@@ -628,7 +630,7 @@
         <span class="muted" data-bind="text: copyMessage"></span>
       </div>
       <!-- /ko -->
-      <textarea readonly rows="6" id="laserheightprobe_text" class="input-block-level laserheightprobe-text" data-bind="value: tableText, visible: rows().length"></textarea>
+      <textarea readonly rows="6" id="laserheightprobe_text" class="input-block-level laserheightprobe-text" aria-label="The results as text, to copy" data-bind="value: tableText, visible: rows().length"></textarea>
     </div>
 
     <div class="lhp-card">
@@ -686,7 +688,7 @@
       <h5><i class="fas fa-microchip"></i> Laser module</h5>
       <p>
         <!-- ko if: pickModule -->
-        <select data-bind="options: modules, optionsText: moduleLabel, optionsValue: 'name', value: selectedModule, enable: canProbe() && !running()" title="M1006 cannot name this laser: pick it"></select>
+        <select aria-label="Laser module" data-bind="options: modules, optionsText: moduleLabel, optionsValue: 'name', value: selectedModule, enable: canProbe() && !running()" title="The printer cannot name this laser: pick it"></select>
         <!-- /ko -->
         <!-- ko ifnot: pickModule -->
         <strong data-bind="text: selectedModule"></strong> <span class="muted">(from M1006)</span>
@@ -732,15 +734,15 @@
         <li>
           Swap the laser in (no power cycle: it stayed plugged in). Jog it over the same spot to best focus with the beam off:
           <div class="lhp-fields">
-            Laser focus Z <input type="number" step="any" class="input-small" data-bind="value: laserFocusZ">
+            <label>Laser focus Z <input type="number" step="any" class="input-small" data-bind="value: laserFocusZ"></label>
             <button class="btn btn-small" data-bind="click: useCurrentZ, enable: canProbe() && !running()">Use current Z</button>
             <button class="btn btn-small btn-primary" data-bind="click: saveFromFocus, enable: canProbe() && hasReference() && !running()">Save offset</button>
           </div>
           <div class="lhp-fields">
-            Or the card method, a card under the hood just drags at Z <input type="number" step="any" class="input-small" data-bind="value: touchZ">
+            <label>Or the card method, a card under the hood just drags at Z <input type="number" step="any" class="input-small" data-bind="value: touchZ"></label>
             <button class="btn btn-small" data-bind="click: useCurrentTouchZ, enable: canProbe() && !running()">Use current Z</button>
-            card <input type="number" step="any" min="0" max="2" class="input-mini" data-bind="value: cardThickness" placeholder="mm">
-            + focal distance <input type="number" step="any" class="input-mini" data-bind="value: focalDistance">
+            <label>card <input type="number" step="any" min="0" max="2" class="input-mini" data-bind="value: cardThickness" placeholder="mm"></label>
+            <label>+ focal distance <input type="number" step="any" class="input-mini" data-bind="value: focalDistance"></label>
             <button class="btn btn-small" data-bind="click: saveFromTouch, enable: canProbe() && hasReference() && !running()">Save offset</button>
           </div>
           <div class="muted lhp-small">The card lifts the hood by its own thickness (0 if the hood touches the bare surface). Focal distance: 10 for the 10W.</div>
@@ -752,7 +754,7 @@
           <div class="muted lhp-small" data-bind="visible: swapText, text: swapText"></div>
         </li>
         <li>
-          Or type it: <input type="number" step="any" class="input-small" data-bind="value: typedOffset">
+          <label class="lhp-inline">Or type it: <input type="number" step="any" class="input-small" data-bind="value: typedOffset"> mm</label>
           <button class="btn btn-small" data-bind="click: saveTyped, enable: canProbe() && !running()">Save offset</button>
           <button class="btn btn-small" data-bind="click: clearOffset, enable: canProbe() && !running()">Clear</button>
         </li>
@@ -795,7 +797,7 @@
       <p class="muted lhp-small">Only needed once, or after the camera or the module is knocked. Each step uses the newest photos; nothing is used until the last button.</p>
       <ol>
         <li>Board:
-          <select class="lhp-select-wide" data-bind="value: closeupCalibBoard, enable: !running()">
+          <select class="lhp-select-wide" aria-label="Calibration board" data-bind="value: closeupCalibBoard, enable: !running()">
             <option value="a4">A4 board, 195 x 270 mm (head Z40 to Z290)</option>
             <option value="large">Large board, 260 x 340 mm (head Z80 to Z330)</option>
             <option value="split">Two Letter sheets side by side (head Z80 to Z330)</option>
@@ -817,7 +819,7 @@
             the pair in the middle of the bed. How exactly they lie to each other does not matter: each sheet is measured on its own.</span>
           <span data-bind="visible: closeupCalibLarge">This board is photographed from Z80 up, so close-ups afterwards need a Stand-off of 80 mm or more
             (the default is 50): the page offers to change that setting once the calibration is in use.</span>
-          Its thickness: <input type="number" class="input-mini" step="0.05" min="0" max="10" data-bind="value: closeupCalibPaper, enable: !running()"> mm (paper 0.1).</li>
+          <label class="lhp-inline">Its thickness: <input type="number" class="input-mini" step="0.05" min="0" max="10" data-bind="value: closeupCalibPaper, enable: !running()"> mm (paper 0.1).</label></li>
         <li><label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibClear">
           The bed holds nothing but the board (or the crosses' paper): the head goes down to
           <span data-bind="text: closeupCalibLowestText"></span>.</label>
@@ -849,7 +851,7 @@
           <div><button class="btn btn-small" data-bind="click: closeupCalibRestore, enable: canProbe() && !running() && closeupCalibInfo().previous">Go back to the previous calibration</button>
             <span class="muted lhp-small" data-bind="text: closeupCalibPreviousText"></span></div></li>
       </ol>
-      <p class="lhp-msg lhp-msg-stay" data-bind="text: closeupCalibMessage, visible: closeupCalibMessage"></p>
+      <p class="lhp-msg lhp-msg-stay" role="status" aria-live="polite" data-bind="text: closeupCalibMessage, visible: closeupCalibMessage"></p>
     </details>
     <!-- /ko -->
   </div>
@@ -893,7 +895,7 @@
         <p class="muted lhp-small">The bed and nozzle temperatures of this moment, the head and the firmware version are kept with it. If the bed was levelled hot and has cooled since, put the levelling temperature in "Levelled at".</p>
       </div>
       <p class="muted lhp-small" data-bind="text: bedWhyNot, visible: bedWhyNot"></p>
-      <p class="lhp-msg" data-bind="text: bedMessage, visible: bedMessage"></p>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: bedMessage, visible: bedMessage"></p>
     </div>
 
     <div class="lhp-card">

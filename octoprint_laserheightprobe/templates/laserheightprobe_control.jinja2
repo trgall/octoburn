@@ -49,7 +49,7 @@
 
   <!-- ko if: pickModule -->
   <div class="laserheightprobe-row">
-    <select class="input-medium" data-bind="options: modules, optionsText: moduleLabel, optionsValue: 'name', value: selectedModule, enable: canProbe() && !running()" title="M1006 cannot name this laser: pick it"></select>
+    <select class="input-medium" aria-label="Laser module" data-bind="options: modules, optionsText: moduleLabel, optionsValue: 'name', value: selectedModule, enable: canProbe() && !running()" title="The printer cannot name this laser: pick it"></select>
   </div>
   <!-- /ko -->
   <div class="laserheightprobe-row form-inline">
@@ -60,15 +60,15 @@
     <label class="radio inline"><input type="radio" value="y" data-bind="checked: hereArea, enable: !running()"> Y line</label>
     <label class="radio inline" title="Repeatability: N fine touches over one spot, all kept"><input type="radio" value="repeat" data-bind="checked: hereArea, enable: !running()"> Repeat</label>
     <!-- ko if: hereArea() === 'repeat' -->
-    <input type="number" step="1" min="3" max="10" class="input-mini" data-bind="value: hereRepeatN, enable: !running()" title="Touches, 3 to 10"> touches
+    <input type="number" step="1" min="3" max="10" class="input-mini" aria-label="Touches, 3 to 10" data-bind="value: hereRepeatN, enable: !running()" title="Touches, 3 to 10"> touches
     <!-- /ko -->
     <!-- ko if: patternArea -->
-    <input type="number" step="0.5" min="0.5" max="50" class="input-mini" data-bind="value: hereSquareSize, enable: !running()" title="Size across, mm (0.5 to 50)"> mm,
-    <input type="number" step="1" min="2" max="9" class="input-mini" data-bind="value: hereSquareN, enable: !running()" title="Points per side (per line)"> <span data-bind="text: (hereArea() === 'x' || hereArea() === 'y') ? 'points' : 'per side'"></span>
+    <input type="number" step="0.5" min="0.5" max="50" class="input-mini" aria-label="Size across, mm (0.5 to 50)" data-bind="value: hereSquareSize, enable: !running()" title="Size across, mm (0.5 to 50)"> mm,
+    <input type="number" step="1" min="2" max="9" class="input-mini" aria-label="Points per side, or along the line (2 to 9)" data-bind="value: hereSquareN, enable: !running()" title="Points per side (per line)"> <span data-bind="text: (hereArea() === 'x' || hereArea() === 'y') ? 'points' : 'per side'"></span>
     <!-- /ko -->
   </div>
   <div class="laserheightprobe-row form-inline" data-bind="visible: hereArea() !== 'repeat'">
-    From <input type="number" step="0.1" min="0" max="300" class="input-mini" data-bind="value: hereHeight, enable: !running()" title="The object's height above the bed, mm (calipers). Empty: probe from where the head is"> mm above the bed
+    <label class="lhp-inline">From <input type="number" step="0.1" min="0" max="300" class="input-mini" data-bind="value: hereHeight, enable: !running()" title="The object's height above the bed, mm (calipers). Empty: probe from where the head is"> mm above the bed</label>
     <span class="muted" data-bind="text: hereBedText"></span>
     <button class="btn btn-mini" data-bind="click: useHereAsBed, enable: hereLast() && !running()" title="The last Probe here result was on the bare bed: heights are measured from it">Use last result as bed</button>
   </div>
@@ -100,7 +100,7 @@
     the reference (Calibrate, Focus offset, step 3).
   </p>
   <p class="muted laserheightprobe-compact" data-bind="visible: repeatText, text: repeatText"></p>
-  <p class="text-error" data-bind="text: panelError, visible: panelError"></p>
+  <p class="text-error" role="alert" data-bind="text: panelError, visible: panelError"></p>
   <p class="muted" data-bind="text: message, visible: running"></p>
 
   <!-- ko if: hereLast -->
@@ -143,7 +143,7 @@
     <button class="btn btn-small" data-bind="click: clearHere, enable: canProbe() && !running()">Clear</button>
     <span class="muted" data-bind="text: hereCopyMessage"></span>
   </div>
-  <textarea readonly rows="4" id="laserheightprobe_here_text" class="input-block-level laserheightprobe-text" data-bind="value: hereText"></textarea>
+  <textarea readonly rows="4" id="laserheightprobe_here_text" class="input-block-level laserheightprobe-text" aria-label="The Probe here results as text, to copy" data-bind="value: hereText"></textarea>
   <p class="muted laserheightprobe-compact">
     Offset: how much higher (a positive number) or lower this spot is than the datum.
     Check the direction once: in LightBurn a test layer with a Z offset of +1 mm, run with the laser

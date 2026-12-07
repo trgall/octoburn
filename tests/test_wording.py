@@ -121,7 +121,8 @@ def test_a_failed_detect_shows_under_the_strip_and_in_the_control_panel():
 
 def test_the_camera_calibrations_message_stays_in_view_from_every_step():
     source = tab()
-    assert '<p class="lhp-msg lhp-msg-stay" data-bind="text: closeupCalibMessage, visible: closeupCalibMessage"></p>' in source
+    assert ('<p class="lhp-msg lhp-msg-stay" role="status" aria-live="polite" data-bind="text: closeupCalibMessage, '
+            'visible: closeupCalibMessage"></p>') in source
     css = _read("static", "css", "laserheightprobe.css")
     rule = re.search(r"\.lhp \.lhp-msg-stay \{([^}]*)\}", css).group(1)
     assert "position: sticky" in rule and "bottom: 0" in rule
