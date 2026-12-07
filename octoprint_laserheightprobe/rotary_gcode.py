@@ -260,6 +260,9 @@ class Reader(object):
                                      "to %g" % (n, params["S"], self.s_max, self.s_max))
             self.power = params["S"]
         if "F" in params:
+            if not (params["F"] > 0 and math.isfinite(params["F"])):
+                # F0 would divide by zero below, and a negative feed would come out as F1 (a crawl)
+                raise TranslateError("line %d: F%g is not a feed rate: it must be above 0" % (n, params["F"]))
             self.feed = params["F"]
         if a not in params and b not in params:
             return None                                       # setup words, no motion

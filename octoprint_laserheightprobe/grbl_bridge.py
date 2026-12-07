@@ -232,6 +232,24 @@ class GrblSession(object):
                 self.log.info("GRBL bridge refused %r: %s", s, exception.message)
             return "[MSG:%s]\r\nerror:%d" % (exception.message.replace("\r", " ").replace("\n", " "),
                                              exception.code)
+        except Reset:
+            raise
+        except Exception as exception:                         # noqa: BLE001
+            return self._crashed(s, exception)
+
+    def _crashed(self, s, exception):
+        """A line the bridge could not handle at all (a bug): the worker must outlive it, or every
+        later line would get no reply and LightBurn would wait for ever. Stop, laser off, hold an
+        alarm (LightBurn's Stop clears it), and answer this line with an error."""
+        message = "internal error on %r (%s: %s): stopped, laser off" % (s, type(exception).__name__, exception)
+        if self.log:
+            self.log.exception("GRBL bridge: unexpected error handling %r", s)
+        try:
+            self.backend.fault(message)
+        except Exception:                                      # noqa: BLE001
+            if self.log:
+                self.log.exception("GRBL bridge: could not raise the alarm after an unexpected error")
+        return "[MSG:%s]\r\nerror:%d" % (message.replace("\r", " ").replace("\n", " "), ERR_LOCKED)
 
     def _dollar(self, s, u):
         if u == "$$":
@@ -629,6 +647,8 @@ class Bridge(object):
             feed = words.get("F")
             if not feed:
                 raise BridgeError(ERR_UNSUPPORTED, "a jog needs F")
+            if not (feed > 0 and math.isfinite(feed)):
+                raise BridgeError(ERR_UNSUPPORTED, "a jog's F must be above 0")
             u0, v0 = self._target()
             mv = self.context.jog_move(u0, v0, words, relative, feed)
             try:

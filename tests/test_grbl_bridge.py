@@ -810,3 +810,117 @@ def test_a_disarm_ends_a_job_in_progress_in_an_alarm_and_leaves_an_idle_bridge_a
         pass
     c.t += 3600                                                # after its M2 and its last move: no job
     assert bridge.disarmed("disarmed") is False and bridge.error is None
+
+
+# -- the line worker survives a bad line (E06) ---------------------------------------------------
+
+def flat(armed=False, clock=None, **kw):
+    clock = clock or Clock()
+    return gb.FlatContext(20.5, laser_until=(clock.t + 900) if armed else None, clock=clock, **kw), clock
+
+
+def replies_after(session, written, data, count, timeout=5.0):
+    """Send bytes through the real worker thread and wait for `count` more replies."""
+    import time
+    before = len(written)
+    session.receive(data)
+    deadline = time.time() + timeout
+    while time.time() < deadline and len(written) < before + count:
+        time.sleep(0.01)
+    return [w.strip() for w in written[before:]]
+
+
+class Log(object):
+    def __init__(self):
+        self.exceptions, self.other = [], []
+
+    def exception(self, text, *args):
+        import sys
+        self.exceptions.append((text % args, sys.exc_info()[0]))
+
+    def info(self, text, *args):
+        self.other.append(text % args)
+
+    warning = info
+
+
+@pytest.mark.parametrize("line", [b"G1 X20 F0\n", b"G1 X20 F-600\n", b"G1 X20 S0 F0.0\n"])
+def test_a_feed_of_zero_or_less_is_refused_as_an_alarm_and_the_worker_keeps_answering(line):
+    ctx, clock = flat()
+    clock, sender, bridge, session, written = rig(ctx)
+    session.start()
+    try:
+        got = replies_after(session, written, b"G0 X10 Y10\n" + line, 2)
+        assert got[0] == "ok"
+        assert "error:" in got[1] and "feed rate" in got[1]
+        assert session.worker.is_alive()
+        assert bridge.state() == "Alarm"
+        assert "M410" in sender.urgent_lines and sender.lines[-1] == ("M5", False)
+        session.receive(b"\x18")                              # LightBurn's Stop clears it
+        got = replies_after(session, written, b"G0 X10 Y10\n", 1)
+        assert got == ["ok"] and bridge.state() != "Alarm"
+    finally:
+        session.close()
+
+
+def test_a_jog_with_a_feed_below_zero_is_refused():
+    ctx, clock = flat()
+    clock, sender, bridge, session, written = rig(ctx)
+    assert "error:" in session.handle("$J=G91G21 X10 F-800")
+    assert not any(l.startswith("G1") for l, c in sender.lines)
+
+
+def test_an_unexpected_error_in_a_line_stops_the_job_laser_off_and_the_worker_lives():
+    # Before: anything but a refusal ended the worker thread. Every later line then got no reply,
+    # "?" still said Run, and nothing reached the log.
+    ctx, clock = flat(armed=True)
+    log = Log()
+    clock, sender, bridge, session, written = rig(ctx)
+    session.log = log
+    session.start()
+    try:
+        got = replies_after(session, written, b"G0 X10 Y10\nM4\nG1 X20 S100 F600\n", 3)
+        assert got == ["ok", "ok", "ok"]
+        while bridge.pump():
+            pass
+        assert any(l.startswith("G1") and " S100 " in l for l, c in sender.lines)   # the beam is on
+
+        def boom(line):
+            raise RuntimeError("boom")
+        bridge.reader.feed_line = boom
+        sender.lines[:] = []
+        got = replies_after(session, written, b"G1 X30\n", 1)
+        assert len(got) == 1 and "error:" in got[0] and "internal error" in got[0] and "boom" in got[0]
+        assert session.worker.is_alive()
+        assert bridge.state() == "Alarm" and not bridge.queue
+        assert sender.urgent_lines[-1] == "M410" and ("M5", False) in sender.lines
+        assert len(log.exceptions) == 1 and log.exceptions[0][1] is RuntimeError   # with its traceback
+        del bridge.reader.feed_line
+        got = replies_after(session, written, b"G1 X40\n", 1)
+        assert "error:9" in got[0] and "alarm" in got[0]      # held until a reset
+        session.receive(b"\x18")
+        got = replies_after(session, written, b"G0 X10 Y10\n", 1)
+        assert got == ["ok"]
+    finally:
+        session.close()
+
+
+def test_an_error_while_raising_the_alarm_still_answers_the_line():
+    class Broken(object):
+        def gcode(self, line, still_current):
+            raise RuntimeError("first")
+
+        def fault(self, message):
+            raise RuntimeError("second")
+
+        def disconnect(self):
+            pass
+    written = []
+    session = gb.GrblSession(Broken(), written.append)
+    session.start()
+    try:
+        got = replies_after(session, written, b"G1 X1\nG1 X2\n", 2)
+        assert len(got) == 2 and all("error:" in g for g in got)
+        assert session.worker.is_alive()
+    finally:
+        session.close()
