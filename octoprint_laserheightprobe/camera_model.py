@@ -78,14 +78,9 @@ class CameraModel(object):
         """Why these numbers cannot be a camera at all: sentences, none when they can. Not a
         judgement of how good the calibration is (calib_solve.summary says that): only numbers
         that are not numbers, and a lens no photo of this size could have come through."""
-        import math
-        values = dict(f=self.f, aspect=self.aspect, cx=self.cx, cy=self.cy, k1=self.k1, k2=self.k2, e=self.e,
-                      skew=self.skew)
-        for name in ("rvec", "t", "z_range"):
-            values.update(("%s[%d]" % (name, i), v) for i, v in enumerate(getattr(self, name) or ()))
-        bad = sorted(name for name, v in values.items() if not math.isfinite(v))
+        bad = self.not_numbers()
         if bad:
-            return ["%s %s not a number" % (", ".join(bad), "is" if len(bad) == 1 else "are")]
+            return [bad]
         out, side = [], float(max(self.width, self.height))
         if not F_RANGE[0] * side <= self.f <= F_RANGE[1] * side:
             out.append("the focal length is %.0f px, outside %.0f to %.0f px for a %d x %d photo"
@@ -98,6 +93,20 @@ class CameraModel(object):
         if not self.z_range or not self.z_range[0] < self.z_range[1]:
             out.append("it does not say which head heights it covers")
         return out
+
+    def not_numbers(self):
+        """"f, cx are not a number" when any of the camera's numbers is NaN or an infinity (a
+        file can hold them, and every comparison with NaN is false), else None."""
+        import math
+        values = dict(f=self.f, aspect=self.aspect, cx=self.cx, cy=self.cy, k1=self.k1, k2=self.k2, e=self.e,
+                      skew=self.skew)
+        for name in ("rvec", "t", "z_range", "bed_plane", "o_burn"):
+            values.update(("%s[%d]" % (name, i), v) for i, v in enumerate(getattr(self, name) or ()))
+        for name in ("bed_ref", "surface_ref"):
+            if getattr(self, name) is not None:
+                values[name] = getattr(self, name)
+        bad = sorted(name for name, v in values.items() if not math.isfinite(v))
+        return "%s %s not a number" % (", ".join(bad), "is" if len(bad) == 1 else "are") if bad else None
 
     # -- geometry ------------------------------------------------------------------------------
     def rotation(self):
@@ -214,6 +223,8 @@ class CameraModel(object):
 
     @classmethod
     def from_dict(cls, data):
+        if not isinstance(data, dict):
+            raise ValueError("a camera model is a set of named numbers, not a %s" % type(data).__name__)
         return cls(**dict((name, data.get(name)) for name in FIELDS if data.get(name) is not None))
 
 

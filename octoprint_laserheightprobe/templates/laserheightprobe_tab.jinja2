@@ -59,6 +59,10 @@
   <div class="alert alert-error lhp-alert" data-bind="visible: error">
     <i class="fas fa-times-circle"></i> <span data-bind="text: error"></span>
   </div>
+  <div class="alert alert-error lhp-alert" data-bind="visible: damagedText">
+    <i class="fas fa-exclamation-triangle"></i> <strong>Something stored could not be read, so part of this page is missing:</strong>
+    <span data-bind="text: damagedText"></span>
+  </div>
   <div class="alert alert-error lhp-alert" data-bind="visible: settingsError">
     <i class="fas fa-cog"></i> <strong>The settings are not safe to use:</strong> <span data-bind="text: settingsError"></span>
   </div>

@@ -49,6 +49,7 @@ $(function () {
         self.log = ko.observable("");
         self.error = ko.observable("");
         self.settingsError = ko.observable("");
+        self.damagedText = ko.observable("");       // stored files the server could not read, from the status
         self.espUrl = ko.observable("");
         self.setupConfirmed = ko.observable(false);
         self.heightsMissing = ko.observableArray([]);
@@ -829,6 +830,7 @@ $(function () {
         // what the buttons' guards read. refreshStatus copies this in every few seconds, so
         // nothing here may touch a field the user types in.
         function applyState(data) {
+            self.damagedText((data.damaged || []).map(function (d) { return d.what + ": " + d.why; }).join("; "));
             self.running(!!data.running);
             self.mode(data.mode || "");
             var p = data.progress;

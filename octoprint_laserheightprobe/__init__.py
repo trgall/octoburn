@@ -286,6 +286,8 @@ class LaserHeightProbePlugin(
         self._door = None                     # (time, "open" | "closed") from M1010 or the firmware's events
         self._door_none = None                # when M1010 last answered with no door at all (no enclosure), this connection
         self._moving = None                   # dict(what, stop, why) while a routine moves the head inside its request
+        self._damaged = {}                    # what could not be read or shown -> why (a damaged stored file), for the status
+        self._screen_photo = None             # the last photo fetched from the touchscreen, whoever asked for it
         self._pin = "up"                      # as last commanded by hand; the ESP cannot say
         self._map = None                      # the last heightmap.build() result
         self._mesh = None                     # dict(backup=..., loaded_at=...) while loaded
@@ -685,6 +687,14 @@ class LaserHeightProbePlugin(
         self._dot_known = bool(data)
         if not data:
             return None
+        try:
+            stored = redot.DotModel.from_dict(data)
+            stored.check()
+        except Exception as exception:                       # noqa: BLE001 - a wrong-shaped or half-written file
+            self._damage(path, "the red dot's calibration cannot be read (%s): calibrate the red dot again" % exception)
+            self._dot_known = False
+            return None
+        self._damaged.pop(path, None)
         samples = data.get("samples") or []
         bed = self._bed_map()
         if (bed is not None and samples and all("dot_b" in q and "at_head" in q for q in samples)
@@ -703,7 +713,7 @@ class LaserHeightProbePlugin(
                 return dm
             except Exception as exception:                   # noqa: BLE001 - keep the old fit
                 self._logger.warning("could not refit the red dot to the new bed map: %s", exception)
-        return redot.DotModel.from_dict(data)
+        return stored
 
     def _dot_calibrated(self):
         if getattr(self, "_dot_known", None) is None:
@@ -740,6 +750,26 @@ class LaserHeightProbePlugin(
         at_head = float(loaded_raw(head[0], head[1])) if (loaded_raw is not None and self._mesh_loaded()) else 0.0
         return at_head - float(raw(dot_b[0], dot_b[1])), inside
 
+    def _screen_capture(self, url, x, y, z, quality, sleep=None, known=False):
+        """Every photo the plugin asks the touchscreen for goes through here, so the last one
+        fetched is always known. known=True (the red dot's pairs: many photos, a second or two
+        saved on each) hands that photo to headcam.capture as the one the touchscreen still
+        holds, instead of reading it again. It used to be kept by the red dot's pairs alone: after
+        a head photo or a close-up it was no longer what the touchscreen held, and the first
+        poll could take that other photo for the new one."""
+        kwargs = dict(quality=quality)
+        if sleep is not None:
+            kwargs["sleep"] = sleep
+        if known and self._screen_photo is not None:
+            kwargs["before"] = self._screen_photo
+        try:
+            jpeg = headcam.capture(self._headcam_get, url, x, y, z, **kwargs)
+        except Exception:
+            self._screen_photo = None                        # what it holds now is not known: read it next time
+            raise
+        self._screen_photo = jpeg
+        return jpeg
+
     def _dot_pair(self, config, x, y, z):
         """Light-on and light-off photos from the head's spot (it is already there)."""
         from . import cvio
@@ -750,15 +780,13 @@ class LaserHeightProbePlugin(
         t.append(time.time())
         try:
             time.sleep(0.5)
-            on = headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"],
-                                 before=getattr(self, "_dot_last_jpeg", None))
+            on = self._screen_capture(url, x, y, z, config["headcam_quality"], known=True)
             t.append(time.time())
         finally:
             self._bridge.run(["M2002 L0"], 30.0)
         t.append(time.time())
         time.sleep(0.3)
-        off = headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"], before=on)
-        self._dot_last_jpeg = off                  # the touchscreen holds this one now
+        off = self._screen_capture(url, x, y, z, config["headcam_quality"], known=True)
         t.append(time.time())
         self._dot_pair_seconds = [round(b - a, 1) for a, b in zip(t, t[1:])]   # light on, photo, light off, photo
         return cvio.decode(on), cvio.decode(off)
@@ -2339,7 +2367,7 @@ class LaserHeightProbePlugin(
                     raise ValueError("the head did not reach the photo spot X%.1f Y%.1f Z%.1f (M114: %s)"
                                      % (x, y, z, where))
                 self._moving_check()
-                jpeg = headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"])
+                jpeg = self._screen_capture(url, x, y, z, config["headcam_quality"])
                 after = gcode.position(self._bridge.run([], 15.0))
                 if after is not None and max(abs(after[0] - x), abs(after[1] - y)) > 0.5:
                     self._log_line("Head photo: the touchscreen moved the head to X%.1f Y%.1f." % after[:2])
@@ -2398,11 +2426,14 @@ class LaserHeightProbePlugin(
     def _bedcam_model(self):
         if self._bedcam_cache is None:
             data = self._read_json(os.path.join(CLOSEUP_DIR, BEDCAM_MODEL_FILE))
+            name = os.path.join(CLOSEUP_DIR, BEDCAM_MODEL_FILE)
             if data:
                 try:
                     self._bedcam_cache = bedcam.BedcamModel.from_dict(data)
+                    self._damaged.pop(name, None)
                 except Exception as exception:               # noqa: BLE001
-                    self._logger.warning("laserheightprobe: bed camera calibration not read: %s", exception)
+                    self._damage(name, "the bed camera's calibration cannot be read (%s): calibrate it again"
+                                 % exception)
         return self._bedcam_cache
 
     def _bedcam_candidate(self):
@@ -2732,11 +2763,46 @@ class LaserHeightProbePlugin(
                 pass
 
     def _closeup_model(self):
+        """The close-up camera's calibration in use, or None: there is none, or its file is
+        damaged (wrong-shaped, half-written, numbers that are not numbers). A damaged one is
+        reported (the status' "damaged") and never used; it does not stop the status answering."""
         if self._camera_model is None:
-            data = self._read_json(os.path.join(CLOSEUP_DIR, CAMERA_MODEL_FILE))
+            name = os.path.join(CLOSEUP_DIR, CAMERA_MODEL_FILE)
+            data = self._read_json(name)
             if data:
-                self._camera_model = camera_model.CameraModel.from_dict(data)
+                try:
+                    model = camera_model.CameraModel.from_dict(data)
+                    wrong = model.not_numbers()
+                    if wrong:
+                        raise ValueError(wrong)
+                    self._camera_model = model
+                    self._damaged.pop(name, None)
+                except Exception as exception:               # noqa: BLE001
+                    self._damage(name, "the close-up camera's calibration cannot be read (%s): bring back the one "
+                                       "before (Calibrate tab) or calibrate again" % exception)
         return self._camera_model
+
+    def _damage(self, what, why):
+        """Note something stored that cannot be used, for the status and (once) the log."""
+        if self._damaged.get(what) != why:
+            self._damaged[what] = why
+            self._logger.error("damaged: %s: %s", what, why)
+
+    def _part(self, name, make, default=None):
+        """One part of the status. A part that cannot be made (a stored file that is damaged, or
+        from another version) is left out and named in the status' "damaged"; the rest still
+        answers, so the armed state and the door are never lost to one bad file."""
+        key = "status: " + name
+        try:
+            value = make()
+        except Exception as exception:                       # noqa: BLE001
+            why = "this part of the status could not be made (%s: %s)" % (type(exception).__name__, exception)
+            if self._damaged.get(key) != why:
+                self._damaged[key] = why
+                self._logger.exception("the status' %s could not be made", name)
+            return default
+        self._damaged.pop(key, None)
+        return value
 
     def _closeup_model_since(self):
         """When the calibration in use was put in use: its file's time (None if that cannot be read)."""
@@ -2852,7 +2918,8 @@ class LaserHeightProbePlugin(
             raise ValueError("the 10W focus offset is not set")
         model = self._closeup_model()
         if model is None and need_model:
-            raise ValueError("calibrate the close-up camera first (no camera model yet)")
+            broken = self._damaged.get(os.path.join(CLOSEUP_DIR, CAMERA_MODEL_FILE))
+            raise ValueError(broken or "calibrate the close-up camera first (no camera model yet)")
         lo, hi, z_max = self._soft_limits(with_z=True)
         where = gcode.position(self._bridge.run([], 15.0))
         if where is None:
@@ -2977,7 +3044,7 @@ class LaserHeightProbePlugin(
         run_plan = dict(plan, tiles=job_tiles, travel_z=max(plan["travel_z"], overview_z))
 
         def capture(x, y, z, sleep):
-            return headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"], sleep=sleep)
+            return self._screen_capture(url, x, y, z, config["headcam_quality"], sleep=sleep)
 
         order = []
 
@@ -3626,7 +3693,7 @@ class LaserHeightProbePlugin(
         shots = []
 
         def capture(x, y, z, sleep):
-            return headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"], sleep=sleep)
+            return self._screen_capture(url, x, y, z, config["headcam_quality"], sleep=sleep)
 
         def store(i, jpeg, pose):
             shots.append((i, pose))
@@ -3797,7 +3864,7 @@ class LaserHeightProbePlugin(
             keep(self._markers_path(session, name), content)
 
         def capture(x, y, z, sleep):
-            return headcam.capture(self._headcam_get, url, x, y, z, quality=config["headcam_quality"], sleep=sleep)
+            return self._screen_capture(url, x, y, z, config["headcam_quality"], sleep=sleep)
 
         finder = markers_job.Finder(model, args, ctx["o"], ctx["limits"], ctx["d_bed"], overview, save, session,
                                     lift=self._calib_lift(dict(mesh=mesh)), approach=config["closeup_approach_mm"],
@@ -4758,28 +4825,36 @@ class LaserHeightProbePlugin(
             purifier=self._air.status() if self._air is not None else None,
             door=dict(state=self._door[1], time=self._door[0],
                       age_s=int(max(0.0, time.time() - self._door[0]))) if self._door else None,
-            swap=self._swap_status(),
+            swap=self._part("swap", self._swap_status),
             homed_head=getattr(self, "_homed_head", None),
             flat_focus=self._flat_focus_status(),
-            ready=self._ready_checks(),
+            ready=self._part("ready", self._ready_checks, default=[dict(
+                key="status", level="bad", text="The checklist could not be made: a stored file is damaged (see the "
+                                                "message at the top of the tab).", fix=None)]),
             focus_after_frame=bool(self._settings.get_boolean(["focus_after_frame"])),
             auto_mode=dict(enabled=bool(self._settings.get_boolean(["auto_mode"])),
                            paused=bool(getattr(self, "_auto_paused", False)), why=getattr(self, "_auto_why", None),
                            flat_height=float(self._settings.get(["flat_focus_height"]) or 0.0)),
-            rotary=dict((self._rotary or {}).get("summary") or {}, complete=(self._rotary or {}).get("complete"),
-                        finished=(self._rotary or {}).get("finished"), stale=(self._rotary or {}).get("stale"),
-                        last_check=(self._rotary or {}).get("last_check"),
-                        last_verify=dict(((self._rotary or {}).get("last_verify") or {}), points=None) or None,
-                        partial=bool(getattr(self, "_rotary_partial", None)))
-            if self._rotary else None,
+            rotary=self._part("rotary", self._rotary_status),
             closeup_image=self._closeup_exists(),
             bridge=self._bridge_status(),
             detected=self._detected,
-            height_map=self._map_summary(),
-            mesh=dict(loaded=bool(self._mesh), at=(self._mesh or {}).get("loaded_at"),
-                      toolhead=((self._mesh or {}).get("backup") or {}).get("toolhead"),
-                      warning=self._mesh_warning),
+            height_map=self._part("height_map", self._map_summary),
+            mesh=self._part("mesh", lambda: dict(
+                loaded=bool(self._mesh), at=(self._mesh or {}).get("loaded_at"),
+                toolhead=((self._mesh or {}).get("backup") or {}).get("toolhead"),
+                warning=self._mesh_warning), default=dict(loaded=bool(self._mesh), warning=self._mesh_warning)),
+            damaged=[dict(what=what, why=why) for what, why in sorted(self._damaged.items())],
         )
+
+    def _rotary_status(self):
+        r = self._rotary
+        if not r:
+            return None
+        return dict(r.get("summary") or {}, complete=r.get("complete"), finished=r.get("finished"),
+                    stale=r.get("stale"), last_check=r.get("last_check"),
+                    last_verify=dict((r.get("last_verify") or {}), points=None) or None,
+                    partial=bool(getattr(self, "_rotary_partial", None)))
 
     def _status(self):
         raw = self._config()
@@ -4791,6 +4866,19 @@ class LaserHeightProbePlugin(
             config, settings_error = None, str(exception)
         modules = config["laser_modules"] if config else []
         selected = config_module.find_module(modules, raw.get("selected_module"))
+        part = self._part
+        # the parts made from stored files first: what they find damaged is in the light status' list
+        parts = dict(
+            calibration_report=part("calibration_report", lambda: self._calibration_report(raw)),
+            obstacles=part("obstacles", self._obstacles, default=[]),
+            dot=part("dot", lambda: dict(last=self._dot_last, calibrated=self._dot_calibrated()),
+                     default=dict(last=None, calibrated=False)),
+            table=part("table", lambda: self._table(selected, None) if self._last else None),
+            here=part("here", lambda: self._here_table(selected)),
+            headcam=part("headcam", self._headcam_status),
+            closeup=part("closeup", self._closeup_status),
+            burns=part("burns", self._burns_status),
+        )
         return dict(
             self._status_light(),
             log=list(self._log),
@@ -4801,21 +4889,21 @@ class LaserHeightProbePlugin(
             points=raw.get("points") or "",
             modules=modules,
             selected_module=selected["name"] if selected else None,
-            calibration_report=self._calibration_report(raw),
+            calibration_report=parts["calibration_report"],
             calibration=dict(x=raw.get("calib_x"), y=raw.get("calib_y"), z_ref=raw.get("calib_z_ref"),
                              machine_z=raw.get("calib_machine_z"), time=raw.get("calib_time")),
             last=self._last,
-            obstacles=self._obstacles(),
-            dot=dict(last=self._dot_last, calibrated=self._dot_calibrated()),
-            table=self._table(selected, None) if self._last else None,
-            here=self._here_table(selected),
+            obstacles=parts["obstacles"],
+            dot=parts["dot"],
+            table=parts["table"],
+            here=parts["here"],
             session=dict(ok=self._session.ok, at=self._session.at, reason=self._session.reason),
             pin=self._pin,
             here_max_descent=raw.get("here_max_descent"),
             flat_bed_z=raw.get("flat_bed_z"),
-            headcam=self._headcam_status(),
-            closeup=self._closeup_status(),
-            burns=self._burns_status(),
+            headcam=parts["headcam"],
+            closeup=parts["closeup"],
+            burns=parts["burns"],
             here_square_size=raw.get("here_square_size"),
             here_square_n=raw.get("here_square_n"),
             esp_url=raw.get("esp_url"),
@@ -5792,10 +5880,13 @@ class LaserHeightProbePlugin(
             return None
         try:
             with open(path, "r") as handle:
-                return json.load(handle)
-        except Exception:                                    # noqa: BLE001
-            self._logger.exception("could not read %s", path)
+                data = json.load(handle)
+        except Exception as exception:                       # noqa: BLE001
+            self._damage(name, "the file cannot be read (%s)" % exception)
             return None
+        if self._damaged.get(name, "").startswith("the file cannot be read"):
+            del self._damaged[name]
+        return data
 
 
 class _CloseupThread(CloseupJob):

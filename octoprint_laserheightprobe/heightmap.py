@@ -94,6 +94,14 @@ def samples_from(points, shift):
     for p in points or []:
         if p.get("z") is None:
             continue
+        try:
+            usable = all(math.isfinite(float(v)) for v in (p["x"], p["y"], p["z"], shift[0], shift[1]))
+        except (TypeError, ValueError, KeyError):
+            usable = False
+        if not usable:
+            # one such point makes every node of the fit NaN, and the mesh would be written with them
+            raise MapError("point X%s Y%s has a height of %s: not numbers a map can be made from. Probe it again "
+                           "or leave it out" % (p.get("x"), p.get("y"), p.get("z")))
         out.append((round(p["x"] + shift[0], 3), round(p["y"] + shift[1], 3), float(p["z"]), p))
     return out
 
