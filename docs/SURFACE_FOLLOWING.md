@@ -22,8 +22,10 @@ that: each dot is placed on the line between two knots, so Z does not change dir
 dot. The feed rate is written for the move's length in three dimensions, so the beam still
 crosses the artwork at the speed LightBurn asked for. Where that would ask the Z axis for more
 speed or more acceleration than it has, the planner slows that stretch itself and lowers its
-power by the same factor, so the energy per millimetre stays what LightBurn meant. This
-strategy works on a live stream from LightBurn, one move at a time.
+power by the same factor, so the energy per millimetre stays what LightBurn meant. If a
+stretch would have to go slower than a tenth of its speed, the ground there is a cliff or a
+crease rather than a surface to follow, and the burn is refused instead. This strategy works on
+a live stream from LightBurn, one move at a time.
 
 **Bands.** The surface is cut into height bands, 0.3 or 0.5 mm thick. Each band is burned
 with Z fixed at its middle, so nothing in it is more than half a band out of focus. A scan
@@ -36,7 +38,7 @@ something to play the plan.
 **Flat** is the baseline in the tables: the same job at one height, halfway between the lowest
 and the highest ground under the burns.
 
-Both strategies share three rules:
+Both strategies share these rules:
 
 - A burn over ground that was not measured is refused, with the place named. Height maps are
   never extended beyond what was measured.
@@ -45,6 +47,10 @@ Both strategies share three rules:
   within a margin (0.5 mm) of the surface is refused.
 - A travel move goes straight only if the module clears everything on the way. Otherwise the
   head rises first, crosses, and comes down. Over unmeasured ground the head never comes down.
+- A burn keeps at least power 1 when it is slowed: it is burned or refused, never turned off by
+  rounding. And no move of Z alone is written smaller than the firmware will make (6 motor
+  steps, 0.015 mm): Marlin would fold it into the next move, so a smaller lift is made that
+  big and a smaller drop is left out. The head is never lower than the plan says.
 
 ### Why highest band first
 
@@ -107,7 +113,11 @@ Modelled:
 
 From these it reports the focus error along every burned millimetre, the time, the Z travel
 and reversals, the clearance, and the dose error: where the head is slower than the line asked
-while the power stays as written, the surface gets more energy.
+while the power stays as written, the surface gets more energy. The clearance is looked at on every move,
+burning or not, at both ends and wherever the move crosses a line of the height map's grid,
+at the step-rounded positions. Beside a cliff in the map, half a motor step can move the module's
+need by a few hundredths of a millimetre, so the lowest clearance reported can be that much under
+the margin the planner kept on its own path.
 
 Not modelled, and it matters:
 
@@ -378,7 +388,7 @@ Millimetres of burn refused, of 1555, for follow / bands 0.3, by module profile:
 | Ramp, 10 degrees, rising along Y | 0 / 0 | 0 / 0 | 1555 / 1555 |
 | Cylinder, radius 40 mm, axis along Y | 0 / 0 | 625 / 607 | 848 / 792 |
 | Cylinder, radius 40 mm, axis along X | 0 / 0 | 36 / 37 | 100 / 95 |
-| Dome, 10 mm high on an 80 mm base (sphere radius 85 mm) | 0 / 0 | 35 / 43 | 452 / 274 |
+| Dome, 10 mm high on an 80 mm base (sphere radius 85 mm) | 0 / 0 | 36 / 43 | 452 / 274 |
 
 The nozzle profile is an assumption for illustration (a 5 mm radius at 2 mm, the rest of the
 module at 10 mm), not a measurement.
