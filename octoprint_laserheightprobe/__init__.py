@@ -733,7 +733,7 @@ class LaserHeightProbePlugin(
         config, model, ctx = self._closeup_setup()
         dm = self._dot_model()
         if dm is None:
-            raise ValueError("calibrate the red dot first (dot_calibrate over flat paper)")
+            raise ValueError("calibrate the red dot first: Calibrate tab, Close-up camera and red dot, step 4")
         lb = (float(data["x"]), float(data["y"]))
         o = ctx["o"]
         target = (lb[0] + o[0], lb[1] + o[1])
@@ -781,7 +781,8 @@ class LaserHeightProbePlugin(
             raise ValueError("there is no complete rotary measurement to check against")
         dm = self._dot_model()
         if dm is None:
-            raise ValueError("calibrate the red dot first (dot_calibrate over flat paper, rotary off)")
+            raise ValueError("calibrate the red dot first, with the rotary off: Calibrate tab, Close-up camera and red "
+                             "dot, step 4")
         from . import rotary_gcode
         module = ctx["module"]
         surface = rotary_gcode.Surface(self._rotary, module.get("focus_offset"))
@@ -1247,7 +1248,7 @@ class LaserHeightProbePlugin(
         config, model, ctx = self._closeup_setup()
         dm = self._dot_model()
         if dm is None:
-            raise ValueError("calibrate the red dot first (dot_calibrate over flat paper)")
+            raise ValueError("calibrate the red dot first: Calibrate tab, Close-up camera and red dot, step 4")
         old = self._map or {}
         base = old.get("base") or {}
         if not base or base.get("machine_x") is None:
@@ -3175,8 +3176,8 @@ class LaserHeightProbePlugin(
             raise ValueError("board must be one of: %s" % ", ".join(sorted(calib_solve.BOARDS)))
         large = stage == "board" and name != "a4"
         if (data or {}).get("clear") is not True:
-            raise ValueError("say the bed is clear (clear: true): nothing taller than the calibration board or "
-                             "paper under the head, which goes down to Z%.0f"
+            raise ValueError("tick the box to confirm the bed is clear first (clear: true): it may hold only the "
+                             "calibration board or the crosses' paper, and the head goes down to Z%.0f"
                              % (calib_solve.BOARDS[name]["lowest_z"] if large else 40.0))
         paper_h = self._calib_paper((data or {}).get("paper_h", CALIB_PAPER_H))
         config, model, ctx = self._closeup_setup(need_model=False)
@@ -3536,7 +3537,7 @@ class LaserHeightProbePlugin(
         for line in report["warnings"]:
             self._log_line("Calibration: %s." % line)
         self._calib_report("board", report)
-        return dict(report=report, model=model.to_dict(), summary=self._calib_candidate()["summary"])
+        return dict(report=report, model=model.to_dict(), summary=(self._calib_candidate() or {}).get("summary"))
 
     def _api_closeup_calib_mark(self, data):
         """Move one cross mark by hand (a click on the photo), refined to the cross."""
@@ -3584,7 +3585,7 @@ class LaserHeightProbePlugin(
                        "leave-one-out %.3f mm max." % (fit.t[0], fit.t[1], report["rms_mm"], report["loo_max_mm"] or -1))
         report["session"] = session
         self._calib_report("cross", report)
-        return dict(report=report, model=fit.to_dict(), summary=self._calib_candidate()["summary"])
+        return dict(report=report, model=fit.to_dict(), summary=(self._calib_candidate() or {}).get("summary"))
 
     def _api_closeup_calib_discard(self, data):
         """Throw the candidate away (the calibration in use, and the photos, stay as they are)."""

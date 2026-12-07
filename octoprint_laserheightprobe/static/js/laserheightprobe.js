@@ -1263,7 +1263,7 @@ $(function () {
         });
         self.dotText = ko.pureComputed(function () {
             var d = self.dotInfo() || {};
-            if (!d.calibrated) return "Calibrate the red dot first (in Calibrate the close-up camera).";
+            if (!d.calibrated) return "Calibrate the red dot first: Calibrate tab, Close-up camera and red dot, step 4.";
             if (!d.last) return "";
             return "Last: " + d.last.height.toFixed(2) + " mm at LightBurn (" + d.last.lb[0] + ", " + d.last.lb[1] +
                 "), good to about " + (d.last.accuracy || 0.3).toFixed(1) + " mm" +
@@ -1659,7 +1659,7 @@ $(function () {
             if (!m) return sentence(line);
             return "Flat mode: the laser is in focus with the head at Z" + parseFloat(m[1]).toFixed(2) + " (" + m[2] + "). " +
                 "LightBurn's X 0, Y 0 is the machine's X " + parseFloat(m[3]) + ", Y " + parseFloat(m[4]) +
-                ", and LightBurn can reach X " + m[5] + " to " + m[6] + " and Y " + m[7] + " to " + m[8] + " mm. " + sentence(m[9]);
+                ", and LightBurn can reach X " + m[5] + " to " + m[6] + " and Y " + m[7] + " to " + m[8] + " mm." + (sentence(m[9]) ? " " + sentence(m[9]) : "");
         });
         self.bridgeText = ko.pureComputed(function () {
             var b = self.bridge() || {};
