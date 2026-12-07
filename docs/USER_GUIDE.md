@@ -6,8 +6,8 @@ How to use OctoBurn day to day on the Snapmaker 2.0 A350, with the 10W laser or 
 laser: flat burns, the rotary, the camera, height maps and head swaps. The [README](../README.md) has
 every setting, the maths and the history. This guide covers how to do things.
 
-The screenshots are of the plugin's real interface, fed with a saved status. The rotary ones are
-from the live machine. OctoBurn is an unofficial OctoPrint plugin. It is not affiliated with or
+The screenshots are of the plugin's real interface, fed with a saved status. The rotary ones,
+the Calibrate pane, the sheet markers and the Printing pane are from a live machine. OctoBurn is an unofficial OctoPrint plugin. It is not affiliated with or
 endorsed by Snapmaker or OctoPrint. The logo is adapted from the OctoPrint logo. See
 [NOTICE](../NOTICE).
 
@@ -24,6 +24,18 @@ endorsed by Snapmaker or OctoPrint. The logo is adapted from the OctoPrint logo.
 9. [LightBurn setup and keeping it in sync](#9-lightburn-setup-and-keeping-it-in-sync)
 10. [When something goes wrong](#10-when-something-goes-wrong)
 11. [3D printing: filament](#11-3d-printing-filament)
+
+Pages of their own:
+
+- [Installing OctoBurn](INSTALL.md): what you need, installing this fork, updating, uninstalling,
+  what a restart does, where the data is kept, connecting LightBurn.
+- [First-time setup](FIRST_SETUP.md): from a fresh install to a first safe burn, in three levels.
+  It includes setting the focus height without the probe.
+- [Camera calibration](CALIBRATION.md): the boards, the crosses, reading the result, going back.
+- [3D printing](PRINTING.md): the bed mesh and filament run-out, with what has and has not been
+  tried on a machine.
+- [Troubleshooting](TROUBLESHOOTING.md): messages, their causes and what to do.
+- [Glossary](GLOSSARY.md): every word the tab and these pages use.
 
 ## 1. The idea
 
@@ -139,9 +151,9 @@ stops a burn and what to do about it. When every line is green, you can burn.
    photo of the burnt area and lists it with the time, duration, energy and power. Click a
    thumbnail for the full photo.
 
-> **Not yet proven on the machine.** Flat auto mode, the two Frame focus options and the
-> automatic close-up after a flat burn pass their tests but have not yet run on a real burn.
-> The rotary was fitted while they were built. Check them on scrap first.
+> **Not yet proven on the machine.** The two Frame focus options and the automatic close-up after
+> a flat burn pass their tests but have not yet run on a real burn. Check them on scrap first.
+> (Flat mode set by itself has since run real burns.)
 
 **Dry run**, next to the mode button, runs the whole job with the laser held at zero power. Use it
 to watch the moves, the hops and the focus before you burn something precious.
@@ -183,7 +195,10 @@ height that works.
 be lined up with a print. Enter the markers' size and the paper's thickness, press **Find sheet
 markers**, and read the table: each marker's centre in LightBurn millimetres and its measured
 side, with the result in words above it. **Download marker positions (JSON)** is the file a
-print-and-cut tool reads.
+print-and-cut tool reads. [First-time setup, step 13](FIRST_SETUP.md#step-13-line-a-cut-or-a-burn-up-with-a-print-sheet-markers)
+has the steps and what the numbers mean.
+
+![The Sheet markers card after a search](img/ui_camera_markers.png)
 
 ## 5. Uneven surfaces: height maps and the red dot
 
@@ -234,7 +249,7 @@ fitted than with the 10W**, and burns happen in the 10W's frame. So the order ma
    the housing if the rotary moved. For a new object, use Probe here on its top, then
    **Measure a new object**. Either one touches the rotary's housing, then the object at four turns
    near each end, fits the axis and finds where the body starts and stops. It takes about 20 minutes.
-4. **Verify against the object** is optional and takes about 15 minutes. It makes fresh touches
+4. **Verify against the object** is optional and takes about 10 minutes. It makes fresh touches
    round the top and from the sides. On the test tube: 0.13 mm rms, sideways within 0.36 mm.
 5. Swap back to the 10W. Homing with the 10W on is fine.
 
@@ -242,7 +257,7 @@ If X was last homed with the probe on, OctoBurn refuses to measure and says why.
 
 ![A stale measurement: OctoBurn says why and what to do](img/ui_rotary_stale.png)
 
-**Has the rotary moved?** touches only the housing, in a couple of minutes, and tells you whether
+**Has the rotary moved?** touches only the housing, in about a minute, and tells you whether
 the measurement still stands. With the 10W on, **Check the height** reads the top with the red
 dot at six points, with no probe swap.
 
@@ -320,9 +335,11 @@ The tab knows which head is fitted and changes with it.
   (a true-size PDF with a 100 mm line to check) and the crosses to burn from LightBurn (an SVG).
   A new calibration is shown as a short table with a verdict and is not used until you press
   **Use this calibration**, which asks first and keeps the one it replaces. **Go back to the
-  previous calibration** undoes it.
+  previous calibration** undoes it. [CALIBRATION.md](CALIBRATION.md) walks through all of it.
 
   ![The Calibrate pane](img/ui_calibrate.png)
+
+  ![A new calibration, not in use yet: the result table](img/ui_calibrate_camera_result.png)
 
 Remember the rotary rule: home with the 10W, then swap to the probe without homing.
 
@@ -334,7 +351,10 @@ saves that. Back on the print head, the touchscreen asks you to level again. A p
 OctoPrint is not asked anything and would print in the air, far above the bed.
 
 The **Printing** page looks after that. It is one of the tab's pages while a laser is fitted, and
-it shows by itself when the print head is on. Nothing on it moves the head or heats anything.
+it shows by itself when the print head is on. Nothing in its bed mesh cards moves the head or
+heats anything. (The Filament card on the same page does both, during a print:
+[section 11](#11-3d-printing-filament).) [PRINTING.md](PRINTING.md) has every step, and says which
+parts have been tried on a machine.
 
 1. **Before you swap to the laser:** with the bed levelled, press **Save as...**. Give the mesh a
    name, the plate it belongs to and the bed temperature it was levelled at. It is kept in
@@ -403,7 +423,8 @@ mistakes. They do not replace you.
 
 ## 9. LightBurn setup and keeping it in sync
 
-LightBurn has four devices, all GRBL over TCP to OctoPrint's PC on port 2323:
+You make the LightBurn devices yourself, once: [INSTALL.md, Connect LightBurn](INSTALL.md#connect-lightburn)
+says how. The reference setup has four, all GRBL over TCP to OctoPrint's PC on port 2323:
 
 | Device | For |
 |---|---|
@@ -424,6 +445,9 @@ you add `--apply`. `--apply` needs LightBurn closed and backs up `prefs.ini` fir
 ```
 
 ## 10. When something goes wrong
+
+The short list. [TROUBLESHOOTING.md](TROUBLESHOOTING.md) has every message, grouped, with its
+cause.
 
 | What you see | What to do |
 |---|---|
