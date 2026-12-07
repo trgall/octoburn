@@ -1,5 +1,7 @@
 """Objects from a height grid: outlines that err on the big side, tops, and honest bounds."""
-import numpy as np
+import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from lhp_pkg import locate as lo
 

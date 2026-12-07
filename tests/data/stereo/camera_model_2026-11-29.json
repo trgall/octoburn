@@ -1,0 +1,47 @@
+{
+ "note": "A frozen copy for tests/test_stereo.py: the camera model and the paper sheet's plane as fitted on 2026-11-29 from the slate-on-paper photo sets, with the camera-to-beam offset t still at its starting value (-6, 0.6). The tests' expected areas were written against this model. It is not a calibration to use.",
+ "model": {
+  "width": 1024,
+  "height": 1280,
+  "f": 820.28262625334,
+  "aspect": 0.9370579424521398,
+  "cx": 521.6625799637167,
+  "cy": 631.7735638156446,
+  "k1": -0.018316719617065883,
+  "k2": 0.024341052891062392,
+  "rvec": [
+   -0.01312829392944867,
+   0.008300061211315593,
+   0.03268120310578561
+  ],
+  "t": [
+   -6.0,
+   0.6
+  ],
+  "e": -10.702817998555455,
+  "bed_ref": null,
+  "o_burn": null,
+  "z_range": [
+   150.0,
+   200.0
+  ],
+  "residuals": {
+   "sheet": {
+    "used": 112231,
+    "pairs": 1123,
+    "rms_px": 1.1534025276860969,
+    "rms_mm": 0.23211763296152035,
+    "p95_mm": 0.42428004609055486
+   }
+  },
+  "created": 1796023381.5394254,
+  "surface_ref": null,
+  "skew": 0.0034330609961026335
+ },
+ "sheet": {
+  "gx": -0.0022633675481513265,
+  "gy": 0.0032752074992600817,
+  "x0": 167.1012017739325,
+  "y0": 172.73933251544187
+ }
+}

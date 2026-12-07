@@ -71,7 +71,7 @@ def test_get_rides_out_a_slow_wifi_spell_then_fails():
 
 def test_post_failures_raise_but_display_failures_do_not():
     t = Recorder(failures=10)
-    esp = EspProbe("http://p", transport=t)
+    esp = EspProbe("http://p", transport=t, sleep=lambda s: None)       # the retry waits are real seconds otherwise
     with pytest.raises(EspError):
         esp.arm()
     with pytest.raises(EspError):
@@ -82,7 +82,7 @@ def test_post_failures_raise_but_display_failures_do_not():
 
 def test_status_reports_errors_instead_of_raising():
     t = Recorder(failures=10)
-    status = EspProbe("http://p", transport=t).status()
+    status = EspProbe("http://p", transport=t, sleep=lambda s: None).status()
     assert status["latched"] is None and "error" in status
 
 

@@ -48,6 +48,7 @@ def test_cross_poses_photograph_each_cross_from_four_places():
 
 
 def cam():
+    pytest.importorskip("numpy")                 # the real camera model computes with it
     from lhp_pkg import camera_model as cm
     m = cm.CameraModel(f=814.0, cx=512.0, cy=640.0, e=5.0, t=(-57.0, 6.0))
     m.z_range = (40.0, 290.0)

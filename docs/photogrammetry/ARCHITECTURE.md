@@ -159,7 +159,7 @@ OpenCV notes:
 - **Hardware fakes**: extend `tests/fakes.py` with a `FakeHeadcam` that renders the photo for the pose `FakeSnapmaker` is at, so the whole capture → worker → field path runs with the real `CloseupJob`.
 - **UI smoke** (fork-only, nightly): OctoPrint 2.0.2 with its virtual printer, Playwright Chromium, assert the tab binds with no console errors and the new buttons post the right commands. Upstream keeps its static guards (`test_js.py`, `test_templates.py`).
 - **CI matrix** (fork): 3.10 with the floor pins (numpy 1.24-era / opencv 4.8) and with latest-for-3.10 (numpy 2.2.6, opencv 5.1); 3.13 with latest. Upstream stays single 3.13.
-- **Lint/format/types**: `ruff check` + `ruff format --check` on new modules only (per-file include); `mypy` advisory on the pure modules. `requires-python` is `>=3.7`, so no walrus, `match` or `X | Y` annotations.
+- **Lint/format/types**: `ruff check` + `ruff format --check` on new modules only (per-file include); `mypy` advisory on the pure modules. `requires-python` is `>=3.10`, the oldest version the tests run on; the code keeps to what 3.9 can parse (ruff's target), so no `match` or `X | Y` annotations.
 - **Slow suite** (811 tests, 7.5 min): work with the affected files; mark new tests over 2 s `slow`; `--durations=25` in CI; render synthetic photos once per session at reduced size (scaled model); try `pytest-xdist` on the fork before proposing it. Always `timeout 600`.
 
 ## 6. Upstream PR sequence

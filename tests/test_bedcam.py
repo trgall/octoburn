@@ -5,9 +5,10 @@ A synthetic bed camera (a LightBurn-like homography and a mild 12-term lens) pho
 paper with the six burned crosses; the canvas built from that photo must put every cross
 within 0.5 mm of where it is.
 """
-import cv2
-import numpy as np
 import pytest
+
+cv2 = pytest.importorskip("cv2")
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from lhp_pkg import bedcam as bc
 from lhp_pkg import compositor as co

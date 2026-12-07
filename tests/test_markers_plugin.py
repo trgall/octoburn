@@ -6,8 +6,9 @@ with four ArUco markers at known LightBurn corners (test_closeup_plugin's rig an
 import json
 import os
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from test_closeup_plugin import O, SceneScreen, _Sender, ready, true_model, wait
 from test_plugin import _fake_tornado, module  # noqa: F401  (module is a fixture)
@@ -82,6 +83,7 @@ def read(tmp_path, session, name):
         return json.load(handle)
 
 
+@pytest.mark.slow
 def test_the_markers_on_the_bed_are_found_and_reported_in_lightburn_millimetres(module, tmp_path):   # noqa: F811
     from lhp_pkg import grbl_bridge as gb
     p, rig, view = bed(module, tmp_path)
@@ -137,6 +139,7 @@ def test_the_markers_on_the_bed_are_found_and_reported_in_lightburn_millimetres(
     assert any("Markers: 4 markers found (3, 8, 21, 40)." in line for line in p._log), p._log[-3:]
 
 
+@pytest.mark.slow
 def test_a_marker_the_camera_cannot_reach_is_skipped_and_said_so(module, tmp_path):   # noqa: F811
     # the head's X travel ends at 200: marker 8 can only be seen 68 mm off-centre, marker 40 not at all
     p, rig, view = bed(module, tmp_path)
@@ -155,6 +158,7 @@ def test_a_marker_the_camera_cannot_reach_is_skipped_and_said_so(module, tmp_pat
     assert [m["id"] for m in read(tmp_path, out["session"], "seen.json")["markers"]] == [3, 8, 21]
 
 
+@pytest.mark.slow
 def test_a_second_high_photo_is_taken_when_the_first_shows_too_few(module, tmp_path):   # noqa: F811
     p, rig, view = bed(module, tmp_path, ids=(3, 8, 21), blank=lambda n, head: n == 0)
     out = p._api_markers_find(dict(clear=True))
@@ -168,6 +172,7 @@ def test_a_second_high_photo_is_taken_when_the_first_shows_too_few(module, tmp_p
     assert read(tmp_path, out["session"], "report.json")["ids"] == [3, 8, 21]
 
 
+@pytest.mark.slow
 def test_only_the_markers_asked_for_are_photographed(module, tmp_path):   # noqa: F811
     p, rig, view = bed(module, tmp_path)
     out = p._api_markers_find(dict(clear=True, ids=[21, 3, 99], z=120, size={"3": 16, "21": 16.0}))
@@ -181,6 +186,7 @@ def test_only_the_markers_asked_for_are_photographed(module, tmp_path):   # noqa
     assert min(rig.gcode_z_commands()) == 120.0
 
 
+@pytest.mark.slow
 def test_a_close_photo_without_its_marker_is_taken_once_more(module, tmp_path):   # noqa: F811
     # the first close photo (marker 3) is blank once; every photo over marker 8 (head X about 269) is blank
     p, rig, view = bed(module, tmp_path, blank=lambda n, head: n == 1 or (head[2] == 150.0 and 260 < head[0] < 280))
@@ -194,6 +200,7 @@ def test_a_close_photo_without_its_marker_is_taken_once_more(module, tmp_path): 
     assert "marker 8 was not found in its close photo" in report["flags"]
 
 
+@pytest.mark.slow
 def test_a_stretched_print_is_refused_against_its_layout_and_gives_netcut_nothing(module, tmp_path):   # noqa: F811
     p, rig, view = bed(module, tmp_path)
     # the design: this sheet before the printer stretched it 3 % across
@@ -215,6 +222,7 @@ def test_a_stretched_print_is_refused_against_its_layout_and_gives_netcut_nothin
         p.markers_seen(out["session"])
 
 
+@pytest.mark.slow
 def test_a_true_size_print_fits_its_layout(module, tmp_path):   # noqa: F811
     p, rig, view = bed(module, tmp_path)
     out = p._api_markers_find(dict(clear=True, layout=dict((str(i), truth(i).tolist()) for i in SHEET), fit="similarity"))
@@ -242,6 +250,7 @@ def test_an_empty_bed_fails_plainly_and_lets_go_of_everything(module, tmp_path):
     assert not any(c.split()[0] in ("M3", "M4") for c in rig.machine.sent)
 
 
+# Not marked slow, though it takes a few seconds: the quick run keeps the tests of the lock-out.
 def test_stop_during_the_search_raises_the_head_and_lets_lightburn_back_in(module, tmp_path):   # noqa: F811
     from lhp_pkg import grbl_bridge as gb
     p, rig, view = bed(module, tmp_path)

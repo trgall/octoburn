@@ -162,7 +162,7 @@ def test_real_lightburn_exports_burn_at_the_layer_speed(name):
     s = rg.Surface(result(), focus_offset=5.75)
     out, rep = rg.translate(lightburn(name), s, y_origin=50.0)
     times = burn_times(out)
-    assert times and rep["burn_moves"] == len(times) or name == "fill.gc"
+    assert times and rep["burn_moves"] == len(times)
     for surf, minutes in times:
         if surf > 0.05:                         # F is an integer: very short moves round off
             assert surf / minutes == pytest.approx(1200, rel=0.02), (surf, minutes)

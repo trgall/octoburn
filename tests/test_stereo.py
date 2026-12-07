@@ -8,8 +8,9 @@ One test runs on the real slate photos when they are on this machine.
 import json
 import os
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 import scenes
 from lhp_pkg import camera_model as cm
@@ -51,6 +52,7 @@ def test_the_grid_is_cell_centres_in_ascending_x_and_y(flat):
     assert flat["height"].shape == flat["confidence"].shape == (90, 80)
 
 
+@pytest.mark.slow
 def test_a_block_on_the_bed_is_found_at_both_levels():
     truth = scenes.block(105.0, 100.0, 140.0, 140.0, 8.0)
     result = measure(surface=truth)
@@ -68,6 +70,7 @@ def test_a_block_on_the_bed_is_found_at_both_levels():
     assert result["height"][ok].min() > -0.5 and result["height"][ok].max() < 8.5
 
 
+@pytest.mark.slow
 def test_a_slope_is_followed():
     truth = lambda x, y: 3.0 + 0.04 * (x - 120.0) - 0.02 * (y - 120.0)       # 2.3 and 1.1 degrees
     result = measure(surface=truth)
@@ -194,10 +197,13 @@ def test_one_photo_is_not_stereo():
 DATA = os.environ.get("OCTOBURN_DATA") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "octoburn-data")
 SET = os.path.join(DATA, "sets", "2026-11-29_slate_paper_z200")
-MODEL = os.path.join(DATA, "results", "camera_model.json")
+# The camera model and the sheet's plane as they were when the photos were taken and the areas below were
+# written: a frozen copy in the repository. The working calibration file in the data directory has moved on.
+MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "stereo", "camera_model_2026-11-29.json")
 
 
-@pytest.mark.skipif(not (os.path.isdir(SET) and os.path.exists(MODEL)), reason="the recorded photos are not here")
+@pytest.mark.skipif(not os.path.isdir(SET), reason="the recorded photos are not here")
+@pytest.mark.slow
 def test_the_real_paper_is_flat_and_the_slate_stands_eleven_to_twelve_millimetres_above_it():
     cv2 = pytest.importorskip("cv2")
     with open(MODEL) as handle:
@@ -223,7 +229,8 @@ def test_the_real_paper_is_flat_and_the_slate_stands_eleven_to_twelve_millimetre
 LOW_SET = os.path.join(DATA, "sets", "2026-11-29_slate_paper_z110")
 
 
-@pytest.mark.skipif(not (os.path.isdir(LOW_SET) and os.path.exists(MODEL)), reason="the recorded photos are not here")
+@pytest.mark.skipif(not os.path.isfile(os.path.join(LOW_SET, "poses.json")), reason="the recorded photos are not here")
+@pytest.mark.slow
 def test_the_real_rim_where_ruled_paper_and_bed_slats_repeat_offers_no_false_height():
     cv2 = pytest.importorskip("cv2")
     with open(MODEL) as handle:

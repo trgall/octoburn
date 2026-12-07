@@ -1,7 +1,8 @@
 # coding=utf-8
 """The red autofocus dot as a height gauge: finding it, fitting it, reading heights."""
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from lhp_pkg import redot
 from lhp_pkg.closeup_libs import CloseupError

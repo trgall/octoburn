@@ -6,8 +6,9 @@ are known exactly (M114): moving in Z separates f from e, moving in X/Y fixes f 
 the board's print scale stays a free parameter. Stage B ties the camera to the beam with crosses
 the beam burned at known LightBurn positions.
 """
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")          # skipped, not a collection error, where numpy is not installed
 
 from lhp_pkg import calib_solve as cs
 from lhp_pkg import camera_model as cm
@@ -92,6 +93,7 @@ def test_stage_a_recovers_the_camera_and_predicts_held_out_photos():
     assert np.abs(a - b).max() < 0.1
 
 
+@pytest.mark.slow
 def test_without_sideways_moves_the_scale_and_focal_length_are_reported_as_tangled():
     poses = [p for p in poses_for() if p["dx"] == 0 and p["dy"] == 0]
     obs = board_obs(true_model(), poses)
