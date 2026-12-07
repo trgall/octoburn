@@ -5297,7 +5297,9 @@ class LaserHeightProbePlugin(
             return
         if bedmesh.head_kind((self._detected or {}).get("toolhead")) in ("laser", "cnc"):
             return                                        # a laser job through OctoPrint: not a print
-        with self._bed_lock:
+        if not self._bed_lock.acquire(blocking=not sync):
+            return                                        # the event's thread is at it already: the hook never waits
+        try:
             job, now = self._bed_job, time.time()
             # the hook and the event of one print are moments apart; the end of a print forgets the job
             fresh = job is None or now - job["began"] > BED_SAME_START_S
@@ -5308,6 +5310,8 @@ class LaserHeightProbePlugin(
                 self._bed_allow_until = 0.0               # "Print anyway" is for one print
             if sync and not job["hold"] and not job["checked"]:
                 job["hold"] = self._bed_take_hold(blocking=False)
+        finally:
+            self._bed_lock.release()
         if fresh:
             threading.Thread(target=self._bed_check_start, args=(job,), name="laserheightprobe-bedmesh",
                              daemon=True).start()

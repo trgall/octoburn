@@ -754,3 +754,16 @@ def test_nothing_the_plugin_sends_for_the_mesh_is_on_the_never_send_list(module,
     for command in machine.sent:
         assert bedmesh.screen(command) is None, command
         assert command.split()[0] in ("M1005", "M1006", "M420", "M421", "G1029", "M500", "M400", "M114", "M118"), command
+
+
+def test_the_start_hook_returns_at_once_even_when_the_guard_is_busy(module, tmp_path):
+    p, machine = make(module, tmp_path)
+    p._bed_lock.acquire()                                          # the event's thread is taking its hold
+    try:
+        began = time.time()
+        assert p.bed_script_hook(None, "gcode", "beforePrintStarted") is None
+        assert time.time() - began < 0.5 and p._printer.holds == [] and p._bed_job is None
+    finally:
+        p._bed_lock.release()
+    start_print(p)                                                 # and the print is still checked
+    assert sent(machine, "M420") == ["M420 V"]

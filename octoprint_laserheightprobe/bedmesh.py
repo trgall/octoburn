@@ -465,10 +465,11 @@ def describe_difference(diff, first="the first", second="the second"):
     out = ["They differ by up to %.3f mm (%s is %s at column %d from the left, row %d from the front), %.3f mm rms."
            % (diff["max"], first, "higher" if at["d"] > 0 else "lower", at["i"] + 1, at["j"] + 1, diff["rms"])]
     plane, shape = diff["plane"], diff["shape"]
+    tilt_x, tilt_y = round(plane["tilt_x"], 3) + 0.0, round(plane["tilt_y"], 3) + 0.0     # no "-0.000"
     out.append("A shift and tilt of the whole bed explains %.3f mm rms of that: %s is %.3f mm %s than %s on average, "
                "tilted %+.3f mm per 100 mm left to right and %+.3f front to back."
                % (plane["rms"], first, abs(plane["offset"]), "higher" if plane["offset"] > 0 else "lower", second,
-                  plane["tilt_x"], plane["tilt_y"]))
+                  tilt_x, tilt_y))
     out.append("The change in the bed's shape is %.3f mm rms, %.3f mm at the worst node." % (shape["rms"], shape["max"]))
     if diff["resampled"]:
         out.append("The grids have different sizes: the second was read off at the first one's nodes.")
