@@ -46,7 +46,7 @@ def test_a_plane_fits_exactly_and_is_based_at_the_lowest_point():
         assert got == pytest.approx(s["height"], abs=0.002)
     # The object's edge is not on a grid line, so the nodes just outside carry the slope on.
     assert m["dip"] > 0.05 and any("dips up to" in w for w in m["warnings"])
-    assert not any("cannot follow" in w or "focus gap" in w for w in m["warnings"])
+    assert not any("cannot follow" in w or "Module gap" in w for w in m["warnings"])
     assert 0 < m["slope_deg"] < 5
 
 
@@ -77,12 +77,13 @@ def test_a_small_dome_is_more_than_the_grid_can_follow_and_says_so():
 
 
 def test_focus_gap_warnings():
+    # the gap is the Module gap setting (the plugin passes it): named as the settings page names it
     tall = lambda x, y: 0.4 * (x - 120)                               # noqa: E731  range 24 mm
-    assert any("focus gap in the settings" in w
+    assert any("Module gap in the settings" in w
                for w in heightmap.build(grid_points(tall), (0, 0))["warnings"])
-    assert any("would hit the tallest part" in w
+    assert any("is at least the Module gap (20.00 mm" in w and "would hit the tallest part" in w
                for w in heightmap.build(grid_points(tall), (0, 0), focus_gap=20.0)["warnings"])
-    assert not any("focus gap" in w
+    assert not any("Module gap" in w
                    for w in heightmap.build(grid_points(tall), (0, 0), focus_gap=40.0)["warnings"])
 
 

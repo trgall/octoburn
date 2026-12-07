@@ -200,6 +200,28 @@ def test_settings_save_refuses_unsafe_values(module, tmp_path):
     assert p._settings.values["z_floor"] == 1.0
 
 
+def test_an_older_configs_laser_focus_gap_is_merged_into_the_module_gap(module, tmp_path):
+    assert module.LaserHeightProbePlugin().get_settings_version() == 2
+    for stored, version, expect in ((dict(map_focus_gap=2.0), 1, 2.0),               # measured into the old field only
+                                    (dict(map_focus_gap="3", module_gap=2.0), None, 2.0),
+                                    (dict(module_gap=4.0), 1, 4.0),                  # the old field never set
+                                    (dict(map_focus_gap=2.0, module_gap=8.0), 2, 8.0)):   # already migrated: left alone
+        p = make_plugin(module, Rig(), tmp_path)
+        p._settings.values.update(stored)
+        p.on_settings_migrate(2, version)
+        assert p._settings.values["module_gap"] == expect
+        if version != 2:
+            assert p._settings.values.get("map_focus_gap") is None
+        assert p._checked_loose()["module_gap"] == expect
+    # the height map's warning reads the same setting as the close-ups and the obstacle guard
+    p = make_plugin(module, Rig(), tmp_path)
+    p._settings.values["module_gap"] = 2.0
+    p._last = dict(points=[dict(x=80.0 + 30 * i, y=80.0 + 30 * j, z=10.0 + 0.1 * i) for i in range(4) for j in range(4)],
+                   machine_shift=[0.0, 0.0], complete=True, module="10W")
+    built = p._api_map_build({})["height_map"]
+    assert built["focus_gap"] == 2.0
+
+
 def test_job_holds_the_queue_and_keeps_the_results(module, tmp_path):
     rig = Rig()
     p = make_plugin(module, rig, tmp_path)

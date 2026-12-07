@@ -671,7 +671,7 @@ def _dot_map_plugin(module, tmp_path):
                   samples=[dict(x=x, y=y) for x in (60.0, 300.0) for y in (80.0, 260.0)])
     ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), current=(100.0, 100.0, 200.0))
     p._closeup_setup = lambda need_model=True, own_lock=False: (
-        dict(headcam_url="http://screen", map_tolerance=0.5, map_focus_gap=None, module_gap=10.0, laser_modules=[],
+        dict(headcam_url="http://screen", map_tolerance=0.5, module_gap=10.0, laser_modules=[],
              flat_bed_z=None), object(), ctx)
     p._closeup_settle = lambda config, c: False
     return p

@@ -82,10 +82,8 @@ DEFAULTS = dict(
     # mode's focus, the close-up, marker and red-dot heights, and the hood's clearance all rise
     # by it. It only ever raises a height (never below 0).
     platform_height=0.0,
-    # Height map: how far the firmware mesh may miss a probed height before the plugin warns,
-    # and the selected laser's gap between its lowest part and its focus (unset: unknown).
+    # Height map: how far the firmware mesh may miss a probed height before the plugin warns.
     map_tolerance=0.5,
-    map_focus_gap=None,
     # LightBurn bridge: OctoPrint answers as a GRBL laser on this TCP port, to these addresses
     # only. Flat jobs: machine X, Y = LightBurn X, Y + the beam offset (the old start code's
     # "G0 X2 Y0 / G92 X0 Y0"). The laser arm lasts this long. Moves are split this short.
@@ -95,7 +93,11 @@ DEFAULTS = dict(
     bridge_offset_x=2.0,
     bridge_offset_y=0.0,
     bridge_backlash_x=0.0,          # per machine: measure it (0.52 on the machine this was written on, 0 on another A350)
-    module_gap=10.0,                # mm from the module's lowest point to its focus (10: the bare 10W hood)
+    # mm from the laser module's lowest point down to its focus (10: the bare 10W hood; an air-assist
+    # nozzle makes it less). One setting for everything that needs it: the close-ups' and marker
+    # search's clearance, the obstacle guard, and the height map's "a lost mesh would put the head
+    # into the object" warning. Until settings version 2 the last had its own, map_focus_gap.
+    module_gap=10.0,
     focus_after_frame=False,
     auto_mode=True,             # set flat or rotary mode by itself, from whether the rotary is plugged in
     auto_home=False,            # home by itself after a connect and to clear a work origin (the head moves unasked)
@@ -221,7 +223,6 @@ RANGES = dict(
     # The ESP holds the deploy pulse for 680 ms; reading sooner reads a pin still moving.
     arm_wait_s=(0.7, 5.0),
     map_tolerance=(0.02, 5.0),
-    map_focus_gap=(1.0, 200.0),
     bridge_port=(1024, 65535),
     bridge_offset_x=(-60.0, 60.0),
     bridge_offset_y=(-60.0, 60.0),
@@ -272,7 +273,7 @@ RANGES = dict(
     purifier_tau_s=(10.0, 7200.0),
 )
 HEIGHTS = ("safe_z", "z_floor")              # in RANGES, but with no default
-OPTIONAL = ("map_focus_gap", "flat_bed_z", "rotary_ref_offset", "rotary_ref_slope", "rotary_ref_housing_z",
+OPTIONAL = ("flat_bed_z", "rotary_ref_offset", "rotary_ref_slope", "rotary_ref_housing_z",
             "closeup_height", "purifier_tau_s")  # in RANGES, may stay unset
 XY_OFFSET_LIMIT = 60.0
 INTEGERS = ("samples", "max_samples", "probe_feed", "z_feed", "xy_feed", "here_square_n",
@@ -281,6 +282,27 @@ INTEGERS = ("samples", "max_samples", "probe_feed", "z_feed", "xy_feed", "here_s
 BOOLEANS = ("home_first", "focus_after_frame", "auto_mode", "auto_home", "auto_mode_paused", "lightburn_invert", "tap_test", "bridge_enabled", "verify_pin", "closeup_fresh_overview",
             "purifier_enabled", "purifier_enclosure_fan", "burn_closeup_after",
             "mesh_restore_save", "block_harmful_gcode")
+
+SETTINGS_VERSION = 2                       # 2: map_focus_gap merged into module_gap (merged_gap)
+
+
+def merged_gap(module_gap, map_focus_gap):
+    """The one module gap that replaces the two settings that asked for the same distance: the
+    smaller of the two that were set, because a smaller gap is the careful one everywhere it is
+    used (more clearance asked of a close-up, more obstacles guarded, the height-map warning
+    sooner). map_focus_gap unset (None, ""): module_gap stays as it is. A value that is not a
+    number is left out. Kept inside module_gap's own range."""
+    low, high = RANGES["module_gap"]
+    values = []
+    for value in (module_gap, map_focus_gap):
+        try:
+            values.append(float(value))
+        except (TypeError, ValueError):
+            continue
+    if not values:
+        return DEFAULTS["module_gap"]
+    return min(high, max(low, min(values)))
+
 
 CLOSEUP_BASES = ("headcam", "usb")          # where the close-up image's base comes from
 MESH_GUARDS = ("off", "warn", "hold")       # a print starting on a bed mesh that cannot be right

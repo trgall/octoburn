@@ -409,7 +409,28 @@ class LaserHeightProbePlugin(
         return dict(DEFAULTS)
 
     def get_settings_version(self):
-        return 1
+        return config_module.SETTINGS_VERSION
+
+    def on_settings_migrate(self, target, current):
+        """Version 2: "Laser focus gap" (map_focus_gap, the height map's warning) and "Module gap"
+        (module_gap, close-ups and the obstacle guard) were the same distance asked for twice. An
+        owner who measured the nozzle put it in one and not the other. They are one setting now,
+        module_gap: the smaller of the two that were set (settings.merged_gap)."""
+        if current is not None and current >= 2:
+            return
+        try:
+            old = self._settings.get(["map_focus_gap"])
+            if old in (None, ""):
+                return
+            had = self._settings.get(["module_gap"])
+            gap = config_module.merged_gap(had, old)
+            self._settings.set(["module_gap"], gap)
+            self._settings.set(["map_focus_gap"], None)       # no default any more: this removes it
+            self._settings.save()
+            self._logger.info("settings: Laser focus gap (%s mm) and Module gap (%s mm) are one setting now, "
+                              "Module gap: %g mm", old, had, gap)
+        except Exception:                                    # noqa: BLE001 - a failed migration must not stop the plugin
+            self._logger.exception("could not merge map_focus_gap into module_gap")
 
     def on_settings_save(self, data):
         """Check the settings before they are saved, not after."""
@@ -1523,7 +1544,7 @@ class LaserHeightProbePlugin(
         try:
             # on the printer's own grid (the old map was refitted to it), so loading needs no refit
             built = heightmap.build(points, shift, start=old.get("start"), spacing=old.get("spacing"),
-                                    tolerance=config["map_tolerance"], focus_gap=config["map_focus_gap"],
+                                    tolerance=config["map_tolerance"], focus_gap=config["module_gap"],
                                     plateau=True)
         except heightmap.MapError as exception:
             raise ValueError(str(exception))
@@ -5209,7 +5230,7 @@ class LaserHeightProbePlugin(
             raise ValueError("run the automatic job over the object first: its points make the map")
         try:
             built = heightmap.build(last["points"], last.get("machine_shift"),
-                                    tolerance=config["map_tolerance"], focus_gap=config["map_focus_gap"])
+                                    tolerance=config["map_tolerance"], focus_gap=config["module_gap"])
         except heightmap.MapError as exception:
             raise ValueError(str(exception))
         built.update(created=time.time(), module=last.get("module"), points=len(last["points"]),

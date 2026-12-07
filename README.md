@@ -335,7 +335,7 @@ follows the surface without LightBurn knowing.
    11 x 11 points, 28 mm apart, over a fixed area (machine X 52 to 332, Y 43 to 328), so a
    plane fits exactly and tight curves less well. It warns when the worst miss is over the
    tolerance, when the mesh dips below the lowest point just outside the probed area, and when
-   the height range is bigger than the laser's focus gap. A lost mesh would then leave the head
+   the height range is bigger than the Module gap (the setting: how far the laser module's lowest point is above its focus). A lost mesh would then leave the head
    at the low focus height over the tall parts.
 3. Press **Load into printer** with the laser fitted. The plugin checks the toolhead (M1006)
    is a laser, keeps a copy of the current mesh, writes the map (G1029, M421),
@@ -1210,6 +1210,7 @@ The buttons are refused while a job runs.
 | Tap test | on | A finger tap before every automatic job and calibration. Off only behind a warning. Probe here always needs one per session |
 | Laser modules | `10W = , 0, 0` and `2W IR =` | `name = focus offset, dx, dy`, blank until measured |
 | Flip LightBurn sign | off | See above |
+| Module gap (`module_gap`) | 10 mm | How far the laser module's lowest point is above the work at focus (10: the bare 10W hood; a few mm with an air-assist nozzle; 0-30). Close-ups, the marker search, the obstacle guard and the height map's warning all use it. It replaces the separate "Laser focus gap" |
 | What is on the bed (`platform_height`) | 0 mm | How tall the thing fitted on the bare laser platform is (print bed, spoil board, jig; 0-150). Added to flat mode's focus and to the heights the close-ups, the marker search and the red dot work at. Also on the Burn pane. Not used with the rotary plugged in |
 | `rotary_max_b_feed` | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
 | `link_ok_s` | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |

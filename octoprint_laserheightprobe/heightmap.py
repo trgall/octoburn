@@ -339,13 +339,13 @@ def build(points, shift, start=None, spacing=None, grid=GRID, tolerance=0.5, foc
                         "spot out of focus." % (spacing[0], worst["x"], worst["y"], worst["miss"],
                                                 tolerance))
     if focus_gap is None:
-        warnings.append("The height range is %.2f mm. Set the laser's focus gap in the settings so "
+        warnings.append("The height range is %.2f mm. Set the Module gap in the settings so "
                         "the plugin can check that a lost mesh could not put the head into the "
                         "object." % top)
     elif top >= focus_gap:
-        warnings.append("The height range (%.2f mm) is at least the laser's focus gap (%.2f mm). If "
-                        "the mesh were lost, the head would hit the tallest part. Check levelling is "
-                        "ON before every job." % (top, focus_gap))
+        warnings.append("The height range (%.2f mm) is at least the Module gap (%.2f mm: how far the "
+                        "laser module's lowest point is above its focus). If the mesh were lost, the head "
+                        "would hit the tallest part. Check levelling is ON before every job." % (top, focus_gap))
     if dip > 0.05:
         warnings.append("Just outside the probed area the mesh dips up to %.2f mm below the lowest "
                         "point, so the head runs that much lower there. Keep that area clear of "

@@ -83,13 +83,6 @@
     </div>
   </div>
   <div class="control-group">
-    <label class="control-label">Laser focus gap</label>
-    <div class="controls">
-      <input type="number" step="0.5" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.map_focus_gap"> mm
-      <span class="help-block">The distance from the lowest part of the laser module to its focus. With it, the plugin warns when an object's height range is so big that a lost height map would put the head into the tallest part. Leave empty if unknown.</span>
-    </div>
-  </div>
-  <div class="control-group">
     <label class="control-label">Stages</label>
     <div class="controls">
       <input type="text" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.stages">
@@ -249,7 +242,7 @@
     <label class="control-label">Module gap, mm</label>
     <div class="controls">
       <input type="number" step="any" class="input-mini" data-bind="value: settings.plugins.laserheightprobe.module_gap">
-      <span class="help-block">From the laser module's lowest point down to its focus. 10 for the bare 10W hood; measure it if an air-assist nozzle or anything else hangs lower. Close-ups and the obstacle guard keep clear by this.</span>
+      <span class="help-block">How far the laser module's lowest point is above the work when the laser is in focus. 10 for the bare 10W hood; measure it if an air-assist nozzle or anything else hangs lower (a few mm is usual with a nozzle). Everything that keeps the module off the work uses this one number: close-ups and the marker search keep clear by it, the obstacle guard counts an object taller than it as in the way, and the height map warns when an object's height range reaches it (a lost map would then put the head into the tallest part). 0 to 30 mm.</span>
     </div>
   </div>
   <div class="control-group">

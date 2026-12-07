@@ -134,7 +134,7 @@ value does not exist in the code. Status is for this machine.
 |---|---|---|---|---|---|
 | B1 | Bed focus height | `bed_focus_z`, mm (head Z) | Focus, directly | `flat_bed_z` + module `focus_offset` (a probe trigger height plus an offset) | 37.7 [M]. Stored as 31.95 + 5.75 because there is no probe here; the split is fictitious |
 | B2 | Bed tilt and shape | plane `gx, gy` (mm/mm) at tier 2; height map at tier 3 | Focus across the bed; XY by parallax | `sheet_calib` fits `gx, gy` and discards them after the fit; `height_map.json` (probe or red dot); firmware mesh | Paper slope -0.24 / +0.38 mm per 100 mm by the thickness sensor, -0.23 / +0.33 by photos [M]: about 1 mm across the bed. 0.25 mm SD left about the plane [M] |
-| B3 | Lowest-point gap | `focus_gap`, mm, per module | **Safety**: how far anything may stand above the focal plane before the module hits it | Constant `calibration.FOCAL_10W = 10.0`, used by `hood_touch_z()` and `_active_obstacles()`. A setting `map_focus_gap` exists but only feeds the height-map warning | **Wrong on this machine in the unsafe direction** [M]: assumed 10 mm, really a few mm |
+| B3 | Lowest-point gap | `focus_gap`, mm, per module | **Safety**: how far anything may stand above the focal plane before the module hits it | Constant `calibration.FOCAL_10W = 10.0`, used by `hood_touch_z()` and `_active_obstacles()`. A setting `map_focus_gap` existed but only fed the height-map warning (since merged into the `module_gap` setting, which `hood_touch_z()`, `_active_obstacles()` and the warning all read) | **Wrong on this machine in the unsafe direction** [M]: assumed 10 mm, really a few mm |
 | B4 | Material height | `h`, mm, per job | Focus directly; XY by parallax | `flat_focus_height`, API `height`, Probe here, red dot, stereo | Per-job measurement, see B5 to B7 |
 | B5 | Touchscreen thickness sensor: zero | offset, mm, per run | Adds to `h` | none (`fusion.fuse` anchors it offline) | 0.14 and 0.24 mm in two runs; drifts up to 0.6 mm between runs; 0.05 mm repeat in place, 0.1 to 0.16 after a move [M] |
 | B6 | Thickness sensor: where the dot lands | offset `(dx, dy)` at bed level plus a slope per mm of height (the ray leaves about 30 degrees off vertical, so the landing point moves about 0.58 mm per mm of height [I]) | The reading belongs to a different spot than assumed: matters at edges and on slopes | none (`--dot-offset` in the offline tool) | head + (-3, -1) +-2 mm, found on an 11 mm object [M]; the slope is not measured |
@@ -232,7 +232,7 @@ Nothing more should be read into the existing crosses. Step 3 separates all four
 
 - `None` already means "not set". `safe_z` and `z_floor` (`HEIGHTS`) have no default and every
   probe job refuses without them (`routine_config(require_heights=True)`). `OPTIONAL` lists
-  values that may stay `None` (`flat_bed_z`, `map_focus_gap`, ...). Module fields left blank in
+  values that may stay `None` (`flat_bed_z`, ...). Module fields left blank in
   `laser_modules` parse to `None`, and `_beam_offset()` refuses a module whose `dx, dy` are `None`.
 - Every number has a range in `RANGES`, checked on save and before every job.
 - Camera and red-dot calibrations are JSON files in the plugin's `closeup/` folder. A missing
@@ -565,7 +565,7 @@ check must simply be habitual. This is an open question.
 | Parameter | Held today | Missing |
 |---|---|---|
 | B1 bed focus Z | `flat_bed_z` + `laser_modules` focus offset; `_dot_bed_focus()` | a direct per-module bed focus for probe-less machines; a UI field (`flat_bed_z` has none) |
-| B3 lowest-point gap | `calibration.FOCAL_10W`; `map_focus_gap` (height-map warning only) | a per-module measured value used by `hood_touch_z()` and `_active_obstacles()`; the conservative rule |
+| B3 lowest-point gap | `calibration.FOCAL_10W`; `map_focus_gap` (height-map warning only; now one setting, `module_gap`) | a per-module measured value used by `hood_touch_z()` and `_active_obstacles()`; the conservative rule |
 | A2 backlash | `bridge_backlash_x`; `FlatEmitter` (`rotary_gcode.py`, the `bx` logic); `closeup_approach_mm` | default 0; `bridge_backlash_y`; the step 3 generator and solver |
 | C1 to C7, C9, C10 | `camera_model.py`, `closeup/camera_model.json`, `calib_solve.solve_board`, `sheet_calib.py` | `sheet_calib` not wired into the plugin; `z_range` not enforced |
 | C8 `t` | `CameraModel.t`, `o_burn`, `calib_solve.solve_tie` | an explicit "tied" state; fixed-arrival crosses |
