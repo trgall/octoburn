@@ -196,10 +196,12 @@ def test_one_photo_is_not_stereo():
 DATA = os.environ.get("OCTOBURN_DATA") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "octoburn-data")
 SET = os.path.join(DATA, "sets", "2026-11-29_slate_paper_z200")
-MODEL = os.path.join(DATA, "results", "camera_model.json")
+# The camera model and the sheet's plane as they were when the photos were taken and the areas below were
+# written: a frozen copy in the repository. The working calibration file in the data directory has moved on.
+MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "stereo", "camera_model_2026-11-29.json")
 
 
-@pytest.mark.skipif(not (os.path.isdir(SET) and os.path.exists(MODEL)), reason="the recorded photos are not here")
+@pytest.mark.skipif(not os.path.isdir(SET), reason="the recorded photos are not here")
 @pytest.mark.slow
 def test_the_real_paper_is_flat_and_the_slate_stands_eleven_to_twelve_millimetres_above_it():
     cv2 = pytest.importorskip("cv2")
@@ -226,7 +228,7 @@ def test_the_real_paper_is_flat_and_the_slate_stands_eleven_to_twelve_millimetre
 LOW_SET = os.path.join(DATA, "sets", "2026-11-29_slate_paper_z110")
 
 
-@pytest.mark.skipif(not (os.path.isdir(LOW_SET) and os.path.exists(MODEL)), reason="the recorded photos are not here")
+@pytest.mark.skipif(not os.path.isfile(os.path.join(LOW_SET, "poses.json")), reason="the recorded photos are not here")
 @pytest.mark.slow
 def test_the_real_rim_where_ruled_paper_and_bed_slats_repeat_offers_no_false_height():
     cv2 = pytest.importorskip("cv2")
