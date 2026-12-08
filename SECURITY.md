@@ -18,10 +18,16 @@ These gaps are by design. The README covers them under "Access and authenticatio
 Everything else the plugin serves needs a login or an API key:
 
 - The other files under `/plugin/laserheightprobe/` (`closeup_preview.jpg`,
-  `closeup_board.png`, `closeup_board.pdf`, `closeup_crosses.svg`,
-  `closeup_calib/<session>/<n>.jpg`, `markers/<session>/seen.json`, `burns/<id>.jpg`) need the
-  plugin's VIEW permission. A session or burn name is checked against a strict pattern before
-  any file is looked for; one that does not match is answered 404.
+  `closeup_board.png`, `closeup_board.pdf`, `closeup_crosses.svg`, `focus_ladder.gcode`,
+  `focus_ladder.json`, `closeup_calib/<session>/<n>.jpg`, `markers/<session>/seen.json`,
+  `burns/<id>.jpg`) need the plugin's VIEW permission. A session or burn name is checked against
+  a strict pattern before any file is looked for; one that does not match is answered 404.
+- `focus_ladder.gcode` is a G-code file that fires the laser when it is printed, and printing a
+  file does not go through the LightBurn bridge's arm. The plugin only hands the file out: it
+  never uploads it to OctoPrint's files, selects it or starts it, and asking for it sends nothing
+  to the printer. Whoever may upload and print files in OctoPrint can fire the laser with any
+  G-code file, this one or their own, so give OctoPrint's own file and print permissions only
+  to people you would hand the machine to.
 - The API (`/api/plugin/laserheightprobe`): reading the status and the commands that only read
   or stop (`abort`, `purifier_stop`, `table`, `grid`, `probe_status`, `markers_last`,
   `rotary_template`, `closeup_lightburn`) need VIEW; every command that moves the head, changes

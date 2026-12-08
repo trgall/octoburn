@@ -344,6 +344,7 @@ class LaserHeightProbePlugin(
         self._bed_store_cache = None
         # the machine's frame (frame.py): the travel's ends as last read from M211, and the kit setting from M1005
         self._frame_machine = None            # (y max, z max), None until read on this connection
+        self._limits_seen = None              # the last M211 reading on this connection: (min x, y), (max x, y), max z
         self._frame_told = None               # the (machine, recorded) pair the change was last announced for
         self._frame_lock = threading.Lock()   # one announcement per change, whichever thread reads it first
         self._kit_flag = None                 # the touchscreen's Quick Swap Kit setting: True, False, None (not read)
@@ -427,6 +428,9 @@ class LaserHeightProbePlugin(
         "focus_frame": "PROBE",
         "set_option": "PROBE",
         "set_platform": "PROBE",
+        # the focus ladder's answer: both change the selected module's focus offset (a setting)
+        "focus_ladder_use": "PROBE",
+        "focus_ladder_back": "PROBE",
         "frame_accept": "PROBE",
         "obstacle_add": "PROBE",
         "dot_rotary_check": "PROBE",
@@ -740,6 +744,7 @@ class LaserHeightProbePlugin(
             self._homed = False                   # a reconnect may follow a power cycle: position unknown
             self._door = self._door_none = None   # and so is the door: a reading from before says nothing now
             self._frame_machine = self._kit_flag = None   # and the travel's ends and the kit setting: read again (_detect)
+            self._limits_seen = None
         if event == getattr(Events, "CONNECTED", "Connected"):
             self._b_frame_reconnected()
             self._detected = None
@@ -2402,6 +2407,7 @@ class LaserHeightProbePlugin(
         found = machine_frame.limits(self._bridge.run(["M211"], 15.0))
         if found is None:
             raise ValueError("cannot read the soft endstop limits (M211)")
+        self._limits_seen = found
         self._frame_note(found[1][1], found[2])
         return found
 
@@ -2493,6 +2499,7 @@ class LaserHeightProbePlugin(
         before = self._frame_machine
         found = machine_frame.limits(self._bridge.run(["M211"], 15.0))
         if found is not None:
+            self._limits_seen = found
             self._frame_note(found[1][1], found[2])
         if self._kit_flag is None or machine_frame.differs(self._frame_machine, before):
             flag = machine_frame.kit_flag(self._bridge.run(["M1005"], 30.0))
@@ -4140,6 +4147,288 @@ class LaserHeightProbePlugin(
         return flask.Response(closeup_plan.crosses_svg(self.CROSSES_LB), mimetype="image/svg+xml",
                               headers={"Content-Disposition": "attachment; filename=octoburn-crosses.svg"})
 
+    # -- the focus ladder on the bed (calibration.bed_ladder) ----------------------------------
+    #
+    # LightBurn's own Focus Test moves Z, and the bridge's Flat mode takes X and Y only, so the
+    # ladder is a G-code FILE the owner uploads to OctoPrint's files and prints: it fires the
+    # laser without going through the bridge's arm. The plugin writes the file and nothing more:
+    # no route or command here sends a line to the printer, uploads, selects or starts anything.
+
+    FOCUS_LADDER_AT = (120.0, 196.0)             # LightBurn x, y of line 1 unless the request says
+    FOCUS_LADDER_FILE = "focus_offset_kept.json"  # the focus offsets "Use this focus" replaced, newest first
+    FOCUS_LADDERS_KEPT = 5
+
+    def _focus_ladder_module(self, config):
+        """The module the settings have selected (the one read from the printer when it says), with
+        no fallback to another: a ladder made with another module's focus offset would be wrong."""
+        name = config.get("selected_module")
+        module = next((m for m in config["laser_modules"] if m["name"] == name), None)
+        if module is None:
+            raise ValueError("OctoBurn does not know which laser module is fitted%s: pick it under Laser module "
+                             "(Calibrate tab)" % (" (%s)" % name if name else ""))
+        return module
+
+    def _focus_ladder(self, args):
+        """The ladder (calibration.bed_ladder's dict, plus what it was made from) for a request's
+        arguments: x, y (LightBurn, where line 1 starts), thickness (the material, mm), power (%),
+        feed (mm/min), top, step, count. The expected focus is the bare bed's height + what is on
+        the bed + the material + the selected module's focus offset. Only what the plugin already
+        knows is used: nothing is asked of the printer, so the travel's ends are the ones read at
+        the last detection, and a ladder is refused when they have not been read on this connection.
+        "homed" in the result: a home (G28) has gone through OctoPrint since the printer connected.
+        Without one the head's height cannot be trusted and a work origin cannot be ruled out, so
+        the file is not handed out (focus_ladder_gcode); the table still is, for the preview."""
+        args = args or {}
+        ranges = calibration.BED_LADDER_RANGES
+        x = checks.number(args.get("x"), "x (where line 1 starts, LightBurn)", -XY_BOX, XY_BOX,
+                          default=self.FOCUS_LADDER_AT[0], unit="mm")
+        y = checks.number(args.get("y"), "y (where line 1 starts, LightBurn)", -XY_BOX, XY_BOX,
+                          default=self.FOCUS_LADDER_AT[1], unit="mm")
+        low, high = config_module.RANGES["closeup_height"]
+        thickness = checks.number(args.get("thickness"), "the material's thickness", low, high, default=0.0, unit="mm")
+        power = checks.number(args.get("power"), "the power", ranges["power"][0], ranges["power"][1],
+                              default=calibration.BED_LADDER_POWER, unit="%")
+        feed = checks.number(args.get("feed"), "the feed", ranges["feed"][0], ranges["feed"][1],
+                             default=calibration.BED_LADDER_FEED, unit="mm/min")
+        top = checks.number(args.get("top"), "top (how far above the expected focus line 1 is)", ranges["top"][0],
+                            ranges["top"][1], default=calibration.BED_LADDER_TOP, unit="mm")
+        step = checks.number(args.get("step"), "step (the height between two lines)", ranges["step"][0],
+                             ranges["step"][1], default=calibration.BED_LADDER_STEP, unit="mm")
+        count = checks.number(args.get("count"), "count (the number of lines)", ranges["count"][0], ranges["count"][1],
+                              default=calibration.BED_LADDER_COUNT, whole=True, unit="lines")
+        why = self._frame_changed()
+        if why:
+            raise ValueError(why)
+        config = self._checked_loose()
+        detected = self._detected or {}
+        if detected.get("toolhead") and not detected.get("laser"):
+            raise ValueError("no laser is fitted (the printer reports \"%s\"): fit the laser module first"
+                             % detected["toolhead"])
+        if detected.get("rotary"):
+            raise ValueError("the rotary is plugged in: a focus ladder is burned on material lying flat on the bed")
+        if self._mesh_loaded():
+            raise ValueError("a height map is loaded into the printer, so the printer adds the map's shape to every "
+                             "height and the ladder's lines would not be where the file says: press Restore print "
+                             "mesh first (Height map card)")
+        shift = getattr(self, "_auto_offset", None)
+        if shift is not None:
+            raise ValueError(_work_origin(shift))
+        module = self._focus_ladder_module(config)
+        if config.get("flat_bed_z") is None:
+            text = config_module.NO_BED_HEIGHT
+            raise ValueError(text[:1].lower() + text[1:])
+        if module.get("focus_offset") is None:
+            raise ValueError("the %s's focus offset is not set: set it first (Calibrate tab, Focus offset; without the "
+                             "probe board type 0 there and make the Bed height the Z at which the laser is in focus)"
+                             % module["name"])
+        ox, oy = self._beam_offset(config, module)
+        limits = getattr(self, "_limits_seen", None)
+        if limits is None:
+            raise ValueError("the machine's travel has not been read yet, so the ladder cannot be checked against it: "
+                             "connect the printer (OctoBurn reads the travel when it connects, and with Detect)")
+        lo, hi, z_max = limits
+        bounds = (lo[0] - ox, lo[1] - oy, hi[0] - ox, hi[1] - oy)
+        platform = self._platform(config)
+        bed = float(config["flat_bed_z"])
+        focus = bed + platform + thickness + float(module["focus_offset"])
+        source = "bed Z%g%s%s + %s focus offset %g" % (
+            bed, " + %g mm on the bed" % platform if platform else "",
+            " + %g mm of material" % thickness if thickness else "", module["name"], module["focus_offset"])
+        notes = ["Made %s by OctoBurn (build %s) for the %s." % (time.strftime("%Y-%m-%d %H:%M"), BUILD, module["name"]),
+                 "Checked against the machine's travel as last read: LightBurn X%g to X%g, Y%g to Y%g, Z up to %s."
+                 % (bounds[0], bounds[2], bounds[1], bounds[3], "Z%g" % z_max if z_max is not None else "an unknown limit"),
+                 "Upload this file to OctoPrint's files and press Print yourself. OctoBurn never uploads, selects or "
+                 "starts it."]
+        try:
+            ladder = calibration.bed_ladder(focus, x, y, offset=(ox, oy), count=count, top=top, step=step, power=power,
+                                            feed=feed, module_gap=config["module_gap"], z_max=z_max, bounds=bounds,
+                                            source=source, notes=notes)
+        except calibration.CalibrationError as exception:
+            raise ValueError(str(exception))
+        ladder.update(module=module["name"], focus_offset=module["focus_offset"], thickness=thickness,
+                      platform=platform, bed_z=bed, source=source, homed=bool(self._homed),
+                      bounds=[round(v, 3) for v in bounds], z_max=z_max)
+        return ladder
+
+    @octoprint.plugin.BlueprintPlugin.route("/focus_ladder.gcode", methods=["GET"])
+    def focus_ladder_gcode(self):
+        """The focus ladder as a G-code file to download (_focus_ladder says the arguments). The
+        owner uploads it to OctoPrint's files and prints it: it fires the laser and does not go
+        through the bridge's arm, which its header says in capitals. Asking for it sends nothing
+        to the printer and starts nothing. A ladder that is refused is a 400 with the reason as
+        plain text, and so is any ladder before a home has been seen on this connection: the file
+        takes the head to within the module gap of the material, on heights that are right only
+        after a home. Needs the VIEW permission."""
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
+        try:
+            ladder = self._focus_ladder(flask.request.args)
+            if not ladder["homed"]:
+                raise ValueError("OctoBurn has not seen a home since the printer connected, so the head's height "
+                                 "cannot be trusted and a work origin cannot be ruled out: home the machine from "
+                                 "OctoPrint (G28) with the door shut, then download the ladder")
+        except ValueError as exception:
+            return flask.make_response(machine_frame.sentence(exception), 400)
+        return flask.Response("\n".join(ladder["lines"]) + "\n", mimetype="text/plain",
+                              headers={"Content-Disposition": "attachment; filename=octoburn-focus-ladder.gcode"})
+
+    @octoprint.plugin.BlueprintPlugin.route("/focus_ladder.json", methods=["GET"])
+    def focus_ladder_table(self):
+        """The same ladder as a table for the Calibrate tab's preview: one row per line (number,
+        offset from the expected focus, Z, LightBurn Y, length), the expected focus and what it
+        was worked out from, and the module and focus offset "Use this focus" must be given back.
+        A ladder that is refused is a 400 with {"error": the reason}. Sends nothing to the
+        printer. Needs the VIEW permission."""
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
+        try:
+            ladder = self._focus_ladder(flask.request.args)
+        except ValueError as exception:
+            return flask.make_response(flask.jsonify(error=machine_frame.sentence(exception)), 400)
+        return flask.jsonify(dict((key, value) for key, value in ladder.items() if key != "lines"))
+
+    def _focus_ladder_kept(self):
+        """The focus offsets "Use this focus" replaced, newest first: [dict(module, offset,
+        replaced_by, time, ...)]. A file that is not such a list reads as none kept."""
+        kept = self._read_json(self.FOCUS_LADDER_FILE)
+        if not isinstance(kept, list):
+            return []
+        return [k for k in kept if isinstance(k, dict) and isinstance(k.get("module"), str)
+                and isinstance(k.get("offset"), (int, float)) and not isinstance(k.get("offset"), bool)
+                and math.isfinite(k["offset"]) and abs(k["offset"]) <= config_module.OFFSET_LIMIT]
+
+    def _focus_ladder_status(self):
+        """For the Calibrate tab's card: where line 1 goes and the power and feed it starts from,
+        the two ladders it offers, the limits of its fields, and the focus offset that can be gone
+        back to for the selected module (None when there is none)."""
+        name = self._settings.get(["selected_module"])
+        previous = next((k for k in self._focus_ladder_kept() if k["module"] == name), None)
+        ranges = calibration.BED_LADDER_RANGES
+        low, high = config_module.RANGES["closeup_height"]
+        return dict(x=self.FOCUS_LADDER_AT[0], y=self.FOCUS_LADDER_AT[1], power=calibration.BED_LADDER_POWER,
+                    feed=calibration.BED_LADDER_FEED, lead_in=calibration.BED_LADDER_LEAD_IN,
+                    floor=calibration.BED_LADDER_FLOOR, lengths=list(calibration.BED_LADDER_LENGTHS),
+                    ladders=[dict(key="coarse", count=calibration.BED_LADDER_COUNT, top=calibration.BED_LADDER_TOP,
+                                  step=calibration.BED_LADDER_STEP),
+                             dict(key="fine", count=9, top=0.5, step=0.125)],
+                    ranges=dict(power=list(ranges["power"]), feed=list(ranges["feed"]), thickness=[low, high]),
+                    previous=previous)
+
+    def _focus_ladder_idle(self):
+        """Refuse a change of the focus offset while anything could be using the old one."""
+        if self._running():
+            raise ValueError("a job is running: change the focus when it has finished")
+        self._refuse_while_moving()
+        if self._printer.is_printing() or self._printer.is_paused():
+            raise ValueError("the printer is busy with a job: change the focus when it has finished")
+        b = self._grbl
+        if b is not None and b.context is not None and b.context.laser_until is not None:
+            raise ValueError("the laser is armed: disarm it first")
+        if b is not None and b.state() != "Idle":
+            raise ValueError("LightBurn is running a job or a jog: change the focus when it is idle")
+
+    def _focus_ladder_store(self, module, offset, kept, why):
+        """Save a module's focus offset with the list of the ones it replaced (written first: with
+        no copy of the old value on disk nothing is changed), and withdraw a mode that is set, with
+        the arm: its focus was worked out from the old offset, like a change of what is on the bed."""
+        self._save_json(self.FOCUS_LADDER_FILE, kept[:self.FOCUS_LADDERS_KEPT], must=True)
+        text = config_module.set_module_offset(self._settings.get(["laser_modules"]), module, offset)
+        self._store(dict(laser_modules=text))
+        self._log_line(why)
+        self._bridge_disarm("the focus offset changed, so the focus is worked out again")
+
+    def _api_focus_ladder_use(self, data):
+        """The focus ladder's answer: line number `line` was the thinnest, so the selected module's
+        focus offset becomes the old one + that line's offset from the expected focus. top, step
+        and count say which ladder it was (the defaults: 13 lines from +2.0 mm, 0.25 mm apart);
+        module and was are the module and the focus offset the ladder was made with (the table
+        gives both), and a ladder made with another offset than the one stored now is refused:
+        pressing the button twice would otherwise move the focus twice. confirm: true is required.
+        The old offset is kept (focus_ladder_back brings it back). A mode that is set is withdrawn,
+        and the arm with it, so the next mode uses the new focus. Refused while the laser is armed
+        or anything runs. Sends nothing to the printer."""
+        data = data or {}
+        ranges = calibration.BED_LADDER_RANGES
+        top = checks.number(data.get("top"), "top (how far above the expected focus line 1 was)", ranges["top"][0],
+                            ranges["top"][1], default=calibration.BED_LADDER_TOP, unit="mm")
+        step = checks.number(data.get("step"), "step (the height between two lines)", ranges["step"][0],
+                             ranges["step"][1], default=calibration.BED_LADDER_STEP, unit="mm")
+        count = checks.number(data.get("count"), "count (the number of lines)", ranges["count"][0], ranges["count"][1],
+                              default=calibration.BED_LADDER_COUNT, whole=True, unit="lines")
+        line = checks.number(data.get("line"), "the thinnest line's number", 1, count, whole=True)
+        was = checks.number(data.get("was"), "was (the focus offset the ladder was made with)",
+                            -config_module.OFFSET_LIMIT, config_module.OFFSET_LIMIT, unit="mm")
+        try:
+            shift = calibration.bed_ladder_line_offset(line, count, top, step)
+        except calibration.CalibrationError as exception:
+            raise ValueError(str(exception))
+        config = self._checked_loose()
+        module = self._focus_ladder_module(config)
+        name, old = module["name"], module.get("focus_offset")
+        if data.get("module") != name:
+            raise ValueError("the ladder was made for %s and the %s is selected now: nothing was changed. Download and "
+                             "burn a ladder with the module that is fitted"
+                             % ("the %s" % data["module"] if isinstance(data.get("module"), str) and data["module"]
+                                else "a module the request does not name", name))
+        if old is None:
+            raise ValueError("the %s's focus offset is not set, so there is nothing to correct: set it first "
+                             "(Calibrate tab, Focus offset)" % name)
+        if abs(was - old) > 0.0005:
+            raise ValueError("the %s's focus offset is %+.3f mm now and the ladder was made with %+.3f mm, so its lines "
+                             "are not where the file put them: nothing was changed. Download and burn a new ladder"
+                             % (name, old, was))
+        new = round(old + shift, 4)
+        low = calibration.bed_ladder_floor(config["module_gap"])
+        if shift < -low - 1e-9:
+            raise ValueError("line %d was %g mm under the expected focus, lower than a ladder may go (%g mm): nothing "
+                             "was changed" % (line, -shift, low))
+        if abs(new) > config_module.OFFSET_LIMIT:
+            raise ValueError("the focus offset would be %+.3f mm, beyond +/-%g mm: nothing was changed"
+                             % (new, config_module.OFFSET_LIMIT))
+        if data.get("confirm") is not True:
+            raise ValueError("not changed: this moves the %s's focus by %+.3f mm (its focus offset from %+.3f to %+.3f "
+                             "mm) for every burn from now on, so it has to be confirmed: press Use this focus and "
+                             "answer OK" % (name, shift, old, new))
+        self._focus_ladder_idle()
+        if abs(shift) < 1e-9:
+            self._log_line("Focus ladder: line %d is the expected focus, so the %s's focus offset stays %+.3f mm."
+                           % (line, name, old))
+            return dict(ok=True, changed=False, module=name, offset=old, before=old, shift=0.0, line=line,
+                        focus_ladder=self._focus_ladder_status())
+        kept = [dict(module=name, offset=old, replaced_by=new, line=line, shift=shift, time=time.time())]
+        self._focus_ladder_store(name, new, kept + self._focus_ladder_kept(),
+                                 "Focus ladder: line %d (%+.3f mm) was the thinnest, so the %s's focus offset is %+.3f "
+                                 "mm (it was %+.3f, which is kept)." % (line, shift, name, new, old))
+        return dict(ok=True, changed=True, module=name, offset=new, before=old, shift=shift, line=line,
+                    flat_focus=self._flat_focus_status(), focus_ladder=self._focus_ladder_status())
+
+    def _api_focus_ladder_back(self, data):
+        """Go back to the focus offset "Use this focus" last replaced for the selected module. The
+        one it replaces is kept in its turn, so doing this twice ends where it started. confirm:
+        true is required; refused while the laser is armed or anything runs; a mode that is set
+        is withdrawn. Sends nothing to the printer."""
+        data = data or {}
+        config = self._checked_loose()
+        module = self._focus_ladder_module(config)
+        name, now = module["name"], module.get("focus_offset")
+        kept = self._focus_ladder_kept()
+        back = next((k for k in kept if k["module"] == name), None)
+        if back is None:
+            raise ValueError("there is no earlier focus offset to go back to for the %s" % name)
+        if data.get("confirm") is not True:
+            raise ValueError("not changed: this puts the %s's focus offset back to %+.3f mm%s for every burn from now "
+                             "on, so it has to be confirmed: press Go back to the previous focus and answer OK"
+                             % (name, back["offset"], "" if now is None else " (it is %+.3f)" % now))
+        self._focus_ladder_idle()
+        rest = [k for k in kept if k is not back]
+        if now is not None:
+            rest.insert(0, dict(module=name, offset=now, replaced_by=back["offset"], time=time.time()))
+        self._focus_ladder_store(name, back["offset"], rest,
+                                 "Focus ladder: the %s's focus offset is back to %+.3f mm%s."
+                                 % (name, back["offset"], "" if now is None else " (it was %+.3f, which is kept)" % now))
+        return dict(ok=True, module=name, offset=back["offset"], before=now,
+                    flat_focus=self._flat_focus_status(), focus_ladder=self._focus_ladder_status())
+
     @octoprint.plugin.BlueprintPlugin.route("/closeup_calib/<session>/<int:n>.jpg", methods=["GET"])
     def closeup_calib_photo(self, session, n):
         """One photo of a calibration session. Needs the VIEW permission. A name that is not a
@@ -4899,6 +5188,8 @@ class LaserHeightProbePlugin(
         "/closeup_board.png": "VIEW",
         "/closeup_board.pdf": "VIEW",
         "/closeup_crosses.svg": "VIEW",
+        "/focus_ladder.gcode": "VIEW",                       # a file to download: asking for it sends nothing
+        "/focus_ladder.json": "VIEW",
         "/closeup_calib/<session>/<int:n>.jpg": "VIEW",
         "/markers/<session>/seen.json": "VIEW",
         "/burns/<burn_id>.jpg": "VIEW",
@@ -5822,6 +6113,8 @@ class LaserHeightProbePlugin(
             headcam=part("headcam", self._headcam_status),
             closeup=part("closeup", self._closeup_status),
             burns=part("burns", self._burns_status),
+            # the Calibrate tab's Focus ladder card: its defaults and the focus offset that can be gone back to
+            focus_ladder=part("focus_ladder", self._focus_ladder_status),
         )
         printing = part("printing", self._bed_status)
         # last: it reads what the parts above found (and keeps it for the polled status' setup_left)
@@ -5852,6 +6145,7 @@ class LaserHeightProbePlugin(
             headcam=parts["headcam"],
             closeup=parts["closeup"],
             burns=parts["burns"],
+            focus_ladder=parts["focus_ladder"],
             printing=printing,
             setup=parts["setup"],
             here_square_size=raw.get("here_square_size"),

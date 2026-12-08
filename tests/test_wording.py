@@ -148,7 +148,7 @@ def test_nothing_the_owner_reads_is_a_settings_key_or_an_api_argument(module, tm
         assert jargon not in words, jargon
     for said in ("One point per line: X and Y where the laser should measure, as OctoPrint's Control tab shows them.",
                  "Check the direction once. A positive number here means that spot is higher than your focus point.",
-                 "The focus test burns, so OctoBurn never starts it for you: open the test file in LightBurn and run it yourself.",
+                 "The ladder burns, so OctoBurn never starts it for you: you upload the file to OctoPrint and press Print yourself.",
                  "Where the probe's pin is, measured from this module's beam:",
                  "If the head lost its height during the swap, it shows here:"):
         assert said in words, said
@@ -168,7 +168,8 @@ def test_a_work_origin_is_named_with_what_clears_it(module):
     assert text == ("the printer has a work origin set (a work offset of X+1.00 Y+2.00 Z-3.00; the touchscreen often leaves "
                     "one): home the machine from OctoPrint (G28) to clear it, then try again")
     source = _read("__init__.py")
-    assert source.count("raise ValueError(_work_origin(shift))") == 2 and "WorkOffsetError(_work_origin(shift), shift)" in source and "a work offset is in force (X%+.2f Y%+.2f Z%+.2f): home with G28" not in source
+    # two routines that move the head, and the focus ladder file (which is refused when an origin is known)
+    assert source.count("raise ValueError(_work_origin(shift))") == 3 and "WorkOffsetError(_work_origin(shift), shift)" in source and "a work offset is in force (X%+.2f Y%+.2f Z%+.2f): home with G28" not in source
 
 
 # -- one name per button (#23) ---------------------------------------------------------------------------
