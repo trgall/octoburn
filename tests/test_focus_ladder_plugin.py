@@ -270,7 +270,7 @@ def test_use_this_focus_keeps_the_old_value_and_going_back_brings_it_back(module
     p._api_focus_ladder_use(dict(USE))
     kept = p._status()["focus_ladder"]["previous"]
     assert (kept["module"], kept["offset"], kept["replaced_by"], kept["line"], kept["shift"]) == ("10W", 5.75, 5.25, 11, -0.5)
-    with open(os.path.join(str(tmp_path), "focus_ladder.json")) as handle:
+    with open(os.path.join(str(tmp_path), "focus_offset_kept.json")) as handle:
         assert json.load(handle)[0]["offset"] == 5.75            # on disk, so it outlives a restart
     with pytest.raises(ValueError, match="puts the 10W's focus offset back to \\+5.750 mm .it is \\+5.250..*confirmed"):
         p._api_focus_ladder_back({})
@@ -299,7 +299,7 @@ def test_going_back_is_refused_when_nothing_is_kept_for_the_fitted_module(module
     p._settings.values["selected_module"] = "2W IR"            # the 10W's kept value is not the 2W's
     with pytest.raises(ValueError, match="no earlier focus offset to go back to for the 2W IR"):
         p._api_focus_ladder_back(dict(confirm=True))
-    (tmp_path / "focus_ladder.json").write_text('{"module": "10W", "offset": "5"}')     # not the list it should be
+    (tmp_path / "focus_offset_kept.json").write_text('{"module": "10W", "offset": "5"}')     # not the list it should be
     p._settings.values["selected_module"] = "10W"
     with pytest.raises(ValueError, match="no earlier focus offset"):
         p._api_focus_ladder_back(dict(confirm=True))
@@ -325,7 +325,7 @@ def test_use_this_focus_is_refused_while_the_laser_is_armed(module, tmp_path, mo
         p._api_focus_ladder_use(dict(USE))
     assert p._settings.values["laser_modules"] == MODULES
     assert p._grbl.context is not None and p._grbl.context.laser_until is not None    # and asking does not disarm
-    (tmp_path / "focus_ladder.json").write_text(json.dumps([dict(module="10W", offset=6.0, replaced_by=5.75, time=1.0)]))
+    (tmp_path / "focus_offset_kept.json").write_text(json.dumps([dict(module="10W", offset=6.0, replaced_by=5.75, time=1.0)]))
     with pytest.raises(ValueError, match="the laser is armed"):
         p._api_focus_ladder_back(dict(confirm=True))
     assert p._settings.values["laser_modules"] == MODULES
@@ -333,7 +333,7 @@ def test_use_this_focus_is_refused_while_the_laser_is_armed(module, tmp_path, mo
 
 def test_use_this_focus_is_refused_while_a_job_runs(module, tmp_path, monkeypatch):
     p, rig = rigged(module, tmp_path, monkeypatch)
-    (tmp_path / "focus_ladder.json").write_text(json.dumps([dict(module="10W", offset=6.0, replaced_by=5.75, time=1.0)]))
+    (tmp_path / "focus_offset_kept.json").write_text(json.dumps([dict(module="10W", offset=6.0, replaced_by=5.75, time=1.0)]))
 
     def both(said):
         for call, data in ((p._api_focus_ladder_use, dict(USE)), (p._api_focus_ladder_back, dict(confirm=True))):
@@ -404,7 +404,7 @@ def test_nothing_is_changed_when_the_old_value_cannot_be_kept(module, tmp_path, 
     def full(*args, **kwargs):
         raise OSError("No space left on device")
     monkeypatch.setattr(module.statefile, "write_json", full)
-    with pytest.raises(ValueError, match="could not write focus_ladder.json"):
+    with pytest.raises(ValueError, match="could not write focus_offset_kept.json"):
         p._api_focus_ladder_use(dict(USE))
     assert p._settings.values["laser_modules"] == MODULES
 

@@ -148,10 +148,11 @@ multi-point job, probed height maps and measuring a rotary object need it.
    The focus Z is the Z OctoPrint's Control tab shows then, minus the card's thickness, plus the
    **Module gap** (how far the module's lowest point is above the work at focus: 10 mm for the
    bare 10W hood, a few mm with an air-assist nozzle, so measure yours and set it in the settings).
-4. Check it with a burn: on scrap of known thickness, burn a short line with the Burn pane's
-   material thickness set to the true value, then to 0.5 mm more and 0.5 mm less. The thinnest,
-   sharpest line is in focus; correct the Bed height by the difference. This is the
-   [focus ladder](#focus-ladder-confirm-the-offset-on-material) done by hand.
+4. Check it with a burn: the **Focus ladder** card on the Calibrate pane makes a G-code file of
+   short lines, each burned at a slightly different height around that focus. You print it from
+   OctoPrint's file list, pick the thinnest line, and press **Use this focus**, which corrects the
+   focus offset by the difference. See the
+   [focus ladder](#focus-ladder-confirm-the-offset-on-material).
 5. If the print bed, a spoil board or a jig stays on the platform, say so under **What is on the
    bed** on the Burn pane: the Bed height is the bare platform's.
 
@@ -646,7 +647,52 @@ repeatability plus touch repeatability. The 10W's useful focus window is about 2
 
 The card method trusts the 10.0 mm focal distance. A ladder burns the answer instead: short
 lines, each at a different Z around the expected focus, and the thinnest, sharpest line is
-focus. `calibration.focus_ladder()` writes the G-code for one, and nothing in the plugin sends it:
+focus.
+
+LightBurn's own Focus Test cannot be used through the bridge: it moves Z, and Flat mode accepts X
+and Y only. So a ladder is a G-code **file**. The plugin serves the file and the owner runs it:
+nothing in the plugin sends it to the printer, uploads it to OctoPrint's files, selects it or
+starts it. It fires the laser when it is printed, and a printed file does not go through the
+bridge's arm (no door check, no module check, no arm timer), which its header says in capitals.
+
+**From the page: the Focus ladder card (Calibrate pane).** It needs no probe. The expected focus
+is the Bed height + what is on the bed + the material's thickness + the fitted module's focus
+offset; the card asks for the thickness, where line 1 goes (LightBurn X, Y), the power and the
+speed, shows the ladder as a table, and downloads the file. The procedure, how to read the lines
+(by eye, and against a light when they cut through) and every refusal are in
+[docs/CALIBRATION.md](docs/CALIBRATION.md#focus-ladder-finding-the-focus-with-a-burn). In short:
+
+- 13 lines, the first 2.0 mm above the expected focus, each next one 0.25 mm lower and 3 mm
+  nearer the front, the last 1.0 mm below; a finer ladder (9 lines, 0.125 mm apart, 0.5 mm either
+  side) is offered for a second pass. The line at the expected focus is 16 mm long, the lines a
+  whole millimetre from it 13 mm, the others 10 mm. Every line starts 5 mm early with the beam on
+  (a lead-in outside the counted length: white paper loses the first millimetres of a line).
+- The file is `G53`, `G90`, `G21`, `M211 S1`, a rise to 5 mm above the top line, then for each
+  line `M5`, `G0 X Y`, `G0 Z`, `M3 S0`, `G1 X Y S F`, `M5`: the beam is off for every Z change,
+  the highest line is burned first so Z only goes down, and it ends with `M5` and a rise.
+- It is refused, with the reason, when the Bed height or the module's focus offset is not set,
+  when a work origin is known to be set, when the machine's travel has not been read on this
+  connection or is not the one the heights were set in, with a height map loaded into the
+  printer, when a line would be more than 1 mm under the expected focus (or would bring the
+  module's lowest point within 0.5 mm of the material: Module gap minus 0.5 mm), when the ladder
+  would leave what the laser can reach or the Z travel, and for a power outside 1 to 100 % or a
+  feed outside 100 to 6000 mm/min.
+- Addresses (login needed; a GET sends nothing to the printer):
+  `/plugin/laserheightprobe/focus_ladder.gcode` and `/plugin/laserheightprobe/focus_ladder.json`
+  (the table), both with `x`, `y`, `thickness`, `power`, `feed`, `top`, `step`, `count`.
+- **Use this focus** is the API command `focus_ladder_use` with `line` (the thinnest line's
+  number), `top`, `step` and `count` (which ladder it was), `module` and `was` (the module and
+  the focus offset the ladder was made with, as the table gives them) and `confirm: true`. It
+  sets that module's focus offset to the old one plus the line's offset, keeps the old one (the
+  last five, in `focus_offset_kept.json` in the plugin's data folder), and withdraws a mode that is
+  set, so the next mode uses the new focus. It is refused while the laser is armed, while a job
+  runs or a file prints, and when the stored offset is not `was` any more. **Go back to the
+  previous focus** is `focus_ladder_back` with `confirm: true`.
+
+**From a probe touch: `calibration.focus_ladder()`.** The older generator, for a developer with
+the probe head: it has no button, and like the card's file it is only ever a file.
+`calibration.focus_ladder()` writes the G-code for a ladder centred on a probe touch plus an
+offset guess:
 
 - G53 (no G92 can shift it), soft limits on, highest Z first so Z only goes down; X, Y and Z
   are the M114 values (the same frame as Probe here's trigger Z and the head position). On

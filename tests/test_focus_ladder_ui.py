@@ -15,6 +15,7 @@ import re
 from lhp_pkg import calibration as cal
 from lhp_pkg import settings
 from test_js import _function, _run_in_node, _source
+from test_plugin import module  # noqa: F401  (module is a fixture)
 from test_templates import _tags, _template
 from test_wording import pane
 
@@ -280,3 +281,90 @@ def test_the_burn_tab_says_under_each_box_what_it_raises():
     # help text only: the boxes, their order and their bindings are as they were
     assert burn.index("lhp-platform") < burn.index('value="bed"') < burn.index("lhp-choice-help") < burn.index('value="here"')
     assert burn.count('data-bind="value: uiFocusHeight') == 1 and burn.count('data-bind="value: uiPlatformHeight') == 1
+
+
+# -- the documents ----------------------------------------------------------------------------------
+
+def _doc(*parts):
+    import os
+    with open(os.path.join(os.path.dirname(__file__), os.pardir, *parts)) as handle:
+        return re.sub(r"\s+", " ", handle.read().replace("\n> ", "\n"))
+
+
+def test_the_calibration_guide_has_the_focus_ladder_procedure_with_the_card():
+    guide = _doc("docs", "CALIBRATION.md")
+    section = guide[guide.index("## Focus ladder: finding the focus with a burn"):guide.index("## Files a calibration needs")]
+    for said in ("LightBurn's own Focus Test cannot be used through OctoBurn: it moves Z, and Flat mode accepts X and Y only",
+                 "The file fires the laser, and it does **not** go through OctoBurn's arm",
+                 "It never uploads it, selects it or starts it", "A piece of **brown card**", "Not white paper",
+                 "showed nothing at 25 % and 3000 mm/min, and was cut through at 30 % and 1200 mm/min",
+                 "home the machine from OctoPrint's Control tab", "press its Print button yourself",
+                 "A line burned too high is wide, scorched along its edges, and starts late",
+                 "over about 0.4 mm either side of its best focus the lines look the same by eye",
+                 "**Go back to the previous focus** brings it back", "A mode that is set is withdrawn"):
+        assert said in section, said
+    for button in ("Show the ladder", "Download the G-code", "Use this focus", "Go back to the previous focus"):
+        assert "**%s**" % button in section, button
+    # the numbers the guide quotes are the generator's
+    assert (cal.BED_LADDER_COUNT, cal.BED_LADDER_TOP, cal.BED_LADDER_STEP, cal.BED_LADDER_PITCH) == (13, 2.0, 0.25, 3.0)
+    assert cal.BED_LADDER_LENGTHS == (16.0, 13.0, 10.0) and (cal.BED_LADDER_POWER, cal.BED_LADDER_FEED) == (30.0, 1200.0)
+    for said in ("burned highest, 2 mm above the expected focus", "0.25 mm lower; the last, line 13, 1 mm below",
+                 "3 mm apart", "furthest (16 mm)", "(13 mm) is a whole millimetre", "the others are 10 mm",
+                 "start at 30 % and 1200 mm/min", "5 mm before the X you gave"):
+        assert said in section, said
+
+
+def test_the_guide_says_which_way_round_the_light_through_the_slits_reads_and_that_a_finer_ladder_is_optional():
+    guide = _doc("docs", "CALIBRATION.md")
+    section = guide[guide.index("## Focus ladder: finding the focus with a burn"):guide.index("## Files a calibration needs")]
+    assert "Hold the card up to a small light" in section and "look at the light through each slit" in section
+    assert "The **widest** band comes from the **thinnest** cut, and the thinnest cut is the best focus." in section
+    assert "It is easy to take a wider band as a worse line: here it is the other way round." in section
+    finer = section[section.index("### A finer ladder"):section.index("### What the ladder refuses")]
+    assert "**Finer: 9 lines, 0.125 mm apart**" in finer and "It is optional." in finer
+    assert "It is worth doing when you read the cuts against a light" in finer
+    assert "top=2&step=0.25&count=13" in finer and "`top` must be a whole number of steps" in finer
+    # what the first run was wrongly reported as (issue #89, corrected in its second comment)
+    for wrong in ("one ladder is enough", "One ladder is enough", "0.5 mm below the stored", "did not help"):
+        assert wrong not in guide, wrong
+
+
+def test_one_table_lists_every_file_a_calibration_needs_and_where_it_is_served(module):
+    guide = _doc("docs", "CALIBRATION.md")
+    table = guide[guide.index("## Files a calibration needs, and where OctoBurn serves them"):]
+    assert "under `/plugin/laserheightprobe/`" in table and "needs a login" in table
+    served = module.LaserHeightProbePlugin.ROUTE_PERMISSIONS
+    for name in ("closeup_board.pdf", "closeup_board.png", "closeup_crosses.svg", "focus_ladder.gcode", "focus_ladder.json"):
+        assert "`%s" % name in table and served["/" + name] == "VIEW", name
+    for address in ("closeup_board.pdf?paper=letter", "closeup_board.pdf?board=large", "closeup_board.pdf?board=split&sheet=a"):
+        assert address in table, address
+    assert "**Fires the laser**" in table and "OctoBurn burns none of these and prints none of them." in table
+    # the card's own links are the addresses the table gives
+    assert 'href="plugin/laserheightprobe/closeup_board.pdf?board=large"' in _template("laserheightprobe_tab.jinja2")
+
+
+def test_the_readme_says_the_plugin_serves_the_ladder_file_and_the_owner_runs_it():
+    readme = _doc("README.md")
+    section = readme[readme.index("### Focus ladder: confirm the offset on material"):readme.index("### The 2W IR module")]
+    assert ("LightBurn's own Focus Test cannot be used through the bridge: it moves Z, and Flat mode accepts X and Y only"
+            in section)
+    assert ("The plugin serves the file and the owner runs it: nothing in the plugin sends it to the printer, uploads it to "
+            "OctoPrint's files, selects it or starts it.") in section
+    assert "a printed file does not go through the bridge's arm" in section
+    for said in ("`focus_ladder_use`", "`focus_ladder_back`", "`confirm: true`", "/plugin/laserheightprobe/focus_ladder.gcode",
+                 "/plugin/laserheightprobe/focus_ladder.json", "docs/CALIBRATION.md#focus-ladder-finding-the-focus-with-a-burn"):
+        assert said in section, said
+    assert "and nothing in the plugin sends it:" not in section          # the old sentence, which read as "there is no file"
+    glossary = _doc("docs", "GLOSSARY.md")
+    assert "**Focus ladder.**" in glossary and "**Expected focus.**" in glossary and "**Use this focus**" in glossary
+
+
+def test_the_documents_quote_the_bridges_new_words_for_a_burn_move_outside_a_job():
+    from lhp_pkg import grbl_bridge as gb
+    import inspect
+    said = "a burn move arrived outside a job (no Start GCode marker)"
+    assert said in re.sub(r'"\s*\n\s*"', "", inspect.getsource(gb.Bridge._head_mismatch))
+    trouble, setup = _doc("docs", "TROUBLESHOOTING.md"), _doc("docs", "FIRST_SETUP.md")
+    assert ('"%s. If you pressed Frame in LightBurn, its Fire button is on: switch Fire off and frame again. Otherwise send '
+            'the job from the LightBurn device "..."" |' % said) in trouble
+    assert '"%s"' % said in setup and "LightBurn's **Fire** button is on" in setup

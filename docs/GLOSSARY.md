@@ -81,8 +81,11 @@ the Burn pane's Focus card ("Something ... mm tall fitted") or on the settings p
 focus and every working height: close-ups, the marker search, the red dot and the module's
 clearance. Changing it disarms the laser. Not used with the rotary plugged in.
 
-**Material thickness.** The "mm thick" box next to "On the bed, or on material" on the Burn pane.
-The focus is raised by this much above the bed (or above what is on the bed).
+**Material thickness.** The "mm thick" box next to "On the bed, or on material" on the Burn pane:
+the piece you burn this time. The focus is raised by this much above the bed (or above what is on
+the bed), and nothing else is: the camera's, the red dot's and the clearance heights stay where
+**what is on the bed** puts them. Something that stays fitted, job after job, belongs under **What
+is on the bed** instead.
 
 **Stand-off.** A setting: the head's Z (as OctoPrint shows it) for a close-up photo of the bare
 bed (50 by default). Over an object, or with something fitted on the bed, the head goes up by that
@@ -101,7 +104,14 @@ first spot measured is the datum unless you choose another ("Set as datum").
 the datum's. You type it into a LightBurn layer's "Z Offset".
 
 **Focus ladder.** A test burn: short lines, each at a slightly different height. The thinnest,
-sharpest line shows the true focus height.
+sharpest line shows the true focus height. The **Focus ladder** card on the Calibrate pane makes
+one as a G-code file that you print from OctoPrint's file list yourself (it fires the laser, and
+not through OctoBurn's arm); **Use this focus** then corrects the module's focus offset. See
+[the focus ladder](CALIBRATION.md#focus-ladder-finding-the-focus-with-a-burn).
+
+**Expected focus.** In a focus ladder: the height OctoBurn would focus at now, which is the bed
+height + what is on the bed + the material thickness + the module's focus offset. The ladder's
+longest line is burned there.
 
 **Card method.** Snapmaker's way of setting focus by hand: lower the module until a card just drags
 under it, then go up by a known distance.

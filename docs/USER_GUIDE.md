@@ -137,6 +137,11 @@ same steps in prose.
    After a change the mode is withdrawn (and the laser disarmed), and set again from the new
    height. The red dot only measures with the same thing on the bed as when it was calibrated:
    calibrate it again after a change. "Use last result as bed" is for the bare platform only.
+
+   Do not put the piece you are burning here. **What is on the bed** is for something that stays
+   fitted, job after job, and it raises the focus and every travel and clearance height. The
+   piece you burn this time goes in the material box of the next step, which raises the focus
+   only.
 4. **Set the focus** (step 1 on the Burn pane). Choose one:
    - **On the bed, or on material _n_ mm thick.** The everyday choice. Type the thickness, then
      **Apply this focus**.
@@ -364,6 +369,12 @@ The tab knows which head is fitted and changes with it.
   A new calibration is shown as a short table with a verdict and is not used until you press
   **Use this calibration**, which asks first and keeps the one it replaces. **Go back to the
   previous calibration** undoes it. [CALIBRATION.md](CALIBRATION.md) walks through all of it.
+
+  The **Focus ladder** card checks the focus height with a burn. It makes a G-code file of short
+  lines at different heights; you print the file from OctoPrint's file list yourself (it fires
+  the laser, and not through OctoBurn's arm), pick the thinnest line and press **Use this focus**.
+  LightBurn's own Focus Test cannot be used through OctoBurn. The procedure is in
+  [CALIBRATION.md](CALIBRATION.md#focus-ladder-finding-the-focus-with-a-burn).
 
   ![The Calibrate pane](img/ui_calibrate.png)
 

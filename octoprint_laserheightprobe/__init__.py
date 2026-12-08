@@ -4155,7 +4155,7 @@ class LaserHeightProbePlugin(
     # no route or command here sends a line to the printer, uploads, selects or starts anything.
 
     FOCUS_LADDER_AT = (120.0, 196.0)             # LightBurn x, y of line 1 unless the request says
-    FOCUS_LADDER_FILE = "focus_ladder.json"      # the focus offsets "Use this focus" replaced, newest first
+    FOCUS_LADDER_FILE = "focus_offset_kept.json"  # the focus offsets "Use this focus" replaced, newest first
     FOCUS_LADDERS_KEPT = 5
 
     def _focus_ladder_module(self, config):
