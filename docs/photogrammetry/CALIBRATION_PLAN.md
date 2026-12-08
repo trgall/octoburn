@@ -438,7 +438,7 @@ Gap = bed focus Z - (drag Z - card thickness). Do it before step 2 with the cons
 force, then enter it once bed focus Z is known. Verified by: the value is between 1 and 10 mm and
 the plugin's "module touches the bed at Z" figure matches the drag Z within 0.2 mm.
 
-**Step 2, focus ladder.** `calibration.focus_ladder()` already generates 13 short lines at
+**Step 2, focus ladder.** `calibration.bed_ladder()` already generates 13 short lines at
 0.25 mm Z steps, highest first. Burn it on paper taped flat near the middle of the bed. New: take
 a close-up of the ladder, measure each line's width and darkness, fit a parabola to width against
 Z, and take the minimum as bed focus Z (minus the paper's thickness). The camera at close-up
@@ -586,7 +586,7 @@ in `PLAN.md` (pure module plus tests, thin API command):
 3. `missing_for()` and the operation table in `settings.py`; the tab lists what is missing. No
    behaviour change beyond clearer refusals.
 4. Camera model "tied" state and `z_range` enforcement.
-5. Backlash pattern: pure G-code generator and solver (model: `calibration.focus_ladder`), plus
+5. Backlash pattern: pure G-code generator and solver (model: `calibration.bed_ladder`), plus
    `bridge_backlash_y`.
 6. Focus ladder read by the camera (pure width-against-Z fit).
 7. ArUco marker detection returning LightBurn mm, and the placement check built on it (also what
