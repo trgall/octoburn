@@ -64,11 +64,16 @@ last. Bottom up would start with the closest pass. `order="up"` exists for a com
 
 | File | What it is |
 |---|---|
-| `octoprint_laserheightprobe/surface.py` | The height field: one object for every height source (stereo, fused stereo and points, probe or red-dot points, the stored height map), with a mask of what was measured, an upper bound where the source gives one, slope and curvature, optional smoothing, and synthetic surfaces for tests. Also the laser module's underside as a profile, and `clearance(field, x, y, z)`. |
+| `octoprint_laserheightprobe/surface.py` | The height field: one object for every height source (stereo, fused stereo and points, probe or red-dot points, the stored height map), with a mask of what was measured, an upper bound where the source gives one, slope and curvature and optional smoothing. Also the laser module's underside as a profile, and `clearance(field, x, y, z)`. |
 | `octoprint_laserheightprobe/surface_plan.py` | The two planners. `Follower` takes one move at a time and has the same methods as the bridge's existing emitters, so the bridge's surface mode uses it directly. `plan_bands` takes a whole job. |
 | `octoprint_laserheightprobe/surface_bridge.py` | Surface mode's emitter for the LightBurn bridge: the `Follower` with a check that the map still holds and the obstacle guard, and the stored height map as a field. See [Surface mode](#surface-mode). |
-| `octoprint_laserheightprobe/surface_sim.py` | The simulator and its report, the side-by-side comparison, the scan-direction advisor and the comparison pattern. |
+| `tools/offline/surface_sim.py` | The simulator and its report, the side-by-side comparison, the scan-direction advisor and the comparison pattern. |
+| `tools/offline/surface_sources.py` | The height fields the plugin does not make itself: from a stereo or fusion result, loaded from a file, and the synthetic surfaces (`--synthetic`) for the tests and the tool. |
 | `tools/surface_compare.py` | The command-line tool. |
+
+The plugin imports the first three. The files in `tools/offline` are written like the package's
+modules and tested with them, but the plugin never imports them, so they are not installed
+with it; the tools and the tests find them under the same name (see `tests/conftest.py`).
 
 The module profile is the important unknown. The plugin knows one number today, `module_gap`:
 how far the module's lowest point is above its focus. The default profile here is therefore a
