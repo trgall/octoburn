@@ -253,7 +253,7 @@ OctoPrint's layout ever moves the jog panel, the panel appears in the sidebar in
       checks the pin came out clear. If the pin touched something on the way out, or cannot
       deploy, it resets the probe and says "raise Z a little and retry";
    3. steps down: 0.5 mm steps, then 0.1, then 0.02, re-arming the pin between stages, at most
-      10 mm below the start (the "Probe here window" setting) and never below the Z floor if
+      10 mm below the start (the "Probe here window" setting, under Advanced) and never below the Z floor if
       you set one. After each re-arm a stage first steps at the coarser size, down to just
       above where the coarser stage last did not trip, and only then takes its own steps;
    4. repeats the fine stage until two touches agree within 0.05 mm;
@@ -361,8 +361,8 @@ For each point the plugin:
    is touching something.
 3. Steps down 0.5 mm at a time until the probe trips. Then it rises 1.5 mm above that trigger,
    deploys again, and comes down to a trigger in 0.1 mm steps. Then it rises 1.0 mm above that
-   one and comes down in 0.02 mm steps. (These are the **Stages** setting as delivered:
-   `0.5; 0.1, 1.5; 0.02, 1.0`.) After each rise a stage first steps at the coarser stage's size,
+   one and comes down in 0.02 mm steps. (These are the **Stages** setting, under Advanced, as
+   delivered: `0.5; 0.1, 1.5; 0.02, 1.0`.) After each rise a stage first steps at the coarser stage's size,
    down to just above where that stage last did not trip, and only then takes its own steps.
 4. Repeats the fine stage until two measurements agree within 0.05 mm (up to four tries). A
    stray touch is outvoted and reported as rejected. If two different pairs agree equally, it
@@ -695,44 +695,15 @@ speed, shows the ladder as a table, and downloads the file. The procedure, how t
   runs or a file prints, and when the stored offset is not `was` any more. **Go back to the
   previous focus** is `focus_ladder_back` with `confirm: true`.
 
-**From a probe touch: `calibration.focus_ladder()`.** The older generator, for a developer with
-the probe head: it has no button, and like the card's file it is only ever a file.
-`calibration.focus_ladder()` writes the G-code for a ladder centred on a probe touch plus an
-offset guess:
-
-- G53 (no G92 can shift it), soft limits on, highest Z first so Z only goes down; X, Y and Z
-  are the M114 values (the same frame as Probe here's trigger Z and the head position). On
-  this firmware G53 drops the work offset and keeps M206, and M114 Z equals the step-counter Z
-  (measured 2026-11-17), so G53 lines land in the M114 frame as long as no laser mesh is loaded
-  (a mesh adds its correction to every Z) and **no work offset was in force when the probe
-  values were read**. The generator refuses without proof of that (the caller passes
-  `gcode.work_offset()` of an M503 + M114 reply, which must be 0, 0, 0). This matters: the G54
-  workspace on this machine holds a stale offset of about X-147.5 Y-153.5 Z-245.1 from old
-  LightBurn flat jobs, so anything that sends G54 (LightBurn's old flat start code or stream
-  header) moves the frame 245 mm in Z. Probe in G53;
-- M5 before every Z change, so the beam never fires while Z moves; power inline on each G1 after
-  one `M3 S0` (the translator's convention);
-- the middle line (k = 0, at trigger + the offset guess) is 1.6x long and every 4th from it 1.3x,
-  so lines can be counted; 13 lines at 0.25 mm cover +-1.5 mm;
-- it refuses a ladder that would bring the 10W hood within 2 mm of the surface even with 2 mm of
-  pre-travel.
-
-Procedure: Probe here over a flat piece of card or ply and note the trigger Z. Masking tape on
-anodised aluminium also works. Generate the ladder at that spot. Lines run +X from it, stacked +Y
-at 1.5 mm, so the patch is about 16 x 18 mm and must be flat. Check the file, swap in the laser and
-run it at low power. Pick the thinnest line, or a point between two, and offset = its Z - the
-trigger Z (`calibration.ladder_offset`). It is a burn, so it is only ever run by hand
-after checking the file and the module. Inline S power after `M3 S0` is proven on the 10W
-(the 2026-11-18 to 20 burns), but run a ladder with the beam power low and watch it.
-
 ### The 2W IR module
 
 The 2W IR's focus is set with the focus lever or by eye, so there is no fixed hood-to-focus
 distance and the card method has no constant to add. Use the ladder as the primary method. Probe here over the
 spot, swap in the 2W IR, focus it by its lever and press **Use current Z**: offset guess = that
-Z - trigger Z. Run a ladder centred on that guess, with a 0.2 mm step over +-1.6 mm, 17 lines.
-Its focus depth is about +-1.5 mm. The ladder's
-hood check is for the 10W only, so look at the lowest line's height yourself. Measure its XY
+Z - trigger Z. Save it, then burn the Focus ladder card's ladder (above), which is built around the
+saved offset, and correct the offset with **Use this focus**. Its focus depth is about +-1.5 mm.
+The ladder keeps the module's lowest point above the material by the Module gap setting, so check
+that setting for the 2W IR before burning. Measure its XY
 offset as above as well: its beam is not on the pin's axis.
 
 ## Use the numbers in LightBurn
@@ -1623,7 +1594,8 @@ The buttons are refused while a job runs.
 
 Every setting has a field on the settings page (Settings > OctoBurn), under a heading, with its
 unit and its allowed range in the line below it; rarely changed ones are folded under
-"Advanced". A value outside its range is refused when you save. A few values are kept with the
+"Advanced" at the end of their group (click it to open it; it says how many of its values differ
+from the defaults). A value outside its range is refused when you save. A few values are kept with the
 settings but set elsewhere: the points list (Probe pane), the picked laser module and the focus
 calibration's reference touch (Calibrate pane), and the last material thickness and Off (Burn
 pane). The table lists the ones most often asked about, by their label on the page (the bed
@@ -1656,18 +1628,18 @@ since the default changed (`auto_home`), is left as it is.
 | Wait after deploying the pin (`arm_wait_s`, Advanced) | 1.0 s | After deploying, before the latch is cleared and checked |
 | Safe Z | none: capture it (automatic job only) | Travel at this height or higher. Must clear the object with the pin out |
 | Z floor | none: capture it (required by the automatic job, used by Probe here if set) | No step goes lower |
-| Max descent | 80 mm | Automatic job: an extra bound below safe Z |
-| Probe here window | 10 mm | Probe here goes at most this far below where you left the head |
-| Stages | `0.5; 0.1, 1.5; 0.02, 1.0` | `step, start_above` for each stage, coarse first. A stage approaches at the coarser step and only takes its own steps over the last bracket |
+| Max descent (Advanced) | 80 mm | Automatic job: an extra bound below safe Z |
+| Probe here window (Advanced) | 10 mm | Probe here goes at most this far below where you left the head |
+| Stages (Advanced) | `0.5; 0.1, 1.5; 0.02, 1.0` | `step, start_above` for each stage, coarse first. A stage approaches at the coarser step and only takes its own steps over the last bracket |
 | Check the pin before the first touch of every point (`verify_pin`, Advanced) | on | The first arm of every point resets the probe and checks the pin position in touch mode |
 | Set the mode by itself (`auto_mode`) | on | Flat mode with no rotary, rotary mode with the rotary plugged in, once the printer is homed. Never arms. Off on the Burn pane pauses it |
 | Home by itself (`auto_home`) | off | G28 after a connect and to clear a work origin: the head moves unasked |
-| Samples | 2 | Fine measurements that must agree, the first included |
-| Tolerance | 0.05 mm | How closely they must agree |
-| Max samples | 4 | Then the point fails |
-| Probe feed | 300 mm/min | Each probing step |
-| Z travel feed | 600 mm/min | Rises and moves between stages |
-| XY travel feed | 3000 mm/min | Travel at safe Z |
+| Samples (Advanced) | 2 | Fine measurements that must agree, the first included |
+| Tolerance (Advanced) | 0.05 mm | How closely they must agree |
+| Max samples (Advanced) | 4 | Then the point fails |
+| Probe feed (Advanced) | 300 mm/min | Each probing step |
+| Z travel feed (Advanced) | 600 mm/min | Rises and moves between stages |
+| XY travel feed (Advanced) | 3000 mm/min | Travel at safe Z |
 | Home (G28) before each automatic job (`home_first`) | on | `G28` before each job |
 | Tap test | on | A finger tap before every automatic job and calibration. Off only behind a warning. Probe here always needs one per session |
 | Laser modules | `10W = , 0, 0` and `2W IR =` | `name = focus offset, dx, dy`, blank until measured |
@@ -1677,7 +1649,7 @@ since the default changed (`auto_home`), is left as it is.
 | What is on the bed (`platform_height`) | 0 mm | How tall the thing fitted on the bare laser platform is (print bed, spoil board, jig; 0-150). Added to flat mode's focus and to the heights the close-ups, the marker search and the red dot work at. Also on the Burn pane. Not used with the rotary plugged in |
 | Lift the head on long moves (`flat_hop`) | on | Flat mode: a move of 30 mm or more with the beam off goes up 80 mm above focus, across and down, so that the laser module clears what stands beside the work. About 12 s a move. Off: every move stays at focus height, so the bed must hold nothing taller than the work (a marked obstacle is still lifted over, and the first move after a mode change or a Stop still goes up first). Not on the settings page: it is the box beside **Arm the laser** on the Burn pane, which asks before it is switched off. See [Long moves in flat mode](#long-moves-in-flat-mode) |
 | Follow the bed slope (`bed_plane_follow`) | off | Flat mode: the head's height follows the stored bed slope, so a large job stays in focus on a bed that is not level with the head's travel. The head's Z changes by tenths of a millimetre during a job. Off: one focus height over the whole bed. Not on the settings page: it is the box on the Bed slope card (Calibrate pane), which asks first and needs a stored slope. See [Bed slope](#bed-slope-flat-mode-follows-it) |
-| Fastest rotary turn (`rotary_max_b_feed`) | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
+| Fastest rotary turn (`rotary_max_b_feed`, Advanced) | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
 | Wait for an answer (`link_ok_s`) | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |
 | Then cut the power after (`link_power_s`) | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |
 | Printer power switch (`emergency_power_switch`) | empty | Link guard: a Home Assistant switch on the printer's mains, like `switch.laser_printer`. Uses the purifier's Home Assistant URL and token. Empty: no power cut |

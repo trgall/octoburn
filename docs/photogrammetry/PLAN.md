@@ -73,7 +73,8 @@ Each milestone ends in something testable; hardware steps need the owner at the 
       truth (granite slab 9.82 mm, a stepped block, a curved piece, a low-texture piece), plus a
       synthetic renderer test using `compositor.render_photo` so stereo can be tested with an
       exact known surface. Decide fixture size limits (Git LFS or downscaled).
-- [~] **M2 `stereo.py` (pure).** Built 2026-11-29 with a prerequisite, `sheet_calib.py` (camera
+- [~] **M2 `stereo.py` (pure; in `tools/offline/`, like the other modules the plugin does not
+      import yet: not installed with it).** Built 2026-11-29 with a prerequisite, `sheet_calib.py` (camera
       self-calibration from any flat textured sheet, no ChArUco), and `tools/photogrammetry.py`
       (offline CLI). Synthetic tests pass within 0.2 mm; the rim aliasing is fixed (unique +
       baseline rules, pass 2); the granite ground-truth test still waits on M1. See "M2 results",
@@ -84,13 +85,13 @@ Each milestone ends in something testable; hardware steps need the owner at the 
 - [~] **M3 Height-source interface.** A small provider abstraction (probe grid, red dot, stereo)
       with one fusion rule, extracted from `_closeup_bed` / `_closeup_object`. First upstream
       PR candidate, since it is a refactor with no behaviour change. Done so far: the fusion rule
-      as a pure prototype, `fusion.py` (anchor, both/conflict, fill inside an object - interpolated
+      as a pure prototype, `tools/offline/fusion.py` (anchor, both/conflict, fill inside an object - interpolated
       between sparse points since pass 3 - upper bound), tested on synthetic grids and run on the
       slate with a 15 mm sensor grid. Not done: `HeightField`, the
       providers, the `__init__.py` extraction, `safe_descent.py`.
 - [ ] **M4 Capture planning + API.** Plan the overlapping stereo poses (extend `closeup_plan`),
       run them through the existing close-up job, expose one API command and a settings choice.
-- [~] **M5 `locate.py` (pure).** Segment objects from height + image, return boxes and a top
+- [~] **M5 `locate.py` (pure; in `tools/offline/`).** Segment objects from height + image, return boxes and a top
       height per object; UI button "find objects" fills the close-up box. Done so far:
       `locate.find_objects` from the height grid alone (outline, box, rotated rectangle, top,
       coverage, bound). Not done: the image (a dark object on light paper segments far more
@@ -328,7 +329,7 @@ using the camera model fitted on 2026-11-29 unchanged.
 |---|---|---|---|
 | BLTouch probe grid | OctoBurn | mesh nodes | not fitted here yet |
 | Red-dot triangulation | OctoBurn (`DotModel`) | a row per photo | needs OctoBurn's calibration |
-| Stereo | `stereo.py` | 0.5 mm grid | only where there is detail; zero = the calibration sheet |
+| Stereo | `tools/offline/stereo.py` | 0.5 mm grid | only where there is detail; zero = the calibration sheet |
 | **Touchscreen thickness sensor** | the Snapmaker's own controller | one point per call | below |
 
 **Touchscreen thickness sensor.** The 10W module's own red-dot measurement, called through the
@@ -610,7 +611,8 @@ recent target.
 - **Not in the first version:** the rotary. The arm, door and link-guard code is not touched.
 
 Order of work: record a complete LightBurn job, with a dithered image, as a dry run; the pure
-module `resume.py` and its tests; record-only hooks in the bridge; the store and a read-only
+module `resume.py` and its tests (written: `tools/offline/resume.py`, outside the installed
+package until the bridge calls it); record-only hooks in the bridge; the store and a read-only
 "Stopped job" card (shipped as observation only); measurements on the machine (position after
 M410, planner depth, what the door does to power and motion); then the pass-over, the approach
 and the position check; the Resume commands; validation on scrap.

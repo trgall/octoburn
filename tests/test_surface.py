@@ -10,6 +10,7 @@ from lhp_pkg import heightmap as hm
 from lhp_pkg import rotary_gcode as rg
 from lhp_pkg import settings
 from lhp_pkg import surface as sf
+from lhp_pkg import surface_sources as srcs
 
 RECT = (0.0, 0.0, 60.0, 50.0)
 TAN10 = math.tan(math.radians(10.0))
@@ -17,7 +18,7 @@ TAN10 = math.tan(math.radians(10.0))
 
 # -- heights, slopes, curvature -----------------------------------------------------------------
 def test_a_plane_reads_its_height_and_slope_anywhere_inside_it():
-    f = sf.plane(RECT, 10.0)
+    f = srcs.plane(RECT, 10.0)
     for x, y in ((0.0, 0.0), (12.3, 45.6), (59.99, 0.01), (60.0, 50.0)):
         assert f.height(x, y) == pytest.approx(x * TAN10, abs=1e-9)
     assert f.gradient(30.2, 25.1) == pytest.approx((TAN10, 0.0), abs=1e-9)
@@ -29,24 +30,24 @@ def test_a_plane_reads_its_height_and_slope_anywhere_inside_it():
 
 
 def test_a_plane_can_rise_towards_any_direction():
-    f = sf.plane(RECT, 5.0, direction_deg=90.0)
+    f = srcs.plane(RECT, 5.0, direction_deg=90.0)
     assert f.height(10, 40) == pytest.approx(40 * math.tan(math.radians(5)))
     assert f.slope_along(10, 20, 1, 0) == pytest.approx(0.0, abs=1e-12)
 
 
 def test_a_cylinder_has_its_radius_as_curvature_across_and_none_along():
-    f = sf.cylinder(RECT, 40.0, axis="y", half_width=20.0)
+    f = srcs.cylinder(RECT, 40.0, axis="y", half_width=20.0)
     assert f.curvature_along(30, 25, 1, 0) == pytest.approx(-1 / 40.0, rel=0.01)
     assert f.curvature_along(30, 25, 0, 1) == pytest.approx(0.0, abs=1e-9)
     assert f.height(30, 10) - f.height(10, 10) == pytest.approx(40 - math.sqrt(40 ** 2 - 20 ** 2), abs=1e-3)
     assert f.range()[0] == pytest.approx(0.0, abs=1e-9)                      # the lowest measured point is the datum
-    along_x = sf.cylinder(RECT, 40.0, axis="x", half_width=20.0)
+    along_x = srcs.cylinder(RECT, 40.0, axis="x", half_width=20.0)
     assert along_x.curvature_along(30, 25, 0, 1) == pytest.approx(-1 / 40.0, rel=0.01)
     assert along_x.curvature_along(30, 25, 1, 0) == pytest.approx(0.0, abs=1e-9)
 
 
 def test_a_dome_10_mm_high_on_an_80_mm_base_is_a_sphere_of_radius_85():
-    f = sf.dome((0, 0, 100, 100), 10.0, 40.0)
+    f = srcs.dome((0, 0, 100, 100), 10.0, 40.0)
     assert f.height(50, 50) == pytest.approx(10.0)
     assert f.curvature_along(50, 50, 1, 0) == pytest.approx(-1 / 85.0, rel=0.01)
     assert f.curvature_along(50, 50, 0, 1) == pytest.approx(-1 / 85.0, rel=0.01)
@@ -54,15 +55,15 @@ def test_a_dome_10_mm_high_on_an_80_mm_base_is_a_sphere_of_radius_85():
 
 
 def test_a_step_is_low_on_one_side_and_high_on_the_other():
-    f = sf.step_up((0, 0, 20, 20), 5.0)
+    f = srcs.step_up((0, 0, 20, 20), 5.0)
     assert f.height(9.0, 5) == 0.0 and f.height(10.0, 5) == 5.0 and f.height(15, 5) == 5.0
-    g = sf.step_up((0, 0, 20, 20), 3.0, at=4.0, axis="y")
+    g = srcs.step_up((0, 0, 20, 20), 3.0, at=4.0, axis="y")
     assert g.height(10, 3.0) == 0.0 and g.height(10, 4.0) == 3.0
 
 
 # -- never a guess ------------------------------------------------------------------------------
 def test_outside_the_grid_the_height_is_unknown_not_carried_on():
-    f = sf.plane(RECT, 10.0)
+    f = srcs.plane(RECT, 10.0)
     for x, y in ((-0.01, 10), (60.01, 10), (10, -0.01), (10, 50.01), (float("nan"), 10)):
         assert f.height(x, y) is None
         assert not f.measured(x, y)
@@ -72,9 +73,9 @@ def test_outside_the_grid_the_height_is_unknown_not_carried_on():
 
 
 def test_a_dome_is_unknown_beyond_its_rim_and_a_cylinder_beyond_its_measured_width():
-    d = sf.dome((0, 0, 100, 100), 10.0, 40.0)
+    d = srcs.dome((0, 0, 100, 100), 10.0, 40.0)
     assert d.height(50, 50 + 41) is None and d.height(5, 5) is None
-    c = sf.cylinder(RECT, 40.0, axis="y", half_width=15.0)
+    c = srcs.cylinder(RECT, 40.0, axis="y", half_width=15.0)
     assert c.height(30 - 14.9, 10) is not None and c.height(30 - 15.6, 10) is None
 
 
@@ -90,7 +91,7 @@ def test_a_hole_in_the_map_is_unknown_and_so_is_the_cell_beside_it():
 
 
 def test_with_a_margin_a_point_near_unknown_ground_is_not_measured():
-    f = sf.plane((0, 0, 20, 20), 0.0)
+    f = srcs.plane((0, 0, 20, 20), 0.0)
     assert f.measured(1.0, 10.0) and f.measured(1.0, 10.0, margin=0.5)
     assert not f.measured(1.0, 10.0, margin=2.0)          # 1 mm from the edge of the map
     assert f.measured(3.0, 10.0, margin=2.0)
@@ -112,9 +113,9 @@ def test_the_grid_must_be_regular_and_at_least_two_by_two():
 
 # -- noise and smoothing ------------------------------------------------------------------------
 def test_noise_is_seeded_and_smoothing_takes_most_of_it_out_without_inventing_ground():
-    clean = sf.dome((0, 0, 60, 60), 5.0, 28.0)
-    noisy = sf.noisy(clean, 0.1, seed=3)
-    again = sf.noisy(clean, 0.1, seed=3)
+    clean = srcs.dome((0, 0, 60, 60), 5.0, 28.0)
+    noisy = srcs.noisy(clean, 0.1, seed=3)
+    again = srcs.noisy(clean, 0.1, seed=3)
     assert np.array_equal(noisy.h, again.h, equal_nan=True)
     rough = np.nanstd(noisy.h - clean.h)
     assert rough == pytest.approx(0.1, rel=0.1)
@@ -132,7 +133,7 @@ def test_a_stereo_result_is_measured_only_where_stereo_trusts_it():
     height = np.full((21, 31), 4.0)
     trusted = np.ones((21, 31), bool)
     trusted[:, :10] = False                               # a blank strip: nothing to match
-    f = sf.HeightField.from_stereo(dict(x=x, y=y, height=height), trusted=trusted, offset=(100.0, 200.0), datum=0.5)
+    f = srcs.from_stereo(dict(x=x, y=y, height=height), trusted=trusted, offset=(100.0, 200.0), datum=0.5)
     assert f.source == "stereo"
     assert f.bounds() == (0.0, 0.0, 30.0, 20.0)           # LightBurn = camera frame minus the offset
     assert f.height(20, 10) == pytest.approx(4.5)
@@ -152,10 +153,10 @@ def test_a_fused_result_keeps_its_upper_bound_and_leaves_guesses_unknown():
     upper[0, 0] = np.inf
     fused = dict(x=x, y=y, height=height.astype(np.float32), source=source, upper=upper.astype(np.float32),
                  sigma=np.full((21, 41), 0.2, np.float32))
-    f = sf.HeightField.from_fusion(fused, ceiling=20.0)
+    f = srcs.from_fusion(fused, ceiling=20.0)
     assert f.height(10, 10) == pytest.approx(2.0)
     assert f.height(25, 10) is None and f.height(35, 10) is None
-    assert sf.HeightField.from_fusion(fused, fill=True).height(25, 10) == pytest.approx(2.0)
+    assert srcs.from_fusion(fused, fill=True).height(25, 10) == pytest.approx(2.0)
     assert f.has_upper and f.top() == 20.0                # the unknown cell takes the ceiling
     pad = sf.ModuleProfile([(-2, -2, 2, 2, 3.0)])
     assert sf.clearance(f, 10, 10, 2.0, pad) == pytest.approx(3.0)                 # burning: the measured height
@@ -213,38 +214,38 @@ def test_the_firmware_mesh_field_is_what_the_printer_would_apply():
 
 
 def test_a_field_survives_its_own_file_and_the_plugins_files_load(tmp_path):
-    f = sf.dome((0, 0, 30, 30), 3.0, 14.0).with_ceiling(5.0)
+    f = srcs.dome((0, 0, 30, 30), 3.0, 14.0).with_ceiling(5.0)
     f.save(str(tmp_path / "field.json"))
-    g = sf.load(str(tmp_path / "field.json"))
+    g = srcs.load(str(tmp_path / "field.json"))
     assert g.ceiling == 5.0 and g.source == f.source
     assert np.allclose(g.h, f.h, atol=1e-4, equal_nan=True)
     assert g.height(15, 15) == pytest.approx(3.0) and g.height(1, 1) is None
     (tmp_path / "height_map.json").write_text(json.dumps(probed_map()))
-    assert sf.load(str(tmp_path / "height_map.json"), offset=(2.0, 3.0)).height(100, 100) == pytest.approx(1.8, abs=1e-3)
+    assert srcs.load(str(tmp_path / "height_map.json"), offset=(2.0, 3.0)).height(100, 100) == pytest.approx(1.8, abs=1e-3)
     x, y = np.arange(0, 11.0), np.arange(0, 6.0)
     trusted = np.ones((6, 11), bool)
     trusted[0, 0] = False
     np.savez(str(tmp_path / "stereo.npz"), x=x, y=y, height=np.full((6, 11), 9.0), above=np.full((6, 11), 1.5),
              trusted=trusted)
-    s = sf.load(str(tmp_path / "stereo.npz"))
+    s = srcs.load(str(tmp_path / "stereo.npz"))
     assert s.height(5, 3) == pytest.approx(1.5) and s.height(0, 0) is None      # "above the sheet", trusted cells only
     (tmp_path / "other.json").write_text("{}")
     with pytest.raises(sf.SurfaceError, match="not a height field"):
-        sf.load(str(tmp_path / "other.json"))
+        srcs.load(str(tmp_path / "other.json"))
 
 
 def test_synthetic_surfaces_are_named_in_text():
-    assert sf.synthetic("plane:10deg", RECT).height(30, 0) == pytest.approx(30 * TAN10)
-    assert sf.synthetic("plane:10deg,dir=90", RECT).height(0, 30) == pytest.approx(30 * TAN10)
-    assert sf.synthetic("cylinder:r40,axis=x,w=20", RECT).curvature_along(30, 25, 0, 1) == pytest.approx(-0.025, rel=0.01)
-    assert sf.synthetic("dome:h10,r85", (0, 0, 80, 80)).range() == pytest.approx((0.0, 10.0), abs=1e-6)
-    assert sf.synthetic("step:5", RECT).height(45, 10) == 5.0
-    assert sf.synthetic("flat", RECT).range() == (0.0, 0.0)
-    noisy = sf.synthetic("plane:0deg,noise=0.05,seed=4", RECT)
+    assert srcs.synthetic("plane:10deg", RECT).height(30, 0) == pytest.approx(30 * TAN10)
+    assert srcs.synthetic("plane:10deg,dir=90", RECT).height(0, 30) == pytest.approx(30 * TAN10)
+    assert srcs.synthetic("cylinder:r40,axis=x,w=20", RECT).curvature_along(30, 25, 0, 1) == pytest.approx(-0.025, rel=0.01)
+    assert srcs.synthetic("dome:h10,r85", (0, 0, 80, 80)).range() == pytest.approx((0.0, 10.0), abs=1e-6)
+    assert srcs.synthetic("step:5", RECT).height(45, 10) == 5.0
+    assert srcs.synthetic("flat", RECT).range() == (0.0, 0.0)
+    noisy = srcs.synthetic("plane:0deg,noise=0.05,seed=4", RECT)
     assert np.std(noisy.h) == pytest.approx(0.05, rel=0.1)
     for bad in ("ramp:10", "plane", "cylinder:axis=y", "dome:h10,r5", "plane:steep"):
         with pytest.raises(sf.SurfaceError):
-            sf.synthetic(bad, RECT)
+            srcs.synthetic(bad, RECT)
 
 
 # -- the module and its clearance ---------------------------------------------------------------
@@ -262,7 +263,7 @@ def test_the_default_profile_is_a_plate_the_size_of_the_module_at_the_settings_g
 
 
 def test_on_flat_ground_in_focus_the_clearance_is_the_modules_gap():
-    f = sf.plane((0, 0, 200, 200), 0.0, low=3.0).with_ceiling(3.0)
+    f = srcs.plane((0, 0, 200, 200), 0.0, low=3.0).with_ceiling(3.0)
     assert sf.clearance(f, 100, 100, 3.0, sf.ModuleProfile.plate(2.0)) == pytest.approx(2.0)
     assert sf.clearance(f, 100, 100, 4.5, sf.ModuleProfile.plate(2.0)) == pytest.approx(3.5)     # 1.5 mm above focus
     assert sf.clearance(f, 100, 100, 3.0) == pytest.approx(sf.DEFAULT_GAP)                       # the default profile
@@ -273,19 +274,19 @@ def test_on_flat_ground_in_focus_the_clearance_is_the_modules_gap():
                                              (10.0, 10.0, 44.0), (10.0, 20.0, 25.0)])
 def test_a_part_at_radius_r_clears_the_slopes_the_design_note_lists_with_half_a_millimetre(gap, r, degrees):
     """The design study's table: the steepest plane a low part r from the beam clears with 0.5 mm to spare."""
-    f = sf.plane((0, 0, 80, 80), degrees, cell=0.25).with_ceiling("max")
+    f = srcs.plane((0, 0, 80, 80), degrees, cell=0.25).with_ceiling("max")
     pad = sf.ModuleProfile([(-r, -r, r, r, gap)])
     exact = gap - r * math.tan(math.radians(degrees))
     got = sf.clearance(f, 40, 40, f.height(40, 40), pad)
     assert exact == pytest.approx(0.5, abs=0.2)           # the table's own figure
     assert got <= exact + 1e-9                            # never more than there is
     assert got == pytest.approx(exact, abs=0.6 * math.tan(math.radians(degrees)))    # short by two cells at most
-    steeper = sf.plane((0, 0, 80, 80), degrees + 8.0, cell=0.25).with_ceiling("max")
+    steeper = srcs.plane((0, 0, 80, 80), degrees + 8.0, cell=0.25).with_ceiling("max")
     assert sf.clearance(steeper, 40, 40, steeper.height(40, 40), pad) < 0.2
 
 
 def test_the_module_meets_a_wall_beside_low_ground():
-    f = sf.step_up((0, 0, 100, 40), 5.0, at=50.0).with_ceiling(5.0)
+    f = srcs.step_up((0, 0, 100, 40), 5.0, at=50.0).with_ceiling(5.0)
     pad = sf.ModuleProfile([(-8, -8, 8, 8, 2.0)])
     assert sf.clearance(f, 30, 20, 0.0, pad) == pytest.approx(2.0)          # 20 mm from the wall: clear
     assert sf.clearance(f, 45, 20, 0.0, pad) == pytest.approx(-3.0)         # 5 mm from it: 3 mm into the block
@@ -301,7 +302,7 @@ def test_the_module_meets_a_wall_beside_low_ground():
 
 
 def test_unmeasured_ground_under_the_module_is_an_obstacle_unless_a_ceiling_says_how_tall():
-    f = sf.plane((0, 0, 40, 40), 0.0)                     # no ceiling: beyond the map anything may stand
+    f = srcs.plane((0, 0, 40, 40), 0.0)                     # no ceiling: beyond the map anything may stand
     pad = sf.ModuleProfile([(-8, -8, 8, 8, 2.0)])
     assert sf.clearance(f, 20, 20, 0.0, pad) == pytest.approx(2.0)          # the module wholly over measured ground
     assert sf.clearance(f, 5, 20, 0.0, pad) == -float("inf")
@@ -311,12 +312,12 @@ def test_unmeasured_ground_under_the_module_is_an_obstacle_unless_a_ceiling_says
     assert sf.clearance(walled, 5, 20, 0.0, pad) == pytest.approx(-5.0)
     assert sf.clearance(walled, 5, 20, 8.0, pad) == pytest.approx(3.0)
     assert sf.clearance(walled, -500, 20, 8.0, pad) == pytest.approx(3.0)   # far beyond the map: the ceiling still
-    hole = sf.dome((0, 0, 60, 60), 5.0, 25.0).with_ceiling("max")
+    hole = srcs.dome((0, 0, 60, 60), 5.0, 25.0).with_ceiling("max")
     assert hole.ceiling == pytest.approx(5.0)
 
 
 def test_a_nozzle_profile_is_tight_under_the_beam_and_roomy_beyond():
-    f = sf.plane((0, 0, 160, 120), 10.0).with_ceiling("max")
+    f = srcs.plane((0, 0, 160, 120), 10.0).with_ceiling("max")
     plate, nozzle = sf.ModuleProfile.plate(2.0), sf.ModuleProfile.nozzle(2.0, 5.0, 12.0)
     z = f.height(80, 60)
     assert sf.clearance(f, 80, 60, z, plate) < 0                              # the plate reaches 74 mm uphill

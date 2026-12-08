@@ -7,7 +7,8 @@ for a few words.
 
 For each one: what happens, when, the number behind it, why, and whether you can change it. "Fixed"
 means the number is in the code and there is no setting for it in this build. Settings are named as
-the settings page names them (OctoPrint's Settings, OctoBurn, then the group in brackets).
+the settings page names them (OctoPrint's Settings, OctoBurn, then the group in brackets). "Under
+Advanced" means the closed Advanced block at the end of that group: click it to open it.
 
 Other pages: [user guide](USER_GUIDE.md), [troubleshooting](TROUBLESHOOTING.md) (every message and
 what to do), [3D printing](PRINTING.md), [glossary](GLOSSARY.md), [reference](../README.md).
@@ -107,7 +108,7 @@ Contents:
   spot.
 - **Why:** so the head always arrives from the same side. On the machine this was written on, the
   X axis stopped 0.4 mm short when it came from the other side.
-- **Change it:** **Approach** (Head camera and close-ups), 0 to 5 mm. 0 switches it off.
+- **Change it:** **Approach** (Head camera and close-ups, under Advanced), 0 to 5 mm. 0 switches it off.
 
 ### A small extra move at the start of a flat job, and where a line turns back
 
@@ -174,7 +175,7 @@ the work area.
 |---|---|---|---|
 | LightBurn's Home button homes X, Y and Z | You press it | It is LightBurn's `$H` | Fixed |
 | The head shifts sideways when the pointer comes on | A module with a crosshair (2W IR, 20W, 40W) | So the cross lands where the beam would. The firmware only does this in touchscreen jobs | Fixed |
-| A long line is sent as many short ones | Always through the bridge | So that Stop, a disarm or the door has little left to wait for | **Segment length** (LightBurn bridge), 5 mm, 1 to 20 |
+| A long line is sent as many short ones | Always through the bridge | So that Stop, a disarm or the door has little left to wait for | **Segment length** (LightBurn bridge, under Advanced), 5 mm, 1 to 20 |
 | In surface mode a line becomes pieces of 1 to 2.5 mm, each with its own Z | Surface mode | So the focus follows the height map | Fixed |
 | Travels run at 3000 mm/min | Every move with the beam off | LightBurn sends no speed for them, and its own rapid speed is not used | Fixed |
 
@@ -269,7 +270,7 @@ Arming is refused while the door is open and while the module reports that it is
 - **The number:** 1500 degrees a minute.
 - **Why:** on 23 November 2026 this firmware stopped answering five times, each time on fast
   rotary moves at 2000 to 2400 degrees a minute.
-- **Change it:** **Fastest rotary turn** (Rotary), 300 to 2400.
+- **Change it:** **Fastest rotary turn** (Rotary, under Advanced), 300 to 2400.
 
 ### On the rotary, some tiny marks are missing
 
@@ -338,11 +339,11 @@ lists the messages.
 |---|---|---|---|
 | A close-up fails: "the head ... is at ..., not ..." | The head must be within 0.05 mm of each photo position, before and after the photo | The touchscreen moves the head itself if it is asked for a photo anywhere else, and the photo would be laid in the wrong place | Fixed |
 | A photo is tried again | Three tries, 2 seconds apart, then the close-up fails | The touchscreen fetches each picture from the module slowly | Fixed |
-| More and narrower photos than the box seems to need | The right-hand part of each photo is not used | The head shades it in room light (seen 21 November 2026) | **Head shadow band** moves the share. It cannot be switched off |
+| More and narrower photos than the box seems to need | The right-hand part of each photo is not used | The head shades it in room light (seen 21 November 2026) | **Head shadow band** (under Advanced) moves the share. It cannot be switched off |
 | A close-up is refused after a new camera calibration | The **Stand-off** must lie inside the heights the calibration covered. The large board covers Z 80 and up, the Stand-off as delivered is 50 | Outside those heights the camera's model is not known | **Stand-off** (Camera pane, or Head camera and close-ups) |
-| A close-up is refused as too big | At most 25 photos | Time | **Most tiles** |
+| A close-up is refused as too big | At most 25 photos | Time | **Most tiles** (under Advanced) |
 | A close-up is refused as too close | The module's lowest point stays 10 mm above the object, and the object may be 60 mm tall at most | A crash | **Hood clearance**, **Tallest object** |
-| LightBurn's "close-up again" is refused | The last request is older than 30 minutes, or a new overview was taken since | The bed may have changed | **Repeat a close-up within** |
+| LightBurn's "close-up again" is refused | The last request is older than 30 minutes, or a new overview was taken since | The bed may have changed | **Repeat a close-up within** (under Advanced) |
 | No photo routine starts with the door open, or when the printer does not say | The door is asked each time | The head moves by itself while someone may be reaching in | Fixed |
 | Calibration photos from the lowest heights are taken from higher up | Never lower than the module's safe height over the board | A crash. The start message says which | Fixed |
 | A calibration cross, or a board photo, is left out | A cross the camera cannot reach. A board photo with fewer than 6 corners found | Nothing can be measured from it | Fixed. Only the counts show it |
@@ -434,10 +435,10 @@ The purifier runs by rules, mostly fixed, that were tuned on one enclosure with 
 
 | What you see | The rule | Why | Change it |
 |---|---|---|---|
-| It does not start with the burn | Only after 300 joules of laser energy (10 W at full power for 30 seconds), or at once when the sensor sees a lot of smoke | Marks on paper are not worth the filter | **Start energy**, **Smoke alarm** (Air purifier) |
+| It does not start with the burn | Only after 300 joules of laser energy (10 W at full power for 30 seconds), or at once when the sensor sees a lot of smoke | Marks on paper are not worth the filter | **Start energy**, **Smoke alarm** (Air purifier, under Advanced) |
 | It never starts for my laser | The energy is counted from the module's watts by its name: 10W, 20W, 40W, 2W. Any other name counts as nothing | | Fixed |
 | It changes gear | From the recent laser power: gear 2 above 4 W, gear 3 above 8 W. It never drops during a job | Sized on a 10 W module | Fixed |
-| It runs on after the job | Until the air is "bearable": at least 60 seconds (180 after a heavy burn), at most 20 minutes, even if the air is still bad | Char keeps smoking for a few minutes. The filter is costly | **Run-on at least**, **Run-on at most**, **Bearable PM2.5** |
+| It runs on after the job | Until the air is "bearable": at least 60 seconds (180 after a heavy burn), at most 20 minutes, even if the air is still bad | Char keeps smoking for a few minutes. The filter is costly | **Run-on at least**, **Run-on at most**, **Bearable PM2.5** (under Advanced) |
 | With no sensor it runs on a timer | From the energy burned: about 3 minutes after a small job, under 10 after a big one | A sensor that goes quiet must never mean "keep running" | Fixed |
 | A pause of 30 seconds ends "the job" | 30 seconds without a burning move starts the run-on | | Fixed |
 | The enclosure fan runs flat out | Whenever the purifier runs | On the first machine it blows into the purifier's hose. **If your enclosure fan blows into the room, switch this off** | **Run the enclosure fan at full speed with it** |
@@ -451,7 +452,7 @@ The purifier runs by rules, mostly fixed, that were tuned on one enclosure with 
 |---|---|---|
 | The material thickness the automatic flat mode uses | Each time you set flat mode with a thickness | It is "the last one used" |
 | The selected laser module | When the printer names another | See [above](#the-selected-laser-module-changed) |
-| **Smoke decay time** (Air purifier) | After each run-on with a sensor | Learnt from how fast the smoke fell |
+| **Smoke decay time** (Air purifier, under Advanced) | After each run-on with a sensor | Learnt from how fast the smoke fell |
 | The rotary's housing numbers (Rotary) | After each complete rotary measurement | They are measured by that run |
 | The place where the focus is taken as right (the bed slope's anchor) | Each **Use this focus** on a ladder burned with **Follow the bed slope** unticked, and **Go back to the previous focus** | The focus was proven where that ladder's line lies |
 | Flat mode is withdrawn | When **Follow the bed slope** is ticked or unticked, or a new slope is stored while it is ticked | A mode keeps the slope it was set with: the next one is worked out again |
@@ -479,10 +480,10 @@ A350 with a 10W). Yours may differ. Where there is a setting, measure and set it
 | Work area | 320 x 350 mm: an A350. Not read from the machine | Fixed |
 | The red dot's angle before it is calibrated | 31.4 degrees (28.7 on another module) | Replaced by the red dot's calibration |
 | Where in the photo the red dot is looked for | One module's | Fixed |
-| The head's shadow in close-up photos | One room's light | Partly: **Head shadow band** |
+| The head's shadow in close-up photos | One room's light | Partly: **Head shadow band** (under Advanced) |
 | The rotary's housing: position, radius, height above the axis | One rotary on one A350 | Partly (Rotary). A run on a known diameter measures them again |
 | Probe dimensions, waits and retries | The home-made probe | Fixed |
 | Speed and acceleration limits used by surface mode | One A350's (`M503`, 7 December 2026) | Fixed |
-| Purifier thresholds and gears | One enclosure, one sensor, a 10 W module | Partly (Air purifier) |
+| Purifier thresholds and gears | One enclosure, one sensor, a 10 W module | Partly (Air purifier, under Advanced) |
 | Bed mesh "suspect" above | 3 mm from lowest to highest point | Fixed |
 | Photo and reading heights (Z 100, 150, 170, 200, 290) | Machine heights chosen on an A350's 334 mm of travel. The red dot's are checked against your bed before each routine ([above](#a-red-dot-routine-is-refused-as-too-close)) | Some (Head camera and close-ups) |

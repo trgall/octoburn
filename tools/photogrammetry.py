@@ -34,9 +34,9 @@ import time
 import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if "lhp_pkg" not in sys.modules:            # the package without its __init__ (flask, octoprint), as the tests do
-    package = types.ModuleType("lhp_pkg")
-    package.__path__ = [os.path.join(ROOT, "octoprint_laserheightprobe")]
+if "lhp_pkg" not in sys.modules:            # the plugin's modules without its __init__ (flask, octoprint), and the
+    package = types.ModuleType("lhp_pkg")    # offline ones beside them, as tests/conftest.py does
+    package.__path__ = [os.path.join(ROOT, "octoprint_laserheightprobe"), os.path.join(ROOT, "tools", "offline")]
     sys.modules["lhp_pkg"] = package
 
 import cv2  # noqa: E402

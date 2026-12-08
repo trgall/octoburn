@@ -19,6 +19,13 @@ Rule: new logic lives in pure modules (numbers in, numbers out, numpy/cv2 import
 | `stereo_worker.py` (new) | process entry | `python -m …stereo_worker <photoset>`: reads a set, runs calibration check / stereo / locate, writes a result. |
 | `headcam.py`, `closeup_job.py`, `__init__.py` | hardware | Unchanged capture and motion; new commands only. |
 
+Since 2026-12-08 the modules of this table that exist but that the plugin does not import yet
+(`sheet_calib.py`, `stereo.py`, `locate.py`, and the fusion rule, `fusion.py`) are in `tools/offline/`,
+outside the installed package. The tests and `tools/photogrammetry.py` import them under the
+package's name as before (`tests/conftest.py`). Wiring one into the plugin means moving it back
+into `octoprint_laserheightprobe/`: `tests/test_imports.py` fails if the package imports a
+module that is not installed with it.
+
 Data flow:
 
 ```

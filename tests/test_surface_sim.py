@@ -13,6 +13,7 @@ np = pytest.importorskip("numpy")          # skipped, not a collection error, wh
 from lhp_pkg import surface as sf
 from lhp_pkg import surface_plan as sp
 from lhp_pkg import surface_sim as ss
+from lhp_pkg import surface_sources as srcs
 
 HERE = os.path.dirname(__file__)
 STREAM = os.path.join(HERE, "data", "lightburn", "stream_capture_2_1_04.log")
@@ -50,7 +51,7 @@ def dots(x0, y, n, speed, size=0.1):
 
 def flat_at_focus(height=2.0):
     """Flat ground, and a head that already stands at its focus height: nothing but the job moves."""
-    field = sf.plane(RECT, 0.0, low=height)
+    field = srcs.plane(RECT, 0.0, low=height)
     return field, setup(field, start_z=FOCUS + height)
 
 
@@ -104,7 +105,7 @@ def test_a_burn_from_rest_is_over_dosed_while_the_head_gets_up_to_speed():
 
 
 def test_the_focus_error_of_a_flat_job_on_a_ramp_is_the_ramps_own_height():
-    field = sf.plane(RECT, 10.0)
+    field = srcs.plane(RECT, 10.0)
     score = ss.simulate(sp.plan_flat(job("G0 X20Y30", "G1 X80S128F1500"), setup(field, start_z=60.0)))
     f = score["focus"]
     assert f["rms"] == pytest.approx(60 * TAN10 / (2 * math.sqrt(3)), abs=0.005)      # even from -5.29 to +5.29
@@ -133,7 +134,7 @@ def test_dots_shorter_than_a_millimetre_are_held_back_as_the_firmware_holds_them
 
 
 def test_the_model_holds_followed_dots_on_a_slope_back_further_because_z_shares_each_block():
-    field = sf.plane(RECT, 10.0)
+    field = srcs.plane(RECT, 10.0)
     moves = job(*dots(30, 30, 200, 3000))
     flat = ss.simulate(sp.plan_flat(moves, setup(field, start_z=60.0)))
     follow = ss.simulate(sp.plan_follow(moves, setup(field, start_z=60.0)))
@@ -152,20 +153,20 @@ def test_a_move_of_fewer_than_six_steps_is_dropped_into_the_next_as_the_firmware
 
 
 def test_z_travel_and_reversals_are_counted_per_scan_line():
-    field = sf.plane(RECT, 10.0)
+    field = srcs.plane(RECT, 10.0)
     plan = sp.plan_follow(job(*raster(30, 70, 20, 6)), setup(field, start_z=60.0))
     score = ss.simulate(plan)
     assert score["z"]["burning_mm"] == pytest.approx(6 * 40 * TAN10, abs=0.05)
     down = 60.0 - FOCUS - field.height(28.75, 20)         # from where the head starts to the first line
     assert score["z"]["travel_mm"] == pytest.approx(down + 6 * 42.5 * TAN10, abs=0.05)     # the lines with their overscan
     assert score["z"]["reversals"] == 6                   # down, then up one line and down the next
-    across = ss.simulate(sp.plan_follow(job(*raster(30, 70, 20, 6)), setup(sf.plane(RECT, 10.0, direction_deg=90.0), start_z=60.0)))
+    across = ss.simulate(sp.plan_follow(job(*raster(30, 70, 20, 6)), setup(srcs.plane(RECT, 10.0, direction_deg=90.0), start_z=60.0)))
     assert across["z"]["burning_mm"] == 0.0               # the slope runs across the lines: Z moves between them only
     assert across["z"]["travel_mm"] < 0.2 + 60.0
 
 
 def test_the_emitters_own_lines_score_the_same_as_the_plan_they_came_from():
-    field = sf.cylinder(RECT, 40.0, half_width=30.0)
+    field = srcs.cylinder(RECT, 40.0, half_width=30.0)
     s = setup(field, start_z=60.0, offset=(5.6, 5.7))
     plan = sp.plan_follow(job(*raster(30, 70, 20, 5)), s)
     a, b = ss.simulate(plan), ss.simulate_lines(plan.lines(), s)
@@ -182,7 +183,7 @@ def test_the_emitters_own_lines_score_the_same_as_the_plan_they_came_from():
 
 
 def test_the_lowest_clearance_and_its_place_are_reported():
-    field = sf.step_up(RECT, 6.0, at=50.0).with_ceiling(6.0)
+    field = srcs.step_up(RECT, 6.0, at=50.0).with_ceiling(6.0)
     pad = sf.ModuleProfile([(-4, -4, 4, 4, 2.0)], name="pad")
     moves = job("G0 X20Y30", "G1 X48S128F1500")           # to 2 mm from the block: the pad reaches over it
     blind = ss.simulate(sp.plan_flat(moves, setup(field, profile=pad, start_z=60.0), at=0.0))
@@ -194,14 +195,14 @@ def test_the_lowest_clearance_and_its_place_are_reported():
     assert "would bring the laser module within" in kept["refused"]["first"]
     assert kept["burn_mm"] + kept["refused"]["mm"] == pytest.approx(28.0, abs=0.01)
     unknown = ss.simulate(sp.plan_flat(job("G0 X20Y30", "G1 X48S128F1500"),
-                                       sp.Setup(sf.plane(RECT, 0.0), FOCUS, profile=sf.ModuleProfile.plate(2.0), start_z=60.0)))
+                                       sp.Setup(srcs.plane(RECT, 0.0), FOCUS, profile=sf.ModuleProfile.plate(2.0), start_z=60.0)))
     assert unknown["clearance"]["over_unknown"] and unknown["clearance"]["lowest"] is None      # no ceiling: nothing to state
     assert "over ground with no ceiling" in ss.report(unknown) and not kept["clearance"]["over_unknown"]
 
 
 # -- both strategies, side by side ------------------------------------------------------------------
 def test_compare_scores_flat_follow_and_bands_on_the_same_job_and_field():
-    field = sf.plane(RECT, 10.0)
+    field = srcs.plane(RECT, 10.0)
     moves = job(*raster(30, 70, 20, 10))
     results = ss.compare(moves, setup(field), ["flat", "follow", "bands 0.3", "bands 0.5"],
                          {"bands 0.3": dict(thickness=0.3), "bands 0.5": dict(thickness=0.5)})
@@ -228,7 +229,7 @@ def test_compare_scores_flat_follow_and_bands_on_the_same_job_and_field():
 
 
 def test_compare_counts_a_burn_it_cannot_do_and_says_when_a_strategy_cannot_be_planned():
-    field = sf.plane((0, 0, 50, 60), 5.0).with_ceiling("max")                    # the job runs 20 mm off this map
+    field = srcs.plane((0, 0, 50, 60), 5.0).with_ceiling("max")                    # the job runs 20 mm off this map
     results = ss.compare(job("G0 X20Y30", "G1 X70S128F1500"), setup(field))
     assert results["follow"]["refused"]["mm"] == pytest.approx(20.0, abs=0.1)
     assert results["bands"]["refused"]["mm"] == pytest.approx(20.0, abs=0.1)
@@ -243,23 +244,23 @@ def test_compare_counts_a_burn_it_cannot_do_and_says_when_a_strategy_cannot_be_p
 # -- which way to scan ------------------------------------------------------------------------------
 def test_the_advisor_picks_the_scan_direction_that_runs_along_a_cylinders_contours():
     moves = job(*raster(35, 65, 15, 30, step=1.0))        # scan lines along X
-    across = ss.advise_scan(moves, sf.cylinder(RECT, 40.0, axis="y", half_width=30.0))
+    across = ss.advise_scan(moves, srcs.cylinder(RECT, 40.0, axis="y", half_width=30.0))
     assert across["scan"] == "X" and across["better"] == "turned 90" and across["ratio"] > 20
     assert across["as_given"]["z_burning_mm"] == pytest.approx(30 * 2 * (40 - math.sqrt(40 ** 2 - 15 ** 2)), rel=0.02)
     assert across["turned"]["z_burning_mm"] < 1.0
     assert "turn the scan angle" in across["advice"] and "along Y" in across["advice"]
-    along = ss.advise_scan(moves, sf.cylinder(RECT, 40.0, axis="x", half_width=25.0))
+    along = ss.advise_scan(moves, srcs.cylinder(RECT, 40.0, axis="x", half_width=25.0))
     assert along["better"] == "as given" and along["as_given"]["z_burning_mm"] < 1.0 and "keep it" in along["advice"]
     assert along["turned"]["z_burning_mm"] > 50.0
 
 
 def test_the_advisor_sees_no_difference_on_a_dome_and_will_not_compare_off_the_map():
     moves = job(*raster(35, 65, 15, 30, step=1.0))
-    dome = ss.advise_scan(moves, sf.dome((0, -20, 100, 80), 10.0, 60.0))
+    dome = ss.advise_scan(moves, srcs.dome((0, -20, 100, 80), 10.0, 60.0))
     assert dome["better"] == "no difference" and dome["ratio"] == pytest.approx(1.0, abs=0.1)
-    diagonal = ss.advise_scan(moves, sf.plane(RECT, 10.0, direction_deg=45.0))
+    diagonal = ss.advise_scan(moves, srcs.plane(RECT, 10.0, direction_deg=45.0))
     assert diagonal["better"] == "no difference"
-    narrow = sf.plane((30, 10, 70, 50), 10.0)             # wide enough for the job as it is, not turned
+    narrow = srcs.plane((30, 10, 70, 50), 10.0)             # wide enough for the job as it is, not turned
     wide = job(*raster(32, 68, 28, 5, step=1.0))
     off = ss.advise_scan(wide, narrow.__class__(narrow.x, narrow.y[36:46], narrow.h[36:46]))
     assert off["better"] == "as given" and "leaves the measured ground" in off["advice"]
@@ -377,7 +378,7 @@ def test_the_tool_scores_a_recorded_lightburn_stream_on_a_synthetic_surface(tool
 
 
 def test_the_tool_reads_a_saved_map_and_takes_a_nozzle_profile(tool, tmp_path, capsys):
-    field = sf.cylinder((60, 90, 130, 125), 60.0, axis="x", half_width=17.0)
+    field = srcs.cylinder((60, 90, 130, 125), 60.0, axis="x", half_width=17.0)
     field.save(str(tmp_path / "map.json"))
     code = tool.main(["--job", STREAM, "--after", "start-3", "--until", "pause-3", "--field", str(tmp_path / "map.json"),
                       "--nozzle", "5,2,12", "--strategies", "follow,bands", "--ceiling", "0", "--markdown", "--m4"])

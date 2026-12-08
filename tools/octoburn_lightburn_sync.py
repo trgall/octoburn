@@ -43,7 +43,7 @@ import urllib.request
 DEFAULT_PREFS = os.path.join("~", "Library", "Preferences", "LightBurn", "prefs.ini")
 DEFAULT_OCTOPRINT = "http://octopi.local"
 STATUS_PATH = "/api/plugin/laserheightprobe"
-CAMERA_NAME = "10W close-up"          # the plugin's CLOSEUP_NAME
+CAMERA_NAME = "10W close-up"          # the name the tab and the docs give it
 CAMERA_PATH = "/plugin/laserheightprobe/closeup.mjpg"
 BACKUP_SUBDIR = os.path.join("backup", "octoburn-sync")
 # LightBurn stores the diameter as a float32 widened to double (78.28 comes back as

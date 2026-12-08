@@ -238,8 +238,3 @@ def test_a_ladder_with_no_line_at_the_expected_focus_is_refused():
         ladder(top=1.9)
     with pytest.raises(cal.CalibrationError, match="above the expected focus: use more lines"):
         ladder(top=2.0, count=5)                               # +2.0 down to +1.0 only
-
-
-def test_the_probe_ladder_is_still_written_the_way_it_was():
-    lines = cal.focus_ladder(150.0, 150.0, 100.0, (0.0, 0.0, 0.0))
-    assert codes(lines)[:5] == ["M5", "G53", "G90", "G21", "M211 S1"] and len(codes(lines)) == 6 + 13 * 6 + 2

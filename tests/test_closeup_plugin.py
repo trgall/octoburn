@@ -234,20 +234,6 @@ def test_lightburns_m240_p1_redoes_the_last_close_up(module, tmp_path):
     assert len(screen.requests) == n + 2 and p._last_error is None   # a fresh overview and the tile
 
 
-def test_the_lightburn_camera_entry_points_at_the_close_up_stream(module, tmp_path):
-    p, rig, screen = ready(module, tmp_path)
-    entry = p._api_closeup_lightburn(dict(base_url="http://octopi.test:5000"))["camera"]
-    assert entry["CameraURL"] == "http://octopi.test:5000/plugin/laserheightprobe/closeup.mjpg"
-    assert entry["ImageAlignments"][0]["ImageSizeX"] == 3200 and entry["DisplayName"] == "10W close-up"
-
-
-@pytest.mark.slow
-def test_the_self_test_reports_the_errors_on_this_machines_libraries(module, tmp_path):
-    p, rig, screen = ready(module, tmp_path)
-    out = p._api_closeup_selftest(dict(dpm=10))
-    assert out["close_max_mm"] <= 0.1 and out["base_max_mm"] <= 0.5 and out["tiles"] >= 4
-
-
 def test_both_streams_are_routes(module, tmp_path, monkeypatch):
     for name, stub in _fake_tornado().items():
         monkeypatch.setitem(sys.modules, name, stub)
@@ -365,7 +351,8 @@ def test_the_last_close_up_image_survives_an_octoprint_restart_but_its_request_d
     wait(p)
     again, _, _ = ready(module, tmp_path)                    # a new plugin object: a restart
     again._headcam_get = screen.get
-    out = again._api_closeup_recompose({})
+    again._closeup_load_last()                               # what the rebuild after a new overview does first
+    out = again._closeup_recompose(again._closeup_tiles)
     assert out["qa"]["tiles"] == 1                           # the image is rebuilt from disk
     with pytest.raises(ValueError, match="no close-up"):
         again._macro_camera(1)                               # but M240 P1 does not replay an old height
@@ -556,7 +543,7 @@ def test_recompose_never_moves_the_head_even_off_the_maps_grid(module, tmp_path)
     p._mesh_guard = lambda: None
     rig.machine.x, rig.machine.y, rig.machine.z = 330.0, 345.0, 290.0
     rig.machine.sent.clear()
-    p._api_closeup_recompose({})
+    p._closeup_recompose(p._closeup_tiles)
     assert not any(c.startswith(("G0", "G1")) for c in rig.machine.sent)
 
 
@@ -569,7 +556,7 @@ def test_the_status_says_when_the_close_up_photos_are_older_than_the_overview(mo
     assert first["photos_time"] and first["overview_time"] <= first["photos_time"]
     time.sleep(0.05)
     p._api_head_photo({})
-    p._api_closeup_recompose({})
+    p._closeup_recompose(p._closeup_tiles)
     last = p._closeup_last
     assert last["photos_time"] == first["photos_time"] and last["overview_time"] > last["photos_time"]
 

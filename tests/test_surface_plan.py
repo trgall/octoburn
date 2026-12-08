@@ -11,6 +11,7 @@ from lhp_pkg import rotary_gcode as rg
 from lhp_pkg import surface as sf
 from lhp_pkg import surface_plan as sp
 from lhp_pkg import surface_sim as ss
+from lhp_pkg import surface_sources as srcs
 
 FOCUS = 40.0                                # machine Z of focus on the bed
 RECT = (0.0, 0.0, 100.0, 60.0)
@@ -97,10 +98,10 @@ def burns_once(moves, plan, refused=()):
 
 
 SURFACES = {
-    "plane": lambda: sf.plane(RECT, 10.0),
-    "plane across": lambda: sf.plane(RECT, 12.0, direction_deg=70.0),
-    "cylinder": lambda: sf.cylinder(RECT, 40.0, axis="y", half_width=30.0),
-    "dome": lambda: sf.dome((0, -20, 100, 80), 10.0, 60.0),
+    "plane": lambda: srcs.plane(RECT, 10.0),
+    "plane across": lambda: srcs.plane(RECT, 12.0, direction_deg=70.0),
+    "cylinder": lambda: srcs.cylinder(RECT, 40.0, axis="y", half_width=30.0),
+    "dome": lambda: srcs.dome((0, -20, 100, 80), 10.0, 60.0),
 }
 MIXED = (raster(30, 70, 20, 12) + ["G0 X35Y40", "G1 X65Y45S90F1500", "G1 X60Y25", "G1 X35Y40"]
          + dotted(32, 48, [1, 2, 3, 1, 1, 4, 2, 2, 5, 1] * 6))
@@ -138,7 +139,7 @@ def test_with_the_dead_band_the_error_is_at_most_the_band_more():
 
 
 def test_map_noise_below_the_dead_band_does_not_move_z():
-    noisy = sf.noisy(sf.plane(RECT, 0.0, low=2.0), 0.01, seed=7)
+    noisy = srcs.noisy(srcs.plane(RECT, 0.0, low=2.0), 0.01, seed=7)
     lines = raster(30, 70, 20, 6)
     still = ss.simulate(sp.plan_follow(job(*lines), setup(noisy)))
     assert still["z"]["burning_mm"] == 0.0 and still["z"]["reversals"] <= 1
@@ -148,14 +149,14 @@ def test_map_noise_below_the_dead_band_does_not_move_z():
 
 
 def test_a_real_slope_is_followed_without_a_lag_whatever_the_dead_band():
-    plan = sp.plan_follow(job("G0 X20Y30", "G1 X80S128F1500"), setup(sf.plane(RECT, 10.0)))
+    plan = sp.plan_follow(job("G0 X20Y30", "G1 X80S128F1500"), setup(srcs.plane(RECT, 10.0)))
     for seg in path(plan):
         if seg["kind"] == "burn":
             assert abs(seg["meta"]["err1"]) < 1e-9
 
 
 def test_the_feed_is_written_for_the_3d_length_so_the_beam_keeps_lightburns_speed():
-    plan = sp.plan_follow(job("G0 X20Y30", "G1 X80S128F1500", "G0 X50Y10", "G1 Y50S128F1500"), setup(sf.plane(RECT, 20.0)))
+    plan = sp.plan_follow(job("G0 X20Y30", "G1 X80S128F1500", "G0 X50Y10", "G1 Y50S128F1500"), setup(srcs.plane(RECT, 20.0)))
     along = [s for s in path(plan) if s["kind"] == "burn" and s["meta"]["n"] == 4]
     across = [s for s in path(plan) if s["kind"] == "burn" and s["meta"]["n"] == 6]
     assert along and across
@@ -167,7 +168,7 @@ def test_the_feed_is_written_for_the_3d_length_so_the_beam_keeps_lightburns_spee
 
 
 def test_where_z_cannot_keep_up_the_feed_and_the_power_drop_together_and_nowhere_else():
-    field = sf.plane(RECT, 30.0)
+    field = srcs.plane(RECT, 30.0)
     tan30 = math.tan(math.radians(30))
     plan = sp.plan_follow(job("G0 X20Y30", "G1 X80S200F6000",        # along the slope: Z would need 57.7 mm/s
                               "G0 X50Y10", "G1 Y50S200F6000",        # across it: no Z at all
@@ -191,7 +192,7 @@ def test_where_z_cannot_keep_up_the_feed_and_the_power_drop_together_and_nowhere
 
 def test_on_a_tight_curve_the_speed_is_held_to_what_z_can_accelerate_with_the_power_scaled():
     """v <= sqrt(a_z R): 44.7 mm/s on a 20 mm radius, so 3000 mm/min (50 mm/s) is slowed to 89 %."""
-    field = sf.cylinder(RECT, 20.0, axis="y", half_width=12.0, cell=0.25)
+    field = srcs.cylinder(RECT, 20.0, axis="y", half_width=12.0, cell=0.25)
     plan = sp.plan_follow(job("G0 X40Y30", "G1 X60S200F3000", "G0 X40Y20", "G1 X60S200F1500"), setup(field), dead_band=0.0)
     crest = [s for s in path(plan) if s["kind"] == "burn" and s["meta"]["speed"] == 3000 and 47 <= s["b"][0] <= 53]
     assert crest
@@ -213,7 +214,7 @@ def test_on_a_tight_curve_the_speed_is_held_to_what_z_can_accelerate_with_the_po
 
 
 def test_no_move_of_z_alone_is_written_smaller_than_the_firmware_makes():
-    head = sp.Follower(setup(sf.plane(RECT, 0.0)))        # A350: 400 steps/mm, 6 steps at least
+    head = sp.Follower(setup(srcs.plane(RECT, 0.0)))        # A350: 400 steps/mm, 6 steps at least
     head.out, head.zf = [], 10.0
     head._z_step(10.004, 1200)                            # a lift too small to make: made 6 steps
     assert head.zf == pytest.approx(10.0 + 6.01 / 400) and head.out[-1].z == pytest.approx(FOCUS + head.zf)
@@ -224,7 +225,7 @@ def test_no_move_of_z_alone_is_written_smaller_than_the_firmware_makes():
 
 
 def test_a_cliff_is_not_followed_at_a_crawl_but_refused_and_a_faint_burn_is_never_rounded_away():
-    field = sf.step_up(RECT, 3.0, at=50.0)                # a 3 mm cliff: one cell wide in the map
+    field = srcs.step_up(RECT, 3.0, at=50.0)                # a 3 mm cliff: one cell wide in the map
     across = job("G0 X40Y30", "G1 X60S128F3000")
     with pytest.raises(sf.SurfaceError, match=r"X\d+\.\d+ Y30\.00 \(line 4\) crosses ground too steep or too sharply bent "
                                               r"to follow at 3000 mm/min: Z could only keep up at \d+ %"):
@@ -235,9 +236,9 @@ def test_a_cliff_is_not_followed_at_a_crawl_but_refused_and_a_faint_burn_is_neve
     assert all(s.meta["k"] >= 0.1 and s.s >= 1 for s in kept.burns())
     slow = sp.plan_follow(job("G0 X40Y30", "G1 X60S128F60"), setup(field))        # at 1 mm/s Z keeps up
     assert not slow.refused
-    faint = sp.plan_follow(job("G0 X20Y30", "G1 X80S2F6000"), setup(sf.plane(RECT, 30.0)))
+    faint = sp.plan_follow(job("G0 X20Y30", "G1 X80S2F6000"), setup(srcs.plane(RECT, 30.0)))
     assert [s.s for s in faint.burns()] == [1] * 24       # S2 slowed to 69 %: S1, not off
-    assert sp.plan_bands(job("G0 X20Y30", "G1 X30S0.4F600"), setup(sf.plane(RECT, 5.0))).burns()[0].s == 1
+    assert sp.plan_bands(job("G0 X20Y30", "G1 X30S0.4F600"), setup(srcs.plane(RECT, 5.0))).burns()[0].s == 1
 
 
 def test_a_gentle_dome_at_raster_speed_is_not_slowed():
@@ -249,14 +250,14 @@ def test_knots_are_between_one_and_two_and_a_half_millimetres_apart_by_chord_err
     def pieces(field, speed, **kw):
         plan = sp.plan_follow(job("G0 X25Y30", "G1 X75S128F%d" % speed), setup(field), **kw)
         return [s["b"][0] - s["a"][0] for s in path(plan) if s["kind"] == "burn"]
-    flat = pieces(sf.plane(RECT, 10.0), 1500)
+    flat = pieces(srcs.plane(RECT, 10.0), 1500)
     assert flat == pytest.approx([2.5] * 20)              # a plane needs no more than the longest
-    curved = pieces(sf.cylinder(RECT, 40.0, half_width=30.0), 1500)
+    curved = pieces(srcs.cylinder(RECT, 40.0, half_width=30.0), 1500)
     assert max(curved) <= 2.5 + 1e-9 and min(curved[:-1]) >= 1.0 - 1e-9
     assert 1.9 <= sorted(curved)[len(curved) // 2] <= 2.5     # s * s / (8 R) = 0.02 at 2.5 mm on R 40
     def crest(speed):
         plan = sp.plan_follow(job("G0 X42Y30", "G1 X58S128F%d" % speed),
-                              setup(sf.cylinder(RECT, 12.0, half_width=10.0, cell=0.25)), dead_band=0.0, min_factor=0.0)
+                              setup(srcs.cylinder(RECT, 12.0, half_width=10.0, cell=0.25)), dead_band=0.0, min_factor=0.0)
         return [s["b"][0] - s["a"][0] for s in path(plan) if s["kind"] == "burn"]
     tight = crest(1500)
     assert min(tight[:-1]) >= 1.0 - 1e-9 and max(tight) < 1.6           # 1.39 mm keeps 0.02 on R 12
@@ -264,7 +265,7 @@ def test_knots_are_between_one_and_two_and_a_half_millimetres_apart_by_chord_err
 
 
 def test_every_dot_of_a_dithered_run_lies_on_the_line_between_two_knots():
-    field = sf.cylinder(RECT, 40.0, axis="y", half_width=30.0)
+    field = srcs.cylinder(RECT, 40.0, axis="y", half_width=30.0)
     pattern = [1, 1, 2, 1, 3, 2, 1, 1, 1, 4] * 20         # 340 dots of 0.1 mm, on and off
     moves = job(*dotted(33, 30, pattern))
     plan = sp.plan_follow(moves, setup(field), dead_band=0.0)
@@ -281,7 +282,7 @@ def test_every_dot_of_a_dithered_run_lies_on_the_line_between_two_knots():
 
 
 def test_beam_off_overscan_follows_the_surface_so_the_burn_starts_in_focus():
-    field = sf.plane(RECT, 10.0)
+    field = srcs.plane(RECT, 10.0)
     plan = sp.plan_follow(job(*raster(30, 70, 20, 2)), setup(field))
     feeds = [s for s in path(plan) if s["kind"] == "feed"]
     assert len(feeds) >= 5
@@ -293,7 +294,7 @@ def test_beam_off_overscan_follows_the_surface_so_the_burn_starts_in_focus():
 
 
 def test_the_first_move_goes_up_before_it_goes_across_and_down():
-    field = sf.plane(RECT, 10.0)
+    field = srcs.plane(RECT, 10.0)
     plan = sp.plan_follow(job("G0 X30Y30", "G1 X50S128F1500"), setup(field, start_z=None))
     lines = plan.lines()
     assert lines[:5] == rg.FlatEmitter(40.0).preamble()
@@ -311,7 +312,7 @@ def test_the_first_move_goes_up_before_it_goes_across_and_down():
 def test_a_travel_goes_straight_over_clear_ground_and_hops_over_a_ridge():
     def ridge(x, y):
         return np.where((x >= 45) & (x <= 55), 6.0, 0.0)
-    field = sf.from_function(ridge, RECT).with_ceiling(6.0)
+    field = srcs.from_function(ridge, RECT).with_ceiling(6.0)
     pad = sf.ModuleProfile([(-4, -4, 4, 4, 2.0)])
     plan = sp.plan_follow(job("G0 X10Y30", "G1 X20S128F1500", "G0 X30Y40", "G1 X35S128F1500",      # straight
                               "G0 X80Y30", "G1 X90S128F1500"), setup(field, profile=pad))           # over the ridge
@@ -333,7 +334,7 @@ def test_a_travel_goes_straight_over_clear_ground_and_hops_over_a_ridge():
 def two_patches(ceiling):
     def fn(x, y):
         return np.where((x <= 40) | (x >= 60), 1.0, np.nan)
-    field = sf.from_function(fn, RECT)
+    field = srcs.from_function(fn, RECT)
     return field if ceiling is None else field.with_ceiling(ceiling)
 
 
@@ -381,7 +382,7 @@ def test_a_burn_over_unmeasured_ground_is_refused_with_the_place_named():
 
 
 def test_a_burn_too_close_under_a_wall_is_refused_with_the_place_named():
-    field = sf.step_up(RECT, 6.0, at=50.0).with_ceiling(6.0)
+    field = srcs.step_up(RECT, 6.0, at=50.0).with_ceiling(6.0)
     pad = sf.ModuleProfile([(-8, -8, 8, 8, 2.0)])
     ok = sp.plan_follow(job("G0 X10Y30", "G1 X38S128F1500"), setup(field, profile=pad))
     assert not ok.refused
@@ -390,18 +391,18 @@ def test_a_burn_too_close_under_a_wall_is_refused_with_the_place_named():
     with pytest.raises(sf.SurfaceError, match="unmeasured ground counts as tall as its ceiling"):
         sp.plan_follow(job("G0 X10Y30", "G1 X38S128F1500"),          # 2 mm from the edge of a map with a 9 mm ceiling
                        sp.Setup(two_patches(9.0), FOCUS, profile=pad, start_z=60.0))
-    plate = sp.Setup(sf.plane(RECT, 10.0), FOCUS, start_z=80.0)       # the default plate, and no ceiling given
+    plate = sp.Setup(srcs.plane(RECT, 10.0), FOCUS, start_z=80.0)       # the default plate, and no ceiling given
     with pytest.raises(sf.SurfaceError, match="over ground nobody measured"):
         sp.plan_follow(job("G0 X40Y30", "G1 X60S128F1500"), plate)
 
 
 def test_a_move_outside_the_work_area_is_refused():
     with pytest.raises(rg.TranslateError, match="outside the work area"):
-        sp.plan_follow(job("G0 X30Y30", "G1 X90S128F1500"), setup(sf.plane(RECT, 5.0), bounds=(0, 0, 80, 60)))
+        sp.plan_follow(job("G0 X30Y30", "G1 X90S128F1500"), setup(srcs.plane(RECT, 5.0), bounds=(0, 0, 80, 60)))
 
 
 def test_dynamic_power_only_changes_the_line_that_switches_the_beam_on():
-    field = sf.plane(RECT, 10.0)
+    field = srcs.plane(RECT, 10.0)
     plain = sp.plan_follow(job(*raster(30, 60, 20, 3)), setup(field)).lines()
     dynamic = sp.plan_follow(job(*raster(30, 60, 20, 3)), setup(field, dynamic_power=True)).lines()
     differ = [(a, b) for a, b in zip(plain, dynamic) if a != b]
@@ -410,7 +411,7 @@ def test_dynamic_power_only_changes_the_line_that_switches_the_beam_on():
 
 
 def test_the_follower_is_an_emitter_the_bridge_can_feed_one_move_at_a_time():
-    field = sf.cylinder(RECT, 40.0, half_width=30.0)
+    field = srcs.cylinder(RECT, 40.0, half_width=30.0)
     moves = job(*MIXED)
     whole = sp.plan_follow(moves, setup(field, offset=(5.6, 5.7))).lines()
     em = sp.Follower(setup(field, offset=(5.6, 5.7)))
@@ -433,7 +434,7 @@ def test_the_follower_is_an_emitter_the_bridge_can_feed_one_move_at_a_time():
 
 
 def test_a_dry_run_checks_and_times_every_burn_but_keeps_the_beam_off():
-    field = sf.plane(RECT, 30.0)
+    field = srcs.plane(RECT, 30.0)
     moves = job("G0 X20Y30", "G1 X80S200F6000")
     wet = sp.Follower(setup(field))
     dry = sp.Follower(setup(field))
@@ -465,7 +466,7 @@ def test_a_vector_path_keeps_z_continuous_round_its_corners():
 
 
 def test_the_flat_baseline_keeps_one_height_and_refuses_nothing():
-    field = sf.plane(RECT, 10.0)
+    field = srcs.plane(RECT, 10.0)
     moves = job(*raster(30, 70, 20, 4))
     plan = sp.plan_flat(moves, setup(field))
     mid = 50 * math.tan(math.radians(10))
@@ -479,12 +480,12 @@ def test_the_flat_baseline_keeps_one_height_and_refuses_nothing():
 
 
 def test_strategies_are_planned_by_name():
-    moves, s = job(*raster(30, 60, 20, 2)), setup(sf.plane(RECT, 5.0))
+    moves, s = job(*raster(30, 60, 20, 2)), setup(srcs.plane(RECT, 5.0))
     assert [sp.plan(moves, s, name).strategy for name in sp.STRATEGIES] == ["flat", "follow", "bands"]
     with pytest.raises(sf.SurfaceError, match="unknown strategy"):
         sp.plan(moves, s, "spiral")
     with pytest.raises(sf.SurfaceError, match="focus height"):
-        sp.Setup(sf.plane(RECT, 5.0), None)
+        sp.Setup(srcs.plane(RECT, 5.0), None)
 
 
 # -- bands --------------------------------------------------------------------------------------
@@ -537,14 +538,14 @@ def random_job(rng, box=(25.0, 15.0, 75.0, 45.0)):
 def random_surface(rng):
     kind = rng.choice(["plane", "cylinder", "dome", "noisy plane", "step"])
     if kind == "plane":
-        return sf.plane(RECT, rng.uniform(0, 25), direction_deg=rng.uniform(0, 360))
+        return srcs.plane(RECT, rng.uniform(0, 25), direction_deg=rng.uniform(0, 360))
     if kind == "cylinder":
-        return sf.cylinder(RECT, rng.uniform(35, 120), axis=rng.choice("xy"), half_width=30.0)
+        return srcs.cylinder(RECT, rng.uniform(35, 120), axis=rng.choice("xy"), half_width=30.0)
     if kind == "dome":
-        return sf.dome((0, -20, 100, 80), rng.uniform(2, 12), 60.0)
+        return srcs.dome((0, -20, 100, 80), rng.uniform(2, 12), 60.0)
     if kind == "step":
-        return sf.step_up(RECT, rng.uniform(0.2, 1.5), at=rng.uniform(35, 65), axis=rng.choice("xy"))
-    return sf.noisy(sf.plane(RECT, rng.uniform(0, 8), direction_deg=rng.uniform(0, 360)), 0.03, seed=rng.randint(0, 99))
+        return srcs.step_up(RECT, rng.uniform(0.2, 1.5), at=rng.uniform(35, 65), axis=rng.choice("xy"))
+    return srcs.noisy(srcs.plane(RECT, rng.uniform(0, 8), direction_deg=rng.uniform(0, 360)), 0.03, seed=rng.randint(0, 99))
 
 
 @pytest.mark.parametrize("seed", range(12))
@@ -578,9 +579,9 @@ def test_no_band_piece_is_shorter_than_the_minimum_unless_its_whole_stroke_is(se
 
 
 @pytest.mark.parametrize("name, field", [
-    ("plane 4 degrees", lambda: sf.plane(RECT, 4.0)),
-    ("plane 3 degrees, askew", lambda: sf.plane(RECT, 3.0, direction_deg=40.0)),
-    ("cylinder radius 300", lambda: sf.cylinder(RECT, 300.0, axis="y", half_width=28.0)),
+    ("plane 4 degrees", lambda: srcs.plane(RECT, 4.0)),
+    ("plane 3 degrees, askew", lambda: srcs.plane(RECT, 3.0, direction_deg=40.0)),
+    ("cylinder radius 300", lambda: srcs.cylinder(RECT, 300.0, axis="y", half_width=28.0)),
 ])
 @pytest.mark.parametrize("thickness", [0.3, 0.5])
 def test_inside_a_band_the_focus_error_is_at_most_half_its_thickness_and_the_hysteresis(name, field, thickness):
@@ -602,7 +603,7 @@ def test_inside_a_band_the_focus_error_is_at_most_half_its_thickness_and_the_hys
 def test_a_piece_joined_from_short_ones_is_burned_at_the_middle_of_its_own_heights():
     """On a slope where a band is narrower than the shortest piece the bound cannot hold: the
     joined piece's error is half the height it covers, and nothing is dropped to hide it."""
-    field = sf.plane(RECT, 30.0)                          # a 0.3 mm band is 0.52 mm wide
+    field = srcs.plane(RECT, 30.0)                          # a 0.3 mm band is 0.52 mm wide
     moves = job("G0 X30Y30", "G1 X70S128F1500")
     plan = sp.plan_bands(moves, setup(field), thickness=0.3)
     assert burns_once(moves, plan) == 1
@@ -617,7 +618,7 @@ def test_a_piece_joined_from_short_ones_is_burned_at_the_middle_of_its_own_heigh
 
 def test_hysteresis_keeps_a_noisy_band_edge_from_shredding_a_line():
     # a line that runs along a band edge (height 0.6 = 2 x 0.3) on ground with +-0.03 of noise
-    field = sf.noisy(sf.plane(RECT, 0.0, low=0.6), 0.015, seed=2)
+    field = srcs.noisy(srcs.plane(RECT, 0.0, low=0.6), 0.015, seed=2)
     moves = job("G0 X20Y30", "G1 X80S128F1500")
     stroke = sp._strokes(moves, 5.0)[0]
     raw = sp._cut(stroke, field, 0.3, 0.0, 0.0, 0.0)
@@ -629,7 +630,7 @@ def test_hysteresis_keeps_a_noisy_band_edge_from_shredding_a_line():
 
 
 def test_bands_are_burned_highest_first_unless_asked_otherwise():
-    field = sf.plane(RECT, 5.0)
+    field = srcs.plane(RECT, 5.0)
     moves = job(*raster(30, 70, 20, 8))
     down = sp.plan_bands(moves, setup(field), thickness=0.5)
     bands = [s.meta["band"] for s in down.burns()]
@@ -646,7 +647,7 @@ def test_bands_are_burned_highest_first_unless_asked_otherwise():
 
 
 def test_a_two_way_scan_stays_two_way_inside_a_band_region():
-    field = sf.plane(RECT, 5.0)
+    field = srcs.plane(RECT, 5.0)
     plan = sp.plan_bands(job(*raster(30, 70, 20, 8)), setup(field), thickness=0.5)
     by_band = collections.defaultdict(list)
     for piece in band_pieces(plan):
@@ -661,7 +662,7 @@ def test_a_two_way_scan_stays_two_way_inside_a_band_region():
 
 
 def test_every_band_piece_has_a_beam_off_run_in_and_run_out_long_enough_to_reach_speed():
-    field = sf.plane(RECT, 5.0)
+    field = srcs.plane(RECT, 5.0)
     plan = sp.plan_bands(job(*raster(30, 70, 20, 4, speed=3000)), setup(field), thickness=0.5)
     p = path(plan)
     need = 50.0 ** 2 / (2 * 1000.0)                        # 1.25 mm from rest to 50 mm/s
@@ -692,7 +693,7 @@ WALL = sf.ModuleProfile([(-4, -4, 4, 4, 2.0)], name="pad 8 mm, 2 mm gap")
 
 def wall_job():
     """Low ground beside a 6 mm block, a burn on each: the collision case for bands."""
-    field = sf.step_up(RECT, 6.0, at=50.0).with_ceiling(6.0)
+    field = srcs.step_up(RECT, 6.0, at=50.0).with_ceiling(6.0)
     moves = job("G0 X20Y30", "G1 X40S128F1500", "G0 X60Y30", "G1 X80S128F1500", "G0 X25Y34", "G1 X40S128F1500")
     return field, moves
 
@@ -724,7 +725,7 @@ def test_without_that_rule_the_same_job_puts_the_module_into_the_block():
 
 
 def test_a_band_run_in_beside_a_wall_is_lifted_or_cut_short_never_driven_into_it():
-    field = sf.step_up(RECT, 6.0, at=50.0).with_ceiling(6.0)
+    field = srcs.step_up(RECT, 6.0, at=50.0).with_ceiling(6.0)
     # a burn on the low ground that ends 5 mm from the wall, at a speed whose run-out is 6.25 mm long
     moves = job("G0 X20Y30", "G1 X45S128F6000", "G0 X20Y32", "G1 X30S128F6000")
     plan = sp.plan_bands(moves, setup(field, profile=sf.ModuleProfile([(-1, -1, 1, 1, 2.0)])), thickness=0.5)
@@ -760,7 +761,7 @@ def test_bands_cross_unmeasured_ground_above_its_ceiling_and_refuse_to_burn_on_i
 
 
 def test_a_dotted_line_is_cut_between_bands_with_its_gaps_and_dots_kept_whole_where_it_can():
-    field = sf.plane(RECT, 6.0)
+    field = srcs.plane(RECT, 6.0)
     moves = job(*dotted(30, 30, [3, 2, 1, 1, 5, 3] * 25))
     plan = sp.plan_bands(moves, setup(field), thickness=0.3)
     assert burns_once(moves, plan) == 75
@@ -776,27 +777,27 @@ def test_a_dotted_line_is_cut_between_bands_with_its_gaps_and_dots_kept_whole_wh
 def rough_surface(rng):
     kind = rng.choice(["plane", "cylinder", "dome", "step", "ridge", "noisy", "hole", "bumps"])
     if kind == "plane":
-        f = sf.plane(RECT, rng.uniform(0, 35), direction_deg=rng.uniform(0, 360))
+        f = srcs.plane(RECT, rng.uniform(0, 35), direction_deg=rng.uniform(0, 360))
     elif kind == "cylinder":
         r = rng.uniform(15, 120)
-        f = sf.cylinder(RECT, r, axis=rng.choice("xy"), half_width=min(rng.uniform(8, 30), 0.95 * r))
+        f = srcs.cylinder(RECT, r, axis=rng.choice("xy"), half_width=min(rng.uniform(8, 30), 0.95 * r))
     elif kind == "dome":
-        f = sf.dome((0, -20, 100, 80), rng.uniform(2, 25), rng.uniform(25, 60))
+        f = srcs.dome((0, -20, 100, 80), rng.uniform(2, 25), rng.uniform(25, 60))
     elif kind == "step":
-        f = sf.step_up(RECT, rng.uniform(0.2, 8), at=rng.uniform(30, 70), axis=rng.choice("xy"))
+        f = srcs.step_up(RECT, rng.uniform(0.2, 8), at=rng.uniform(30, 70), axis=rng.choice("xy"))
     elif kind == "ridge":
         a, w, h = rng.uniform(30, 60), rng.uniform(2, 15), rng.uniform(1, 9)
-        f = sf.from_function(lambda x, y: np.where((x >= a) & (x <= a + w), h, 0.0), RECT)
+        f = srcs.from_function(lambda x, y: np.where((x >= a) & (x <= a + w), h, 0.0), RECT)
     elif kind == "noisy":
-        f = sf.noisy(sf.plane(RECT, rng.uniform(0, 12), direction_deg=rng.uniform(0, 360)), rng.uniform(0.01, 0.15),
+        f = srcs.noisy(srcs.plane(RECT, rng.uniform(0, 12), direction_deg=rng.uniform(0, 360)), rng.uniform(0.01, 0.15),
                      seed=rng.randint(0, 99))
     elif kind == "hole":
         cx, cy, r = rng.uniform(30, 70), rng.uniform(15, 45), rng.uniform(3, 12)
         tilt = math.tan(math.radians(rng.uniform(0, 15)))
-        f = sf.from_function(lambda x, y: np.where((x - cx) ** 2 + (y - cy) ** 2 < r * r, np.nan, tilt * x), RECT)
+        f = srcs.from_function(lambda x, y: np.where((x - cx) ** 2 + (y - cy) ** 2 < r * r, np.nan, tilt * x), RECT)
     else:
         k1, k2, amp = rng.uniform(0.1, 0.5), rng.uniform(0.1, 0.5), rng.uniform(0.3, 3)
-        f = sf.from_function(lambda x, y: amp * (2 + np.sin(k1 * x) + np.cos(k2 * y)), RECT)
+        f = srcs.from_function(lambda x, y: amp * (2 + np.sin(k1 * x) + np.cos(k2 * y)), RECT)
     ceiling = rng.choice(["max", "max", None, 0.0, 3.0])
     return f if ceiling is None else f.with_ceiling(ceiling)
 

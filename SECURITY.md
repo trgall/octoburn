@@ -30,7 +30,7 @@ Everything else the plugin serves needs a login or an API key:
   to people you would hand the machine to.
 - The API (`/api/plugin/laserheightprobe`): reading the status and the commands that only read
   or stop (`abort`, `purifier_stop`, `table`, `grid`, `probe_status`, `markers_last`,
-  `rotary_template`, `closeup_lightburn`) need VIEW; every command that moves the head, changes
+  `rotary_template`, `mesh_compare`) need VIEW; every command that moves the head, changes
   a setting or a stored result, or arms the laser needs PROBE.
 - Every number a command takes is checked before anything moves; a value that is not a finite
   number, or is outside its range, is refused.

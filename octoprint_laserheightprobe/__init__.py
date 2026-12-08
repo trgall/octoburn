@@ -1,21 +1,28 @@
 # coding=utf-8
-"""Laser height probe for the Snapmaker 2.0: measure a delicate object with a BLTouch-style
-probe in the laser's Quick Swap bay, and turn the heights into laser focus Z and LightBurn
-Z offsets.
+"""OctoBurn, the OctoPrint plugin for the Snapmaker 2.0's lasers (its internal name is still
+laserheightprobe, from the touch probe it began with).
 
-The main way in is Probe here, a compact panel moved into OctoPrint's Control tab: the user
-jogs the head over a spot with the normal controls and presses one button for the final
-lower. The automatic multi-point job lives on the plugin's own tab.
+This module is the plugin class: the settings, the two permissions, the API commands and routes
+behind the tab and the Control tab's Probe here panel, the status, and OctoPrint's G-code hooks.
+It is the only file that imports OctoPrint. Every other module in the package is plain Python,
+so the tests run whole jobs against a simulated printer and probe.
 
-This is the only file that imports OctoPrint. Every other module in the package is plain
-Python, so the tests run whole jobs against a simulated printer and probe.
+What it sends to the printer, or lets through to it, apart from reading the printer's state:
 
-The laser module stays plugged in while the probe sits in its bay, so the firmware stays in
-laser mode. Nothing here may send a laser, fan or heater command; routine.py lists the only
-G-code the plugin sends, and a test checks it.
-
-One exception, for 3D printing: with the print head fitted, a print that is paused for a filament
-change (filament.py) has its nozzle target lowered and put back, never above what the job had set.
+- Head moves and a home (G28): the probe's jobs (routine.py, probe.py), the red dot, the head
+  camera's photos and close-ups, the marker search, the camera calibrations and the rotary
+  measurement.
+- The laser. LightBurn's jobs come in through the bridge (grbl_bridge.py) and burn only while
+  the laser is armed from OctoBurn's page, which is refused with the door open or the module
+  not seated. The pointer is the 10W's own beam capped at pointer_s_max (M3 S) or the 2W IR's
+  crosshair, and the red dot is switched with M2002 L. A focus ladder fires the laser too, but
+  it is a file handed to the user: nothing here sends it.
+- The air purifier's fan (M1011 F, air.py), following a laser job or for its test.
+- The bed mesh (M420, M421, G1029): the laser's height map (meshload.py), and for 3D printing
+  a stored mesh put back (bedmesh.py).
+- Heaters: with a laser fitted a line that heats is refused and the print cancelled
+  (gcode_queuing). With the print head fitted, a print that is paused for a filament
+  change (filament.py) has its nozzle target lowered and put back, never above what the job had set.
 """
 from __future__ import absolute_import
 
@@ -39,7 +46,7 @@ from octoprint.events import Events
 
 from . import checks, linkguard
 from . import calibration, gcode, grbl_bridge, headcam, heightmap, meshload, results, settings as config_module
-from . import bedcam, camera_model, closeup_plan, lightburn_camera, statefile
+from . import bedcam, camera_model, closeup_plan, statefile
 from . import bedmesh
 from . import bedplane
 from . import air as air_mod, purifier as purifier_mod, redot
@@ -95,7 +102,6 @@ BEDCAM_POSE_FILE = "bedcam_pose.json"        # "10W head cam" reads that) and wh
 BEDCAM_CALIB_PHOTO_FILE = "bedcam_calib.jpg"  # the photo the last crosses calibration used
 BEDCAM_SETTLE_S = 1.0                        # after the park move, before the snapshot (the stream lags)
 BEDCAM_Y_TOLERANCE = 0.05                    # mm: the bed must be where the calibration was made
-CLOSEUP_NAME = "10W close-up"
 PREVIEW_WIDTH = 1200                   # the tab's copy of the close-up image
 HEADCAM_STREAMS_MAX = 8                # camera streams open at once (they need no login): more are refused
 AIR_TAG = "laserheightprobe-air"        # purifier lines: kept out of the bridge's count
@@ -419,14 +425,19 @@ class LaserHeightProbePlugin(
     def get_additional_permissions(self):
         """Two permissions, split by what the action can do to the machine.
 
-        Reading results is harmless. Probing moves the head down onto the object, so it is
-        kept to administrators by default.
+        VIEW reads (the status, the results, the photos, the files the plugin hands out) and
+        may stop what is running. PROBE is everything that moves the head, changes a setting or
+        a stored result, or arms the laser, so it is kept to administrators by default. Which
+        command and which route needs which: COMMAND_PERMISSIONS and ROUTE_PERMISSIONS.
         """
         return [
             {
                 "key": "VIEW",
                 "name": "View OctoBurn",
-                "description": gettext("Allows reading the progress, the probe state and the results."),
+                "description": gettext(
+                    "Allows reading the status, the results and the photos, downloading the files "
+                    "OctoBurn makes, and stopping what is running."
+                ),
                 "default_groups": [USER_GROUP, ADMIN_GROUP],
                 "roles": ["view"],
             },
@@ -434,8 +445,9 @@ class LaserHeightProbePlugin(
                 "key": "PROBE",
                 "name": "Run OctoBurn (probe, camera, laser)",
                 "description": gettext(
-                    "Allows moving the head, deploying the probe, measuring points and "
-                    "saving the laser focus calibration."
+                    "Allows everything that moves the head or changes something: probing, photos "
+                    "and calibrations, the bed mesh, OctoBurn's settings and stored results, and "
+                    "arming the laser for LightBurn."
                 ),
                 "default_groups": [ADMIN_GROUP],
                 "roles": ["probe"],
@@ -453,12 +465,8 @@ class LaserHeightProbePlugin(
         "closeup": "PROBE",
         "closeup_clear": "PROBE",
         "burns_clear": "PROBE",
-        "closeup_recompose": "PROBE",
-        "closeup_selftest": "PROBE",
-        "closeup_lightburn": "VIEW",
         "closeup_calib_capture": "PROBE",
         "closeup_calib_solve": "PROBE",
-        "closeup_calib_mark": "PROBE",
         "closeup_calib_tie": "PROBE",
         "closeup_calib_accept": "PROBE",
         "closeup_calib_discard": "PROBE",
@@ -473,7 +481,6 @@ class LaserHeightProbePlugin(
         "rotary_translate": "PROBE",
         "rotary_turn": "PROBE",
         "bridge_mode": "PROBE",
-        "rotary_stale": "PROBE",
         "bridge_laser": "PROBE",
         "bridge_pointer": "PROBE",
         "pointer": "PROBE",
@@ -535,7 +542,6 @@ class LaserHeightProbePlugin(
         "mesh_read": "PROBE",
         "mesh_save": "PROBE",
         "mesh_import": "PROBE",
-        "mesh_list": "VIEW",
         "mesh_compare": "VIEW",
         "mesh_delete": "PROBE",
         "mesh_restore": "PROBE",
@@ -1153,7 +1159,7 @@ class LaserHeightProbePlugin(
         raise ValueError("%s is refused: it goes down to Z%.0f, where the laser module's lowest point would be %.1f mm "
                          "above %s. That is %.1f mm %s an object %g mm tall (Tallest object), and the least allowed "
                          "is %g mm (Hood clearance). If nothing taller than %d mm is on the bed, set Tallest object to "
-                         "%d mm or less (Settings, OctoBurn, Head camera and close-ups, Advanced) and try again"
+                         "%d mm or less (Settings, OctoBurn, Head camera and close-ups) and try again"
                          % (what, lowest, above, over, abs(clearance), "above" if clearance >= 0 else "BELOW the top of",
                             tall, least, fits, fits))
 
@@ -4276,36 +4282,6 @@ class LaserHeightProbePlugin(
         self._closeup_tiles = []
         return self._closeup_recompose([])
 
-    def _api_closeup_recompose(self, data):
-        """Make the image again from the last tiles (after a new overview photo, say)."""
-        if not self._closeup_tiles:
-            self._closeup_load_last()
-        return self._closeup_recompose(self._closeup_tiles)
-
-    def _api_closeup_selftest(self, data):
-        """The synthetic end-to-end on the OctoPrint host's numpy and OpenCV, through the camera model."""
-        from . import compositor
-        config = self._checked_loose()
-        dpm = config_module.number("closeup_dpm", (data or {}).get("dpm", config["closeup_dpm"]))
-        model = self._closeup_model() or camera_model.CameraModel(t=(-57.0, 6.0))
-        out = compositor.selftest(model, dpm=dpm)
-        out["versions"] = closeup_versions()
-        return out
-
-    def _api_closeup_lightburn(self, data):
-        """The LightBurn camera entry for the close-up stream (written into LightBurn's prefs on
-        the computer that runs LightBurn, with LightBurn closed)."""
-        config = self._checked_loose()
-        base = str((data or {}).get("base_url") or "").rstrip("/")
-        if not base:
-            try:
-                base = flask.request.host_url.rstrip("/")
-            except Exception:                                # noqa: BLE001
-                raise ValueError("give base_url, the OctoPrint address LightBurn can reach")
-        entry = lightburn_camera.camera_entry(config["closeup_dpm"], base + "/plugin/laserheightprobe/closeup.mjpg",
-                                              CLOSEUP_NAME, time.strftime("%Y-%m-%d_%H-%M"))
-        return dict(camera=entry)
-
     # -- close-up camera calibration -------------------------------------------
 
     # The calibration crosses (burned 2026-11-20, 16 mm arms): where the camera can reach them.
@@ -5892,24 +5868,6 @@ class LaserHeightProbePlugin(
         self._calib_report("board", report)
         return dict(report=report, model=model.to_dict(), summary=(self._calib_candidate() or {}).get("summary"))
 
-    def _api_closeup_calib_mark(self, data):
-        """Move one cross mark by hand (a click on the photo), refined to the cross."""
-        from . import cvio
-        session = self._calib_session(data, "cross")
-        n = _number(data, "photo", 0, 999, whole=True, unit="")
-        marks = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json")) or []
-        mark = [m for m in marks if m["photo"] == n]
-        if not mark:
-            raise ValueError("photo %d of session %s has no cross" % (n, session))
-        model = self._read_candidate() or self._calib_guess()
-        with open(self._calib_path(session, "%03d.jpg" % n), "rb") as handle:
-            img = cvio.decode(handle.read())
-        at = (_number(data, "u", 0.0, 1e5, unit="px"), _number(data, "v", 0.0, 1e5, unit="px"))
-        u, v = cvio.refine_cross(img, at, model.f / (mark[0]["head"][2] + model.e))
-        mark[0].update(px=[u, v], auto=False)
-        self._save_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json"), marks)
-        return dict(photo=n, px=[u, v])
-
     def _api_closeup_calib_tie(self, data):
         """Stage B: tie the candidate camera to the beam with a cross session's marks."""
         from . import calib_solve
@@ -5919,7 +5877,7 @@ class LaserHeightProbePlugin(
             raise ValueError("solve a board session first (no candidate camera model)")
         info = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "poses.json"))
         if (data or {}).get("remark") and info:
-            self._calib_mark_all(session)                    # the automatic marks again (keeps nothing by hand)
+            self._calib_mark_all(session)                    # the automatic marks again
         marks = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json"))
         if not info or not marks:
             raise ValueError("no cross marks in session %r" % session)
@@ -6139,23 +6097,18 @@ class LaserHeightProbePlugin(
             self._logger.exception("could not keep %s", name)
 
     def _rotary_mark_stale(self, reason):
-        if self._rotary:
-            self._api_rotary_stale(dict(reason=reason))
-
-    def _api_rotary_stale(self, data):
-        """The object moved in the chuck (reseated, knocked, fell out): the stored rotary
-        measurement no longer describes it. Mark it stale; rotary mode and translation refuse it
-        until the rotary routine runs again. Drops a rotary bridge mode at once."""
+        """The stored rotary measurement no longer describes the object (the housing moved since
+        it was taken): mark it stale. Rotary mode and translation refuse it until the rotary
+        routine runs again, and a rotary bridge mode is dropped at once. Nothing without a
+        measurement."""
         if not self._rotary:
-            raise ValueError("there is no rotary measurement")
-        reason = str(data.get("reason") or "the object moved in the chuck")
+            return
         self._rotary["complete"] = False
         self._rotary["stale"] = dict(reason=reason, time=time.time())
         self._keep_rotary(self._rotary)
         if self._grbl is not None and getattr(self._grbl.context, "mode", None) == "rotary":
             self._bridge_disarm("the rotary measurement is stale")
         self._log_line("Rotary measurement marked stale: %s. Measure the object again (Rotary tab, \"Measure again\")." % reason)
-        return dict(ok=True)
 
     def _calibration_report(self, raw):
         """Repeatability and the re-touch check over the Probe here results (calibration.report)."""
@@ -6739,6 +6692,7 @@ class LaserHeightProbePlugin(
     # that is where the way back is handed over, so it runs before the job's next line whichever
     # Resume was pressed. The card's Resume checks the sensor and the head's position first.
 
+    # Added to the table here, not where it is first written, so that the feature stays in this block.
     COMMAND_PERMISSIONS = dict(COMMAND_PERMISSIONS, filament_change="PROBE", filament_unload="PROBE",
                                filament_load="PROBE", filament_purge="PROBE", filament_resume="PROBE",
                                filament_learn="PROBE", filament_time_polls="PROBE", filament_read="PROBE",
@@ -7959,11 +7913,6 @@ class LaserHeightProbePlugin(
         reading = self._bed_read()
         self._log_line("Bed mesh read. %s" % reading["line"])
         return dict(ok=True, printing=self._bed_status())
-
-    def _api_mesh_list(self, data):
-        store = self._bed_store()
-        last_used = store.last_used()
-        return dict(stored=bedmesh.listing(store.list(), last_used), last_used=last_used)
 
     def _api_mesh_save(self, data):
         """Read the printer's mesh and keep it under a name, with the temperatures of this moment.

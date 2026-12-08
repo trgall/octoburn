@@ -140,7 +140,7 @@ value does not exist in the code. Status is for this machine.
 | B6 | Thickness sensor: where the dot lands | offset `(dx, dy)` at bed level plus a slope per mm of height (the ray leaves about 30 degrees off vertical, so the landing point moves about 0.58 mm per mm of height [I]) | The reading belongs to a different spot than assumed: matters at edges and on slopes | none (`--dot-offset` in the offline tool) | head + (-3, -1) +-2 mm, found on an 11 mm object [M]; the slope is not measured |
 | B7 | Thickness sensor: failures | none (reject rule) | A bad reading used as a height | none for this sensor | No reading on edges and polished stone; about -75 mm past the bed [M]. Must be rejected, never read as low |
 | B8 | Octoburn's own red-dot gauge | `DotModel` a, b, c, row line, ray | Adds to `h` | `closeup/dot_model.json` (`redot.py`) | Not calibrated here. 0.3 to 0.6 mm [U] |
-| B9 | Stereo height | height grid, zero = the calibration sheet's plane | Adds to `h`; tilt of the reference plane becomes a tilt of every map | `stereo.py` (offline) | 0.15 mm SD on paper; granite 9.89 mm against 9.8 to 10.0, with an unexplained 1.4 mm tilt across the tile [M] |
+| B9 | Stereo height | height grid, zero = the calibration sheet's plane | Adds to `h`; tilt of the reference plane becomes a tilt of every map | `tools/offline/stereo.py` (offline) | 0.15 mm SD on paper; granite 9.89 mm against 9.8 to 10.0, with an unexplained 1.4 mm tilt across the tile [M] |
 | B10 | Material not flat (curl, lifted paper) | none (clamp it, or map it) | Focus and parallax, locally | none | [A] loose paper lifts 0.5 to 1 mm |
 
 ### 4.3 Camera
@@ -438,7 +438,7 @@ Gap = bed focus Z - (drag Z - card thickness). Do it before step 2 with the cons
 force, then enter it once bed focus Z is known. Verified by: the value is between 1 and 10 mm and
 the plugin's "module touches the bed at Z" figure matches the drag Z within 0.2 mm.
 
-**Step 2, focus ladder.** `calibration.focus_ladder()` already generates 13 short lines at
+**Step 2, focus ladder.** `calibration.bed_ladder()` already generates 13 short lines at
 0.25 mm Z steps, highest first. Burn it on paper taped flat near the middle of the bed. New: take
 a close-up of the ladder, measure each line's width and darkness, fit a parabola to width against
 Z, and take the minimum as bed focus Z (minus the paper's thickness). The camera at close-up
@@ -567,12 +567,12 @@ check must simply be habitual. This is an open question.
 | B1 bed focus Z | `flat_bed_z` + `laser_modules` focus offset; `_dot_bed_focus()` | a direct per-module bed focus for probe-less machines; a UI field (`flat_bed_z` has none) |
 | B3 lowest-point gap | `calibration.FOCAL_10W`; `map_focus_gap` (height-map warning only; now one setting, `module_gap`) | a per-module measured value used by `hood_touch_z()` and `_active_obstacles()`; the conservative rule |
 | A2 backlash | `bridge_backlash_x`; `FlatEmitter` (`rotary_gcode.py`, the `bx` logic); `closeup_approach_mm` | default 0; `bridge_backlash_y`; the step 3 generator and solver |
-| C1 to C7, C9, C10 | `camera_model.py`, `closeup/camera_model.json`, `calib_solve.solve_board`, `sheet_calib.py` | `sheet_calib` not wired into the plugin; `z_range` not enforced |
+| C1 to C7, C9, C10 | `camera_model.py`, `closeup/camera_model.json`, `calib_solve.solve_board`, `tools/offline/sheet_calib.py` | `sheet_calib` not wired into the plugin; `z_range` not enforced |
 | C8 `t` | `CameraModel.t`, `o_burn`, `calib_solve.solve_tie` | an explicit "tied" state; fixed-arrival crosses |
 | B2 | `height_map.json`, `heightmap.py`, firmware mesh; `sheet_calib` `gx, gy` (discarded); the plane stage A fits with the head's moves as the ruler (`CameraModel.bed_plane`, PLAN.md) | a sensor-grid source |
-| B5 to B7 | offline only (`fusion.py`, `tools/`) | a provider for the touchscreen sensor with reject and anchor rules; stored landing offset |
+| B5 to B7 | offline only (`tools/offline/fusion.py`, `tools/`) | a provider for the touchscreen sensor with reject and anchor rules; stored landing offset |
 | B8 | `redot.py`, `closeup/dot_model.json` | nothing; not yet calibrated on this machine |
-| B9 | `stereo.py`, `locate.py`, `fusion.py` (offline) | wiring (PLAN M3, M4) |
+| B9 | `stereo.py`, `locate.py`, `fusion.py` (offline: in `tools/offline/`) | wiring (PLAN M3, M4) |
 | D4, D5, D7 | LightBurn | a measured record; nothing in the plugin |
 | P1 to P3 | netcut `register.py` | marker detection in the plugin returning corners in LightBurn mm; scale and residual limits |
 | Provenance, tiers, "check due" | `created`, `residuals`, `z_range` in the camera model only | everywhere else |
@@ -586,7 +586,7 @@ in `PLAN.md` (pure module plus tests, thin API command):
 3. `missing_for()` and the operation table in `settings.py`; the tab lists what is missing. No
    behaviour change beyond clearer refusals.
 4. Camera model "tied" state and `z_range` enforcement.
-5. Backlash pattern: pure G-code generator and solver (model: `calibration.focus_ladder`), plus
+5. Backlash pattern: pure G-code generator and solver (model: `calibration.bed_ladder`), plus
    `bridge_backlash_y`.
 6. Focus ladder read by the camera (pure width-against-Z fit).
 7. ArUco marker detection returning LightBurn mm, and the placement check built on it (also what

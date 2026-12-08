@@ -352,32 +352,3 @@ def find_dots(canvas, geom, dots, window=3.0):
         xs, ys = lb_grid(geom, i0, i1, j0, j1)
         found.append((float((d * xs).sum() / d.sum()), float((d * ys).sum() / d.sum())))
     return found
-
-
-def selftest(model, dpm=15.0, o=(4.0, -2.5)):
-    """Synthetic end-to-end on this machine's numpy and OpenCV: a 2 x 2 close-up and an
-    overview of a dot pattern, through the given camera model. Returns the errors in mm."""
-    import time
-    from . import closeup_plan
-    np = _np()
-    start = time.time()
-    geom = canvas_geometry(dpm)
-    box = (115.0, 125.0, 205.0, 225.0)                   # 2 x 2 tiles at Z50
-    dots = [(x, y) for x in (118.0, 160.0, 202.0) for y in (128.0, 175.0, 222.0)]
-    raster, rgeom = dot_raster((100.0, 110.0, 220.0, 240.0), 40.0, dots)
-    over_head = (232.0, 178.0, 290.0)
-    overview = cvio.decode(cvio.encode(render_photo(raster, rgeom, model, over_head, o, 0.0), 95))
-    base = base_canvas(overview, over_head, model, o, geom)
-    ctx = dict(o=o, limits=((0.0, 0.0), (330.0, 350.0)), current=over_head, hood_touch_z=11.4, d_bed=0.0,
-               overlap=0.25, min_clearance=10.0, max_height=60.0, hood_radius=5.0, max_tiles=25,
-               capture_s=6.0, margin_px=MARGIN_PX, standoff_range=(35.0, 150.0))
-    p = closeup_plan.plan(box, 0.0, 50.0, ctx, model)
-    tiles = []
-    for t in p["tiles"]:
-        head = (t["x"], t["y"], t["z"])
-        tiles.append(dict(head=head, img=cvio.decode(cvio.encode(render_photo(raster, rgeom, model, head, o, 0.0), 95))))
-    canvas, qa = compose(base, tiles, model, o, 0.0, geom)
-    err_close = [np.hypot(a - x, b - y) for (a, b), (x, y) in zip(find_dots(canvas, geom, dots), dots)]
-    err_base = [np.hypot(a - x, b - y) for (a, b), (x, y) in zip(find_dots(base, geom, dots, 4.0), dots)]
-    return dict(tiles=len(tiles), close_max_mm=float(max(err_close)), base_max_mm=float(max(err_base)),
-                seam_mm=qa["seam_mm"], seconds=round(time.time() - start, 2), canvas=(geom["W"], geom["H"]))
