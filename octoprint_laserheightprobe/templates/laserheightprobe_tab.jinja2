@@ -200,6 +200,7 @@
           mm tall fitted (print bed, spoil board, jig)
         </label>
         <button class="btn btn-small btn-primary" data-bind="click: uiPlatformSave, visible: uiPlatformChanged, enable: canProbe() && !running()">Save what is on the bed</button>
+        <p class="muted lhp-small">For something that stays fitted, job after job. It raises the focus and every travel and clearance height, the camera's and the red dot's too. Not for the piece you are burning: that goes in the material box below.</p>
         <p class="lhp-small" data-bind="text: uiPlatformText"></p>
         <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: uiPlatformMessage, visible: uiPlatformMessage"></p>
       </fieldset>
@@ -208,6 +209,7 @@
         On the bed, or on material
         <input type="number" step="0.1" min="0" max="150" class="input-mini" aria-label="Material thickness, mm" data-bind="value: uiFocusHeight, enable: uiFocusMode() === 'bed'"> mm thick
       </label>
+      <p class="muted lhp-small lhp-choice-help">The material is the piece you burn this time. Its thickness raises the focus only: the camera's, the red dot's and the clearance heights stay where what is on the bed puts them.</p>
       <label class="radio lhp-choice">
         <input type="radio" name="lhp_focus" value="here" data-bind="checked: uiFocusMode, enable: probeConfigured">
         From the last Probe here <span class="muted" data-bind="text: probeConfigured() ? '(Control tab panel)' : '(needs the probe board)'"></span>
@@ -830,7 +832,74 @@
         </li>
       </ol>
       <p data-bind="text: offsetMessage, css: {'text-error': offsetWarning}"></p>
-      <p class="muted lhp-small">Confirm the offset on material with a focus ladder (README, "Calibration checks"). The focus test burns, so OctoBurn never starts it for you: open the test file in LightBurn and run it yourself.</p>
+      <p class="muted lhp-small">Confirm the offset on material with a focus ladder: the Focus ladder card below makes the file. The ladder burns, so OctoBurn never starts it for you: you upload the file to OctoPrint and press Print yourself.</p>
+    </details>
+
+    <details class="lhp-card lhp-details laserheightprobe-ladder" id="lhp-go-ladder">
+      <summary><i class="fas fa-grip-lines"></i> Focus ladder <span class="muted" data-bind="text: selectedOffsetText"></span></summary>
+      <p class="muted lhp-small">
+        A test burn that finds the focus on real material: short lines, each burned with the head at a slightly different height. The
+        thinnest line is the best focus. LightBurn's own Focus Test cannot be used through OctoBurn (it moves Z, and Flat mode takes
+        X and Y only), so the ladder is a G-code file that you print from OctoPrint's file list.
+      </p>
+      <p class="text-error lhp-small">
+        <strong>The file fires the laser, and it does not go through OctoBurn's arm:</strong> nothing checks the door, the module or
+        a timer while it prints. OctoBurn only makes the file. It never uploads it, selects it or starts it.
+      </p>
+      <div class="lhp-fields">
+        <label>The material is <input type="number" step="0.05" min="0" max="150" class="input-mini" data-bind="value: ladderThickness, valueUpdate: 'input'"> mm thick</label>
+        <label>Line 1 starts at LightBurn X <input type="number" step="1" class="input-mini" data-bind="value: ladderX"></label>
+        <label>Y <input type="number" step="1" class="input-mini" data-bind="value: ladderY"></label>
+        <label>Power <input type="number" step="1" min="1" max="100" class="input-mini" data-bind="value: ladderPower"> %</label>
+        <label>Speed <input type="number" step="100" min="100" max="6000" class="input-mini" data-bind="value: ladderFeed"> mm/min</label>
+        <label>Ladder <select class="lhp-select-wide" data-bind="options: ladderKinds, optionsText: 'label', optionsValue: 'key', value: ladderKind, valueAllowUnset: true"></select></label>
+        <button class="btn btn-small" data-bind="click: ladderPreview">Show the ladder</button>
+      </div>
+      <p class="muted lhp-small">
+        Line 1 is the highest and the furthest from the front; each next line is lower and nearer the front. The place is in
+        LightBurn's coordinates: draw a box there in LightBurn and Frame it to see where the ladder will land.
+      </p>
+      <p class="lhp-small" data-bind="visible: ladderSummary, text: ladderSummary"></p>
+      <table class="table table-condensed lhp-small lhp-calib-result" data-bind="visible: ladderRows().length">
+        <thead>
+          <tr><th scope="col">Line</th><th scope="col">Burned at</th><th scope="col">Head height</th><th scope="col">LightBurn Y</th><th scope="col">Length</th></tr>
+        </thead>
+        <tbody data-bind="foreach: ladderRows">
+          <tr data-bind="css: {'lhp-ladder-expected': expected}">
+            <th scope="row" data-bind="text: n"></th>
+            <td data-bind="text: offsetText"></td>
+            <td data-bind="text: zText"></td>
+            <td data-bind="text: yText"></td>
+            <td data-bind="text: lengthText"></td>
+          </tr>
+        </tbody>
+      </table>
+      <ol class="laserheightprobe-steps">
+        <li>Tape <strong>brown card</strong> (a parcel box, the back of a notepad) flat on the bed where line 1 goes. Not white paper:
+          white paper has to start charring before a line shows, so its lines start late or do not show at all. Measure the
+          card's thickness and type it above.</li>
+        <li>Shut the door and home the machine from OctoPrint's Control tab. The file's heights are right only after a home.</li>
+        <li><button class="btn btn-small btn-primary" data-bind="click: ladderDownload"><i class="fas fa-download"></i> Download the G-code</button>
+          The table above then shows what is in the file.</li>
+        <li>Upload the file to OctoPrint's file list and press its Print button yourself, with the door shut and your goggles on. Stay
+          with the machine: it burns for under a minute.</li>
+        <li>Read the lines. Count from the back of the machine: line 1 is the furthest from you.
+          <span data-bind="text: ladderReadText"></span>
+          The thinnest, sharpest line is the best focus. Lines burned too high are wide, scorched along their edges, and start late.
+          <div><strong>If the lines cut through,</strong> there is a sharper way to read them: hold the card up to a small light (a
+            phone's torch across the room) and look at the light through each slit. The light spreads into a band across the slit.
+            The <strong>widest</strong> band comes from the <strong>thinnest</strong> cut, which is the best focus. It is easy to take
+            a wider band as worse; here wider is better.</div></li>
+        <li><label class="lhp-inline">The thinnest line is number
+            <select class="lhp-select-wide" data-bind="options: ladderLines, optionsText: 'label', optionsValue: 'n', optionsCaption: 'pick the line', value: ladderLine, enable: !running()"></select></label>
+          <button class="btn btn-small btn-primary" data-bind="click: ladderUse, enable: canProbe() && !running() && ladderCanUse()">Use this focus</button>
+          It asks first, and keeps the focus it replaces.
+          <div><button class="btn btn-small" data-bind="click: ladderBack, enable: canProbe() && !running() && ladderInfo().previous">Go back to the previous focus</button>
+            <span class="muted lhp-small" data-bind="text: ladderPreviousText"></span></div></li>
+        <li>For a closer answer, pick the finer ladder above, move line 1 to a fresh place on the card, and do steps 3 to 6 again.
+          It is worth doing when you read the cuts against a light. By eye alone the lines of the finer ladder look the same.</li>
+      </ol>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: ladderMessage, visible: ladderMessage"></p>
     </details>
 
     <!-- ko ifnot: rotaryOn -->

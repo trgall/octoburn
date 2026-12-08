@@ -705,6 +705,173 @@ $(function () {
         self.saveTyped = function () { saveOffset({offset: number(self.typedOffset())}); };
         self.clearOffset = function () { saveOffset({clear: true}); };
 
+        // -- the focus ladder (Calibrate tab) -------------------------------------------------
+        // A G-code FILE that fires the laser when it is printed, outside the bridge's arm. The
+        // page only asks the server for the table and the file: it never uploads the file to
+        // OctoPrint's files, never selects it and never starts it. The owner does all three.
+        // Where line 1 goes, the power, the feed and the two ladders come from the status
+        // (focus_ladder), once; after that the fields keep what was typed.
+        self.ladderInfo = ko.observable({});            // the status' focus_ladder
+        self.ladderThickness = ko.observable("");       // typed, never guessed: an error here goes straight into the focus
+        self.ladderX = ko.observable("");
+        self.ladderY = ko.observable("");
+        self.ladderPower = ko.observable("");
+        self.ladderFeed = ko.observable("");
+        self.ladderKind = ko.observable("coarse");
+        self.ladderTable = ko.observable(null);         // the server's table for the ladder last shown or downloaded
+        self.ladderLine = ko.observable(null);
+        self.ladderMessage = ko.observable("");
+        var ladderSeeded = false;
+        function ladderSeed(info) {
+            put(self.ladderInfo, info || {});
+            if (ladderSeeded || !info) return;
+            ladderSeeded = true;
+            self.ladderX(String(info.x));
+            self.ladderY(String(info.y));
+            self.ladderPower(String(info.power));
+            self.ladderFeed(String(info.feed));
+        }
+        function mm(value) { return String(Math.round(value * 1000) / 1000); }
+        function signedMm(value) { return (value > 0 ? "+" : "") + mm(value); }
+        self.ladderKinds = ko.pureComputed(function () {
+            return (self.ladderInfo().ladders || []).map(function (k) {
+                var low = (k.count - 1) * k.step - k.top;
+                return {key: k.key, count: k.count, top: k.top, step: k.step,
+                        label: (k.key === "fine" ? "Finer: " : "") + k.count + " lines, " + mm(k.step) + " mm apart (" +
+                               signedMm(k.top) + " to " + signedMm(-low) + " mm)"};
+            });
+        });
+        function ladderChosen() {
+            var found = null;
+            self.ladderKinds().forEach(function (k) { if (k.key === self.ladderKind()) found = k; });
+            return found;
+        }
+        // What the server is asked for, or null with the reason shown: the thickness must be typed.
+        function ladderQuery() {
+            var kind = ladderChosen(), t = number(self.ladderThickness());
+            if (t === null || t < 0) {
+                self.ladderMessage("Type the material's thickness first, measured (callipers, or a ruler across a stack " +
+                    "of ten sheets). A wrong thickness moves every line of the ladder by that much.");
+                return null;
+            }
+            if (!kind) { self.ladderMessage("The page has not heard from OctoPrint yet: try again in a moment."); return null; }
+            return {x: number(self.ladderX()), y: number(self.ladderY()), thickness: t, power: number(self.ladderPower()),
+                    feed: number(self.ladderFeed()), top: kind.top, step: kind.step, count: kind.count};
+        }
+        function ladderAsk(then) {
+            var query = ladderQuery();
+            if (!query) return;
+            Object.keys(query).forEach(function (key) { if (query[key] === null) delete query[key]; });
+            self.ladderMessage("");
+            OctoPrint.get("plugin/laserheightprobe/focus_ladder.json?" + $.param(query)).done(function (table) {
+                self.ladderTable(table);
+                self.ladderLine(null);
+                then(table, query);
+            }).fail(function (response) {
+                self.ladderTable(null);
+                self.ladderMessage(errorText(response));
+            });
+        }
+        self.ladderRows = ko.pureComputed(function () {
+            var table = self.ladderTable();
+            return ((table && table.rows) || []).map(function (r) {
+                return {n: r.n, offsetText: r.expected ? "the expected focus" : signedMm(r.offset) + " mm",
+                        zText: "Z" + r.z.toFixed(3), yText: mm(r.y), lengthText: mm(r.length) + " mm", expected: !!r.expected};
+            });
+        });
+        self.ladderLines = ko.pureComputed(function () {
+            var table = self.ladderTable();
+            return ((table && table.rows) || []).map(function (r) {
+                return {n: r.n, label: r.n + (r.expected ? " (the long line: the expected focus)" : " (" + signedMm(r.offset) + " mm)")};
+            });
+        });
+        self.ladderSummary = ko.pureComputed(function () {
+            var t = self.ladderTable();
+            if (!t) return "";
+            return "For the " + t.module + ": expected focus Z" + t.focus_z.toFixed(3) + " (" + t.source + "). " +
+                t.count + " lines at " + mm(t.power) + " % and " + mm(t.feed) + " mm/min, covering LightBurn X" + mm(t.span[0]) +
+                " to X" + mm(t.span[2]) + ", Y" + mm(t.span[1]) + " to Y" + mm(t.span[3]) + ". The head goes no lower than Z" +
+                t.z_low.toFixed(3) + " and travels at Z" + t.travel_z.toFixed(3) + "." +
+                (t.homed ? "" : " OctoBurn has not seen a home since the printer connected: home before you print the file.");
+        });
+        // How to tell the lines apart, with the lengths the server burns them at.
+        self.ladderReadText = ko.pureComputed(function () {
+            var info = self.ladderInfo(), l = info.lengths;
+            if (!l) return "";
+            return "All the lines start at the same place on the left, " + mm(info.lead_in) + " mm before the X above (that " +
+                "run-in is not counted). The line that reaches furthest to the right (" + mm(l[0]) + " mm) is the expected " +
+                "focus, the one in use now. A line a little longer than its neighbours (" + mm(l[1]) + " mm) is a whole " +
+                "millimetre above or below it. The others are " + mm(l[2]) + " mm.";
+        });
+        self.ladderPreview = function () {
+            ladderAsk(function () {});
+        };
+        // The table first (it is what "Use this focus" is checked against), then the same ladder as a file.
+        self.ladderDownload = function () {
+            ladderAsk(function (table, query) {
+                var link = document.createElement("a");
+                link.href = "plugin/laserheightprobe/focus_ladder.gcode?" + $.param(query);
+                link.download = "octoburn-focus-ladder.gcode";
+                document.body.appendChild(link);
+                link.click();
+                window.setTimeout(function () { link.remove(); }, 1000);
+                self.ladderMessage("Downloaded octoburn-focus-ladder.gcode. It fires the laser when it is printed: upload it to " +
+                    "OctoPrint's files and press Print yourself, with the door shut. OctoBurn does not start it.");
+            });
+        };
+        self.ladderPreviousText = ko.pureComputed(function () {
+            var p = self.ladderInfo().previous;
+            if (!p) return "No earlier focus is kept.";
+            return "Kept: the " + p.module + "'s focus offset " + self.num(p.offset, true) + " mm, replaced " +
+                new Date(p.time * 1000).toLocaleString() + ".";
+        });
+        self.ladderCanUse = ko.pureComputed(function () {
+            return !!self.ladderTable() && self.ladderLine() !== null && self.ladderLine() !== undefined;
+        });
+        self.ladderUse = function () {
+            var t = self.ladderTable(), line = number(self.ladderLine()), row = null;
+            if (!t || line === null) return;
+            t.rows.forEach(function (r) { if (r.n === line) row = r; });
+            if (!row) return;
+            var now = t.focus_offset + row.offset, coarse = t.step > 0.2;
+            // says what changes, by how much and for what, and that it can be brought back
+            if (!window.confirm(row.expected
+                    ? "Line " + line + " is the expected focus, so the " + t.module + "'s focus offset stays " +
+                      self.num(t.focus_offset, true) + " mm. Nothing is changed. OK?"
+                    : "Use line " + line + " as the focus?\n\nThe " + t.module + "'s focus offset becomes " + self.num(now, true) +
+                      " mm (it is " + self.num(t.focus_offset, true) + "): every burn with the " + t.module + " is focused " +
+                      mm(Math.abs(row.offset)) + " mm " + (row.offset > 0 ? "higher" : "lower") + " from now on.\n" +
+                      "The focus in use now is kept: \"Go back to the previous focus\" brings it back.\n" +
+                      "A mode that is set is withdrawn, so that the next one uses the new focus.")) return;
+            command("focus_ladder_use", {line: line, top: t.top, step: t.step, count: t.count, module: t.module,
+                                         was: t.focus_offset, confirm: true}).done(function (out) {
+                self.ladderTable(null);                 // that ladder is used up: its lines belong to the old focus
+                self.ladderLine(null);
+                self.ladderMessage(out.changed
+                    ? "The " + out.module + "'s focus offset is " + self.num(out.offset, true) + " mm now (it was " +
+                      self.num(out.before, true) + ", which is kept). The mode was withdrawn: press Flat mode on the Burn " +
+                      "tab (the automatic mode does it by itself)." +
+                      (coarse ? " For a closer answer, burn the finer ladder next: it is centred on the new focus." : "")
+                    : "Line " + out.line + " is the expected focus: the " + out.module + "'s focus offset stays " +
+                      self.num(out.offset, true) + " mm.");
+                self.refresh();
+            }).fail(fail(self.ladderMessage));
+        };
+        self.ladderBack = function () {
+            var p = self.ladderInfo().previous;
+            if (!p) return;
+            if (!window.confirm("Go back to the previous focus?\n\nThe " + p.module + "'s focus offset becomes " +
+                                self.num(p.offset, true) + " mm again. The one in use now is kept in its turn: pressing " +
+                                "this button again brings it back. A mode that is set is withdrawn.")) return;
+            command("focus_ladder_back", {confirm: true}).done(function (out) {
+                self.ladderTable(null);
+                self.ladderLine(null);
+                self.ladderMessage("The " + out.module + "'s focus offset is back to " + self.num(out.offset, true) + " mm. " +
+                    "The mode was withdrawn: press Flat mode on the Burn tab (the automatic mode does it by itself).");
+                self.refresh();
+            }).fail(fail(self.ladderMessage));
+        };
+
         // -- calibration checks: card thickness, CAD comparison, re-touch -------------------
         // Kept apart from the rest so the LightBurn bridge UI can grow without touching it.
         // The same numbers and limits as calibration.py (CAD_OFFSET_10W, RETOUCH_*).
@@ -949,6 +1116,7 @@ $(function () {
                     var before = (self.closeupInfo().last || {}).time;
                     self.closeupInfo(data.closeup || {});
                     calibSeed((data.closeup || {}).calib);
+                    ladderSeed(data.focus_ladder);
                     self.dotInfo(data.dot || {});
                     self.obstacles(data.obstacles || []);
                     self.burnHistory(data.burns || {});

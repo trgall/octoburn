@@ -212,6 +212,11 @@
 .lhp-fields label, .lhp-inline { margin: 0; display: inline-flex; align-items: center; gap: 5px; }
 .lhp-fields input, .lhp-inline input, .lhp-choice input[type=number] { margin: 0; }
 .lhp-choice { margin-bottom: 6px; }
+/* a line of help under one choice: tucked up to it and indented past its radio button */
+.lhp-choice-help { margin: -4px 0 8px 20px; }
+/* the focus ladder's table: the line burned at the expected focus stands out */
+.lhp-ladder-expected th, .lhp-ladder-expected td { font-weight: 600; }
+.lhp-fields select, .lhp-inline select { margin: 0; }
 /* "What is on the bed": a small group, not Bootstrap's page-wide fieldset */
 .lhp-platform { border: 0; margin: 0 0 10px; padding: 0 0 6px; border-bottom: 1px solid rgba(128, 128, 128, 0.25); }
 .lhp-platform legend { width: auto; margin: 0 0 4px; border: 0; font-size: 13px; font-weight: 600; line-height: 20px; color: inherit; }

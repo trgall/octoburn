@@ -55,6 +55,8 @@ def test_every_name_a_binding_uses_exists():
         # foreach: guideLevels and their steps (the Setup page)
         "name", "what", "progress", "steps", "state", "word", "why", "hasGo", "where", "needsText", "tickId",
         "tickLabel", "tickDone", "tickDate",
+        # foreach: ladderRows (the focus ladder's table)
+        "offsetText", "zText", "yText", "lengthText", "expected",
     }
     javascript = {"function", "return", "true", "false", "null", "undefined", "typeof", "new", "this", "var",
                   "Math", "String", "Number", "parseFloat", "parseInt", "window", "document", "event"}
