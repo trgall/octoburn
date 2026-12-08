@@ -872,8 +872,12 @@ class LaserHeightProbePlugin(
                 # X homes ~12 mm differently with the probe on than with the 10W seated (2026-11-22):
                 # note which head this home was made with, once it has finished. A G28 Y or Z (the
                 # rotary routine's, back from the housing touch) leaves X, and that note, alone.
+                # With no probe board set there is no probe to home with, and nothing reads the
+                # note (the rotary measurement needs the probe): no questions 40 s after each home.
                 self._homed_head = None
-                threading.Thread(target=self._note_homed_head, name="laserheightprobe-homed-head", daemon=True).start()
+                if str(self._settings.get(["esp_url"]) or "").strip():
+                    threading.Thread(target=self._note_homed_head, name="laserheightprobe-homed-head",
+                                     daemon=True).start()
             if self._mesh_loaded():
                 # in laser mode G28 leaves levelling OFF (seen 2026-11-21): put the map back on at
                 # once, queued straight after the home, before any burn can follow it

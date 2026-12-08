@@ -602,3 +602,39 @@ def test_other_real_time_bytes_bring_no_override_message():
     assert written == []
     s.receive(b"G0 X1\x91 Y1")                                             # an override in the middle of a line
     assert s.buf == b"G0 X1 Y1" and len(written) == 1                      # leaves the line whole
+
+
+# -- the "homed with the probe" note, without a probe board ----------------------------------------------
+
+def homed_head_threads(p):
+    started = []
+    p._note_homed_head = lambda *a, **k: started.append(1)
+    return started
+
+
+@pytest.mark.parametrize("address", ["", "   ", None])
+def test_with_no_probe_board_address_a_home_is_not_followed_by_the_homed_head_note(module, tmp_path, address):
+    import threading
+    p = make_plugin(module, Rig(), tmp_path)
+    p._settings.values["esp_url"] = address
+    started = homed_head_threads(p)
+    p._homed_head = "laser"
+    sent(p, "G28")
+    for thread in threading.enumerate():
+        if thread.name == "laserheightprobe-homed-head":
+            thread.join(5.0)
+    assert started == [] and p._homed is True
+    assert p._homed_head is None                                           # an old note is still forgotten
+    assert not any("Homed with the" in line for line in p._log)
+
+
+def test_with_a_probe_board_address_the_homed_head_note_is_still_made(module, tmp_path):
+    import threading
+    p = make_plugin(module, Rig(), tmp_path)
+    assert p._settings.values["esp_url"]
+    started = homed_head_threads(p)
+    sent(p, "G28")
+    for thread in threading.enumerate():
+        if thread.name == "laserheightprobe-homed-head":
+            thread.join(5.0)
+    assert started == [1]

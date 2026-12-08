@@ -432,7 +432,9 @@ The purifier runs by rules, mostly fixed, that were tuned on one enclosure with 
 
 **The probe board address is not empty as delivered.** It holds the address of the home-made probe
 this plugin began with. If you have no probe board, clear **Probe board address** (Probe board).
-Until you do, the tab keeps asking a host that is not there.
+Until you do, the tab keeps asking a host that is not there, and 40 seconds after every home
+OctoBurn asks the printer which head the home was made with and writes "Homed with the ... on the
+head" in the Activity log. With the address empty it does neither.
 
 ## Numbers that came from one machine
 
