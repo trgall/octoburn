@@ -156,7 +156,7 @@ def test_every_mesh_command_needs_a_permission_and_reading_or_writing_needs_the_
     perms = module.LaserHeightProbePlugin.COMMAND_PERMISSIONS
     for command in ("mesh_read", "mesh_save", "mesh_delete", "mesh_restore", "mesh_allow"):
         assert perms[command] == "PROBE"
-    assert perms["mesh_list"] == "VIEW" and perms["mesh_compare"] == "VIEW"
+    assert perms["mesh_compare"] == "VIEW"
 
 
 # -- reading ---------------------------------------------------------------------------------------
@@ -220,7 +220,7 @@ def test_save_keeps_the_mesh_with_temperatures_head_firmware_plate_and_notes(mod
     assert e["plate"] == "PEI" and e["notes"] == "soaked 10 min" and e["firmware"] == "Marlin SM2-4.7.2"
     assert e["levelling"] is True and e["in_use"] and e["summary"]["kind"] == "real" and e["date"]
     assert out["printing"]["last_used"] == "PEI 60"
-    assert p._api_mesh_list({})["stored"][0]["name"] == "PEI 60"
+    assert p._bed_status()["stored"][0]["name"] == "PEI 60"
     assert json.load(open(str(tmp_path / "bed_meshes.json")))["meshes"][0]["name"] == "PEI 60"
 
 
@@ -240,7 +240,7 @@ def test_save_refuses_a_placeholder_unless_forced_and_a_name_already_used(module
         p._api_mesh_save(dict(name="flat"))
     with pytest.raises(ValueError, match="not a levelled bed"):
         p._api_mesh_save(dict(name="flat", force="true"))        # only a real true forces
-    assert p._api_mesh_list({})["stored"] == []
+    assert p._bed_status()["stored"] == []
     p._api_mesh_save(dict(name="flat", force=True))
     with pytest.raises(ValueError, match="already a stored mesh"):
         p._api_mesh_save(dict(name="flat", force=True))
@@ -270,7 +270,7 @@ def test_delete_and_compare(module, tmp_path):
     with pytest.raises(ValueError, match="no stored mesh"):
         p._api_mesh_compare(dict(a="third"))
     p._api_mesh_delete(dict(name="first"))
-    assert [m["name"] for m in p._api_mesh_list({})["stored"]] == ["second"]
+    assert [m["name"] for m in p._bed_status()["stored"]] == ["second"]
     with pytest.raises(ValueError, match="no stored mesh"):
         p._api_mesh_delete(dict(name="first"))
 

@@ -89,8 +89,7 @@ def test_every_command_the_pane_sends_is_one_the_server_has_with_a_permission():
     block = server[server.index("COMMAND_PERMISSIONS = {"):server.index("def _allowed")]
     known = set(re.findall(r'"(mesh_\w+)":', block))
     used = set(re.findall(r'"(mesh_\w+)"', JS))
-    assert used and used <= known
-    assert known - used == {"mesh_list"}                         # the list comes with the status
+    assert used and used == known                                # the list itself comes with the status
 
 
 def test_the_heat_map_prints_every_value_and_names_the_bed_s_sides():

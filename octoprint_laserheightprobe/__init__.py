@@ -39,7 +39,7 @@ from octoprint.events import Events
 
 from . import checks, linkguard
 from . import calibration, gcode, grbl_bridge, headcam, heightmap, meshload, results, settings as config_module
-from . import bedcam, camera_model, closeup_plan, lightburn_camera, statefile
+from . import bedcam, camera_model, closeup_plan, statefile
 from . import bedmesh
 from . import air as air_mod, purifier as purifier_mod, redot
 from . import filament as filament_mod
@@ -94,7 +94,6 @@ BEDCAM_POSE_FILE = "bedcam_pose.json"        # "10W head cam" reads that) and wh
 BEDCAM_CALIB_PHOTO_FILE = "bedcam_calib.jpg"  # the photo the last crosses calibration used
 BEDCAM_SETTLE_S = 1.0                        # after the park move, before the snapshot (the stream lags)
 BEDCAM_Y_TOLERANCE = 0.05                    # mm: the bed must be where the calibration was made
-CLOSEUP_NAME = "10W close-up"
 PREVIEW_WIDTH = 1200                   # the tab's copy of the close-up image
 HEADCAM_STREAMS_MAX = 8                # camera streams open at once (they need no login): more are refused
 AIR_TAG = "laserheightprobe-air"        # purifier lines: kept out of the bridge's count
@@ -451,12 +450,8 @@ class LaserHeightProbePlugin(
         "closeup": "PROBE",
         "closeup_clear": "PROBE",
         "burns_clear": "PROBE",
-        "closeup_recompose": "PROBE",
-        "closeup_selftest": "PROBE",
-        "closeup_lightburn": "VIEW",
         "closeup_calib_capture": "PROBE",
         "closeup_calib_solve": "PROBE",
-        "closeup_calib_mark": "PROBE",
         "closeup_calib_tie": "PROBE",
         "closeup_calib_accept": "PROBE",
         "closeup_calib_discard": "PROBE",
@@ -471,7 +466,6 @@ class LaserHeightProbePlugin(
         "rotary_translate": "PROBE",
         "rotary_turn": "PROBE",
         "bridge_mode": "PROBE",
-        "rotary_stale": "PROBE",
         "bridge_laser": "PROBE",
         "bridge_pointer": "PROBE",
         "pointer": "PROBE",
@@ -526,7 +520,6 @@ class LaserHeightProbePlugin(
         "mesh_read": "PROBE",
         "mesh_save": "PROBE",
         "mesh_import": "PROBE",
-        "mesh_list": "VIEW",
         "mesh_compare": "VIEW",
         "mesh_delete": "PROBE",
         "mesh_restore": "PROBE",
@@ -4225,36 +4218,6 @@ class LaserHeightProbePlugin(
         self._closeup_tiles = []
         return self._closeup_recompose([])
 
-    def _api_closeup_recompose(self, data):
-        """Make the image again from the last tiles (after a new overview photo, say)."""
-        if not self._closeup_tiles:
-            self._closeup_load_last()
-        return self._closeup_recompose(self._closeup_tiles)
-
-    def _api_closeup_selftest(self, data):
-        """The synthetic end-to-end on the OctoPrint host's numpy and OpenCV, through the camera model."""
-        from . import compositor
-        config = self._checked_loose()
-        dpm = config_module.number("closeup_dpm", (data or {}).get("dpm", config["closeup_dpm"]))
-        model = self._closeup_model() or camera_model.CameraModel(t=(-57.0, 6.0))
-        out = compositor.selftest(model, dpm=dpm)
-        out["versions"] = closeup_versions()
-        return out
-
-    def _api_closeup_lightburn(self, data):
-        """The LightBurn camera entry for the close-up stream (written into LightBurn's prefs on
-        the computer that runs LightBurn, with LightBurn closed)."""
-        config = self._checked_loose()
-        base = str((data or {}).get("base_url") or "").rstrip("/")
-        if not base:
-            try:
-                base = flask.request.host_url.rstrip("/")
-            except Exception:                                # noqa: BLE001
-                raise ValueError("give base_url, the OctoPrint address LightBurn can reach")
-        entry = lightburn_camera.camera_entry(config["closeup_dpm"], base + "/plugin/laserheightprobe/closeup.mjpg",
-                                              CLOSEUP_NAME, time.strftime("%Y-%m-%d_%H-%M"))
-        return dict(camera=entry)
-
     # -- close-up camera calibration -------------------------------------------
 
     # The calibration crosses (burned 2026-11-20, 16 mm arms): where the camera can reach them.
@@ -5258,24 +5221,6 @@ class LaserHeightProbePlugin(
         self._calib_report("board", report)
         return dict(report=report, model=model.to_dict(), summary=(self._calib_candidate() or {}).get("summary"))
 
-    def _api_closeup_calib_mark(self, data):
-        """Move one cross mark by hand (a click on the photo), refined to the cross."""
-        from . import cvio
-        session = self._calib_session(data, "cross")
-        n = _number(data, "photo", 0, 999, whole=True, unit="")
-        marks = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json")) or []
-        mark = [m for m in marks if m["photo"] == n]
-        if not mark:
-            raise ValueError("photo %d of session %s has no cross" % (n, session))
-        model = self._read_candidate() or self._calib_guess()
-        with open(self._calib_path(session, "%03d.jpg" % n), "rb") as handle:
-            img = cvio.decode(handle.read())
-        at = (_number(data, "u", 0.0, 1e5, unit="px"), _number(data, "v", 0.0, 1e5, unit="px"))
-        u, v = cvio.refine_cross(img, at, model.f / (mark[0]["head"][2] + model.e))
-        mark[0].update(px=[u, v], auto=False)
-        self._save_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json"), marks)
-        return dict(photo=n, px=[u, v])
-
     def _api_closeup_calib_tie(self, data):
         """Stage B: tie the candidate camera to the beam with a cross session's marks."""
         from . import calib_solve
@@ -5285,7 +5230,7 @@ class LaserHeightProbePlugin(
             raise ValueError("solve a board session first (no candidate camera model)")
         info = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "poses.json"))
         if (data or {}).get("remark") and info:
-            self._calib_mark_all(session)                    # the automatic marks again (keeps nothing by hand)
+            self._calib_mark_all(session)                    # the automatic marks again
         marks = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json"))
         if not info or not marks:
             raise ValueError("no cross marks in session %r" % session)
@@ -5505,23 +5450,18 @@ class LaserHeightProbePlugin(
             self._logger.exception("could not keep %s", name)
 
     def _rotary_mark_stale(self, reason):
-        if self._rotary:
-            self._api_rotary_stale(dict(reason=reason))
-
-    def _api_rotary_stale(self, data):
-        """The object moved in the chuck (reseated, knocked, fell out): the stored rotary
-        measurement no longer describes it. Mark it stale; rotary mode and translation refuse it
-        until the rotary routine runs again. Drops a rotary bridge mode at once."""
+        """The stored rotary measurement no longer describes the object (the housing moved since
+        it was taken): mark it stale. Rotary mode and translation refuse it until the rotary
+        routine runs again, and a rotary bridge mode is dropped at once. Nothing without a
+        measurement."""
         if not self._rotary:
-            raise ValueError("there is no rotary measurement")
-        reason = str(data.get("reason") or "the object moved in the chuck")
+            return
         self._rotary["complete"] = False
         self._rotary["stale"] = dict(reason=reason, time=time.time())
         self._keep_rotary(self._rotary)
         if self._grbl is not None and getattr(self._grbl.context, "mode", None) == "rotary":
             self._bridge_disarm("the rotary measurement is stale")
         self._log_line("Rotary measurement marked stale: %s. Measure the object again (Rotary tab, \"Measure again\")." % reason)
-        return dict(ok=True)
 
     def _calibration_report(self, raw):
         """Repeatability and the re-touch check over the Probe here results (calibration.report)."""
@@ -7321,11 +7261,6 @@ class LaserHeightProbePlugin(
         reading = self._bed_read()
         self._log_line("Bed mesh read. %s" % reading["line"])
         return dict(ok=True, printing=self._bed_status())
-
-    def _api_mesh_list(self, data):
-        store = self._bed_store()
-        last_used = store.last_used()
-        return dict(stored=bedmesh.listing(store.list(), last_used), last_used=last_used)
 
     def _api_mesh_save(self, data):
         """Read the printer's mesh and keep it under a name, with the temperatures of this moment.

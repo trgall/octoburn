@@ -781,7 +781,7 @@ def test_a_stale_rotary_measurement_is_refused_everywhere(module, tmp_path):
     p._rotary = rotary_result()
     p._settings.values["laser_modules"] = "10W = 5.75, 0, 0"
     p._api_bridge_mode(dict(mode="rotary"))
-    p._api_rotary_stale(dict(reason="flask reseated"))
+    p._rotary_mark_stale("flask reseated")
     assert p._grbl.context is None                          # the rotary mode is dropped
     with pytest.raises(ValueError, match="stale .flask reseated."):
         p._api_bridge_mode(dict(mode="rotary"))

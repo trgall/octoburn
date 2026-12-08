@@ -162,15 +162,6 @@ def test_a_photo_that_is_not_there_is_not_found(module, tmp_path, monkeypatch):
         assert status(p.burn_image, burn_id) == 404
 
 
-def test_a_cross_mark_names_its_session_before_any_file_is_read(module, tmp_path, monkeypatch):
-    p, rig = plugin(module, tmp_path, monkeypatch)
-    read = []
-    monkeypatch.setattr(p, "_read_json", lambda name: read.append(name))
-    with pytest.raises(ValueError, match="not a calibration session"):
-        p._api_closeup_calib_mark(dict(session="../../..", photo=0, u=10, v=10))
-    assert read == []
-
-
 # -- the API ------------------------------------------------------------------------------
 
 def test_a_command_needs_its_permission_and_a_refused_one_sends_nothing(module, tmp_path, monkeypatch):
@@ -185,7 +176,7 @@ def test_a_command_needs_its_permission_and_a_refused_one_sends_nothing(module, 
     assert rig.machine.sent == []
     # what only watching allows: reading, and stopping
     assert {"abort", "purifier_stop", "table", "grid", "probe_status", "markers_last", "rotary_template",
-            "closeup_lightburn", "mesh_list", "mesh_compare"} == set(ran)
+            "mesh_compare"} == set(ran)
 
 
 def test_without_the_view_permission_nothing_is_answered(module, tmp_path, monkeypatch):

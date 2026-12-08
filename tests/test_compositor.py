@@ -107,12 +107,6 @@ def test_the_right_height_puts_a_raised_pattern_back_in_place(scene):
     assert qa["seam_mm"] <= 0.1
 
 
-def test_the_self_test_runs_end_to_end():
-    out = co.selftest(model(), dpm=10)
-    assert out["tiles"] >= 4 and out["close_max_mm"] <= 0.1 and out["base_max_mm"] <= 0.5
-    assert out["canvas"] == (3200, 3500)
-
-
 def test_an_uneven_bed_is_followed_when_its_surface_is_given():
     # The A350's bed is about 1.8 mm out across its width (the height map): the camera's true
     # distance to each point changes with it. Given the surface, the dots land in place.
