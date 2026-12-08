@@ -36,6 +36,7 @@
     <i class="fas fa-exclamation-triangle"></i>
     <strong data-bind="text: uiArmedText"></strong>
     <span class="lhp-bar-note">LightBurn can fire the laser now.</span>
+    <span class="lhp-bar-note" data-bind="visible: uiNoLift, text: uiNoLiftText"></span>
     <button class="btn btn-danger" data-bind="click: uiDisarm"><i class="fas fa-power-off"></i> Disarm</button>
   </div>
   <div class="lhp-bar lhp-bar-alarm" role="alert" data-bind="visible: uiAlarm">
@@ -287,6 +288,17 @@
       </div>
       <p class="lhp-preview text-warning" data-bind="visible: !uiArmed() && uiArmBlock(), text: uiArmBlock"></p>
       <p class="muted lhp-small" data-bind="visible: !uiArmed() && !uiArmBlock(), text: uiArmNote"></p>
+      <!-- flat mode's lift on long moves (the setting flat_hop): unticking asks first (uiSetFlatHop) -->
+      <!-- ko ifnot: rotaryOn -->
+      <label class="checkbox lhp-choice lhp-auto" title="Flat mode: a move of 30 mm or more with the beam off goes up 80 mm first, so that the laser module clears whatever stands beside the work. About 12 seconds a move. It cannot be changed while LightBurn runs a job">
+        <input type="checkbox" data-bind="checked: uiFlatHop(), click: uiSetFlatHop, enable: canProbe() && !running()">
+        Lift the head on long moves (80 mm up, across, down)
+      </label>
+      <p class="lhp-preview text-warning" role="status" aria-live="polite" data-bind="visible: !uiFlatHop()">
+        <i class="fas fa-exclamation-triangle"></i> <span data-bind="text: uiNoLiftText"></span>
+        The head stays at burning height for every move; it still lifts over an obstacle marked on the Camera tab.
+      </p>
+      <!-- /ko -->
       <p class="lhp-msg text-error" role="status" aria-live="polite" data-bind="text: laserMessage, visible: laserMessage"></p>
     </div>
 
