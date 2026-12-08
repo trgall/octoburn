@@ -62,8 +62,8 @@ is written.
 - A **placeholder**: "... placeholder, not a levelled bed (...)". It is not drawn. With a laser
   fitted that is expected. Back on the print head, level the bed at the touchscreen, or put a
   stored mesh back.
-- A **mesh that cannot be right**: a height outside 0 to 60 mm, or neighbours more than 3 mm
-  apart. Level the bed again.
+- A **mesh that cannot be right**: a height outside 0 to 60 mm, or more than 3 mm between the
+  lowest and the highest point of the whole mesh. Level the bed again.
 
 The card may add "The kit looks fitted but the touchscreen setting is off: ...". It says so when
 you have not yet answered **Quick-swap kit fitted** in the settings, the touchscreen's "Quick
@@ -160,7 +160,7 @@ line of the job is sent.
 | The mesh is | Why it matters |
 |---|---|
 | A placeholder (one number everywhere) | The nozzle would print in the air, or into the bed |
-| Absurd (a height outside 0 to 60 mm, or more than 3 mm between neighbours) | Not a bed |
+| Absurd (a height outside 0 to 60 mm, or more than 3 mm between the lowest and the highest point of the whole mesh) | Not a bed |
 | Levelled, but a fade height is set | On this firmware a fade shifts the first layers |
 | Levelling still off after the job's own homing | The print would ignore the mesh |
 
@@ -175,6 +175,10 @@ they went off.
 - **Print anyway (the next print only)** lets the next print through, once, if you start it
   within ten minutes. **Take that back** withdraws it. Use it only when you know the mesh is right
   and the check is wrong.
+
+If the mesh cannot be read, or the check itself fails inside OctoBurn, the print is cancelled as
+well ("Print cancelled: the bed mesh could not be checked"): a check that did not happen is not a
+check that passed. With **Warn only** you get a warning instead and the print goes on.
 
 With a laser or CNC head fitted the check does nothing.
 
@@ -217,6 +221,10 @@ shows a red card, **Not ready to 3D print**, with a button **Get ready to 3D pri
 printer's mesh back and switches the ThermalRunaway plugin on again. Heating is refused until it
 is done. What it puts back is what the printer held when the map was loaded: with a laser fitted
 that was the placeholder, so level or **Put back** afterwards.
+
+A print started while the map is still marked as loaded is cancelled unless the printer says a
+laser is fitted, or its mesh is read and is the print mesh again. If the printer does not answer
+either question, the print is cancelled too, and the message says what could not be read.
 
 ---
 

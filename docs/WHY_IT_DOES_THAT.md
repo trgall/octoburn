@@ -125,6 +125,8 @@ Contents:
   set, something running, or after you pressed **Off**.
 - **Why:** most routines need a home since the printer connected, and the touchscreen's work
   origin makes OctoBurn refuse a mode.
+- **What counts as a home:** a `G28` of all three axes (a plain `G28`, or `G28 X Y Z`). A `G28 Z`
+  or a `G28 X Y` leaves an axis unhomed and does not count, also not one after the other.
 - **Change it:** that setting (What OctoBurn does by itself).
 
 ### The head moves after I press Frame in LightBurn
@@ -140,7 +142,9 @@ Contents:
 - **What:** the head rises and moves to the overview spot before the routine starts.
 - **When:** a height map is loaded in the printer and the head stands outside the map's area.
 - **Why:** outside the map the printer and OctoBurn work the height out differently.
-- **Change it:** fixed. Nothing in the Activity log says it happened.
+- **Change it:** fixed. The Activity log says so before the move: "A height map is loaded in the
+  printer and the head ... is outside its area: moving the head up to Z... and over the bed ...
+  first."
 
 ### Other moves you may not expect
 
@@ -163,16 +167,17 @@ Contents:
   refused, it tries again every minute, and the Ready list says why.
 - **The focus it uses:** the bed, plus **What is on the bed**, plus the material thickness you
   last typed on the Burn pane. That thickness is kept across restarts, so yesterday's 10 mm comes
-  back. Check it before you burn.
+  back. The Activity log line names it ("the material thickness last used, 10 mm, is used again").
+  Check it before you burn.
 - **Change it:** **Set the mode by itself** (What OctoBurn does by itself), on as delivered.
   Pressing **Off** on the Burn pane also stops it, and that survives a restart, until you pick a
   mode again.
 
 ### The mode disappeared
 
-The Activity log says "LightBurn bridge disarmed: ..." with the cause. That line means more than
-the laser: the **mode** is withdrawn, and LightBurn can move nothing until a mode is set again.
-With **Set the mode by itself** on, it comes back by itself, not armed.
+The Activity log says "LightBurn bridge disarmed and the mode withdrawn: ..." with the cause. It
+is more than the laser: the **mode** is withdrawn, and LightBurn can move nothing until a mode is
+set again. With **Set the mode by itself** on, it comes back by itself, not armed.
 
 | Cause | Why |
 |---|---|
@@ -260,7 +265,9 @@ Arming is refused while the door is open and while the module reports that it is
 
 ### LightBurn's speed and power override sliders do nothing
 
-They are not supported, and nothing says so. The job keeps the speed and power it was sent with.
+They are not supported. The job keeps the speed and power it was sent with. The first time a
+slider is moved after LightBurn connects, its Console shows "Speed and power overrides are
+ignored: ..." once.
 
 ## The job stopped with an alarm
 
@@ -296,7 +303,7 @@ lists the messages.
 | LightBurn connects and is dropped at once | Only the addresses in **Allowed addresses** may connect. As delivered that is this computer only | The link has no password | **Allowed addresses** (LightBurn bridge) |
 | A second LightBurn is refused. The same one connecting again stops its old session | One connection at a time. A new one from the same address waits up to 20 seconds for the old one to end | The old one may be a computer that went to sleep | Fixed |
 | A Z jog is refused | Z comes from the focus height, never from LightBurn | A wrong Z drives the module into the work | Fixed |
-| "the OctoPrint plugin is ...: wait for it to finish" | LightBurn's moves are refused while OctoBurn moves the head itself, and for about 80 seconds after LightBurn's camera macro while the image is rebuilt | Two masters for one head. Rebuilding the image loads the computer, and a burn must not stall | Fixed |
+| "the OctoPrint plugin is ...: wait for it to finish" | LightBurn's moves are refused while OctoBurn moves the head itself, and for about 80 seconds after LightBurn's camera macro while the image is rebuilt (the Activity log says when that starts and when it is over) | Two masters for one head. Rebuilding the image loads the computer, and a burn must not stall | Fixed |
 | A mode is refused: "the printer has a work origin set" | Any work origin above 0.02 mm (0.1 mm in Z with a height map loaded) | Every stored position would be off by it. The touchscreen puts its own origin back after its Home | Fixed. **Home by itself** clears it |
 | "the last Probe here is too old" | A touch older than one hour is not used for the focus | It is probably another piece of work | Fixed |
 | A focus height is refused as too low | More than 1 mm under the bed's own focus | Nothing is burned below the bed | Fixed |
@@ -332,12 +339,27 @@ lists the messages.
 | No reading from below Z 90 | The lowest height the red dot's calibration covers | | Fixed |
 | A red-dot map replaces the stored height map | The old one is kept as the previous map. If a map was loaded in the printer, the new one is loaded in its place | The stored and the loaded map must be the same | Fixed |
 | Points of a red-dot map are missing | A point that fails is left out. A map is made if at least half of them worked | | Fixed. A warning in the map says how many |
-| An obstacle appears on the list after a red-dot map | An object taller than the **Module gap** less 2 mm is added by itself, with 10 mm added all round | The module cannot pass over it at focus height | Fixed. **Clear obstacles** removes it |
+| An obstacle appears on the list after a red-dot map | An object taller than the **Module gap** less a margin is added by itself, with 10 mm added all round. The margin is 2 mm, or half the gap when that is less: taller than 8 mm with a gap of 10, taller than 1 mm with a gap of 2 | The module cannot pass over it at focus height | Fixed. **Clear obstacles** removes it, and the Activity log says so when it adds one |
 
 **These heights are machine heights, not heights above the work.** A red-dot map reads every point
 from Z 100 and crosses the bed at that height. How much clears under the module there depends on
-your bed's height and your **Module gap**. OctoBurn does not check the height of what is on the bed
-against it. Before a red-dot map, be sure nothing on the bed reaches the module at Z 100.
+your bed's height and your **Module gap**: 88 mm on the first machine (focus at Z 22, a bare hood),
+64 mm on one whose focus is at Z 37.7 with an air-assist nozzle.
+
+### A red-dot routine is refused as too close
+
+- **What:** "... is refused: it goes down to Z..., where the laser module's lowest point would be
+  ... mm above the bed". Nothing has moved.
+- **When:** before a red-dot measurement, a focus from the red dot, a red-dot map or the red dot's
+  calibration, OctoBurn works out how far the module's lowest point would be above the bed at the
+  routine's lowest height. It must clear the tallest thing that may stand on the bed by the
+  **Hood clearance** (10 mm). The tallest thing is the **Tallest object** setting (60 mm). For the
+  calibration it is flat paper, as its tick box says.
+- **Why:** the heights were chosen on one machine. On another bed the same Z can bring the module
+  down onto an object.
+- **Change it:** the heights are fixed. If nothing as tall as **Tallest object** is on the bed,
+  lower that setting to the height the message names. It does not know what is really on the bed:
+  the setting is your word for it.
 
 ## The rotary
 
@@ -366,7 +388,8 @@ More on each in [3D printing](PRINTING.md).
 | "G-code stopped: harmful on this firmware" | With the print head: a fade height or `C` is cut out of `M420`. `G29`, `G1029 W` and `G27` are dropped | Each does something else on this firmware than on other printers | **Stop G-code that is harmful on this firmware** |
 | `M600`, `M25` or `M76` in a job is not sent | `M600` starts OctoBurn's own filament pause, `M25` pauses in OctoPrint, `M76` is dropped. This is on even while the filament monitor is off | On this firmware they do not do what a slicer expects | The Filament card's settings |
 | "Bed mesh put back for this print" | A stored mesh for the print's bed temperature is written at print start | A cold and a hot bed have different shapes | **Mesh for the bed temperature**: off as delivered |
-| A print is cancelled because a laser height map is still in the printer | The printer's mesh is not your print mesh | The nozzle would follow the laser's map into the plate | Fixed |
+| A print is cancelled because a laser height map is still in the printer | The printer's mesh is not your print mesh. Also when the printer does not say which head is fitted, or its mesh cannot be read: what cannot be checked is not printed on | The nozzle would follow the laser's map into the plate | Fixed |
+| "Print cancelled: the bed mesh could not be checked" | The printer did not answer when the mesh was asked for, or the check itself failed inside OctoBurn | A check that did not happen is not a check that passed | **When a print starts**: with warn, you are warned and the print goes on. **Print anyway** covers one print |
 | A print does not start while photos or a probe job run | It is held until the head is back up. A probe job is stopped | OctoPrint lets a job start while the printer looks idle | Fixed |
 | `M420 S1` appears after every home | Only while a laser height map is loaded | In laser mode a home switches levelling off (seen 21 November 2026) | Fixed |
 
@@ -415,7 +438,9 @@ The purifier runs by rules, mostly fixed, that were tuned on one enclosure with 
 
 **The probe board address is not empty as delivered.** It holds the address of the home-made probe
 this plugin began with. If you have no probe board, clear **Probe board address** (Probe board).
-Until you do, the tab keeps asking a host that is not there.
+Until you do, the tab keeps asking a host that is not there, and 40 seconds after every home
+OctoBurn asks the printer which head the home was made with and writes "Homed with the ... on the
+head" in the Activity log. With the address empty it does neither.
 
 ## Numbers that came from one machine
 
@@ -436,4 +461,4 @@ A350 with a 10W). Yours may differ. Where there is a setting, measure and set it
 | Speed and acceleration limits used by surface mode | One A350's (`M503`, 7 December 2026) | Fixed |
 | Purifier thresholds and gears | One enclosure, one sensor, a 10 W module | Partly (Air purifier) |
 | Bed mesh "suspect" above | 3 mm from lowest to highest point | Fixed |
-| Photo and reading heights (Z 100, 150, 170, 200, 290) | Machine heights chosen on an A350's 334 mm of travel | Some (Head camera and close-ups) |
+| Photo and reading heights (Z 100, 150, 170, 200, 290) | Machine heights chosen on an A350's 334 mm of travel. The red dot's are checked against your bed before each routine ([above](#a-red-dot-routine-is-refused-as-too-close)) | Some (Head camera and close-ups) |

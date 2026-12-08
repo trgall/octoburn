@@ -567,7 +567,7 @@
         <input type="number" id="lhp-set-closeup_max_height" min="0" max="150" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.closeup_max_height">
         <span class="add-on">mm</span>
       </div>
-      <span class="help-block">The tallest object a close-up accepts (the Height field on the Camera tab). Allowed: 0 to 150 mm.</span>
+      <span class="help-block">The tallest object a close-up accepts (the Height field on the Camera tab). The red dot's routines read from fixed heights and are refused when the module would not clear an object this tall by the Hood clearance: lower it if nothing that tall is on the bed. Allowed: 0 to 150 mm.</span>
     </div>
   </div>
   <div class="control-group">

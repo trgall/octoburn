@@ -175,7 +175,7 @@ def test_a_set_mode_is_withdrawn_with_its_arm_when_the_travel_changes_and_the_pa
     told = [m for m in p._plugin_manager.sent if m.get("type") == "refused"]
     assert len(told) == 1 and told[0]["title"] == "The machine's coordinates have moved"
     assert told[0]["message"].startswith("The machine's travel now ends at Y335 Z315; the bed height and calibrations")
-    assert any("LightBurn bridge disarmed: the machine's travel changed" in line for line in p._log)
+    assert any("LightBurn bridge disarmed and the mode withdrawn: the machine's travel changed" in line for line in p._log)
     status = p._status_light()
     assert status["frame"] == dict(recorded=BEFORE, machine=AFTER, changed=True, message=told[0]["message"])
     assert status["bridge"]["mode"] is None

@@ -111,6 +111,13 @@ def same_head(a, b):
     return "".join(a.split()).lower() == "".join(b.split()).lower()
 
 
+# GRBL's real-time override commands: feed (0x90 to 0x94), rapid (0x95 to 0x97) and spindle, which
+# is the laser's power (0x99 to 0x9D). LightBurn's override sliders send them.
+OVERRIDE_FIRST, OVERRIDE_LAST = 0x90, 0x9D
+OVERRIDES_IGNORED = ("Speed and power overrides are ignored: OctoBurn's bridge does not support them. The job keeps "
+                     "the speed and power it was sent with")
+
+
 class BridgeError(Exception):
     def __init__(self, code, message):
         Exception.__init__(self, message)
@@ -138,6 +145,7 @@ class GrblSession(object):
         self.cond = threading.Condition()
         self.gen = 0
         self.alive = True
+        self.overrides_said = False                # the "overrides are ignored" message, once per connection
         self.worker = threading.Thread(target=self._work, name="lhp-grbl-lines")
         self.worker.daemon = True
 
@@ -181,8 +189,11 @@ class GrblSession(object):
                 self.backend.jog_cancel()
             elif ch >= 0x80:
                 # GRBL's real-time overrides (LightBurn's speed and power override sliders): not
-                # supported, and dropped without a word, so a job keeps the speed and power it was sent with
-                pass
+                # supported, and dropped, so a job keeps the speed and power it was sent with.
+                # LightBurn is told so once per connection, the first time one arrives.
+                if OVERRIDE_FIRST <= ch <= OVERRIDE_LAST and not self.overrides_said:
+                    self.overrides_said = True
+                    self.write("[MSG:%s]\r\n" % OVERRIDES_IGNORED)
             elif ch == 0x0D:
                 pass
             elif ch == 0x0A:

@@ -288,7 +288,8 @@ def dot_plugin(module, tmp_path, platform, calibrated_with):
     class Model(object):
         def to_plane(self, head, px, h, d_bed=0.0):
             return np.array([[head[0] - 40.0, head[1] + 1.0]])
-    ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), current=(100.0, 100.0, 200.0), platform=platform)
+    ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), z_max=330.0, current=(100.0, 100.0, 200.0), platform=platform,
+               hood_touch_z=12.2 + platform, max_height=60.0, min_clearance=10.0)
     p._closeup_setup = lambda need_model=True, own_lock=False: (dict(headcam_url="http://screen"), Model(), ctx)
     p._closeup_settle = lambda config, c: False
     heads = []

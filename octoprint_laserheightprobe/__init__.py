@@ -121,7 +121,9 @@ NO_LIFT = "No lift on long moves: keep the bed clear of anything taller than the
 # above the work. What clears under the module with the head at Z is Z - the bed's focus Z +
 # module_gap, so "60 mm objects", "~35 mm" and _dot_read's "~89 mm at Z100" hold for the machine
 # they were measured on and change with a machine's bed focus Z and its module gap (a nozzle that
-# leaves 2 mm takes 8 mm off each). The plugin does not check an object's height against them.
+# leaves 2 mm takes 8 mm off each). The heights are not changed for a machine; each red-dot
+# routine works its own clearance out before it moves and refuses when it is too little
+# (_dot_clearance: against closeup_max_height and closeup_min_clearance).
 DOT_Z_HIGH = 170.0                      # the first red-dot reading: high enough for 60 mm objects
 DOT_STANDOFF = 100.0                    # the second: this far above the first reading's surface
 DOT_AGREE_MM = 0.5                      # the two readings must agree this well
@@ -143,9 +145,10 @@ SURFACE_LIFT_MAX = 50.0                 # mm a surface-mode dry run may be raise
 MAP_PREVIOUS_FILE = "height_map_previous.json"   # the map a red-dot map replaced
 OBSTACLES_FILE = "obstacles.json"               # tall objects on the bed, LightBurn boxes + top height
 # An obstacle counts (flat burns refuse to pass the module over it) when its top is above the burn
-# surface + module_gap - this margin. With the 10 mm gap of a bare hood that is 8 mm above the
-# work; with a 2 mm gap it is 0, so anything standing above the burn surface counts and every
-# red-dot mapped object is added as an obstacle (_dot_map).
+# surface + module_gap - a margin (_obstacle_margin): this, but never more than half the gap. With
+# the 10 mm gap of a bare hood the threshold is 8 mm above the work; with a 2 mm gap (an
+# air-assist nozzle) it is 1 mm, not 0: at 0 the red dot's own noise on flat paper made every
+# mapped sheet an obstacle (_dot_map), and anything on the list counted in every burn.
 OBSTACLE_CLEARANCE_MARGIN = 2.0                 # mm: an object this close to the module's underside counts
 BED_MAP_FILE = "height_map_bed.json"             # the last probed (whole-bed) map, kept for "Back to the bed map"
 # the light's ray before any calibration (measured 2026-11-21): where it is level with the head,
@@ -196,11 +199,49 @@ def _box(data, key="box"):
 
 
 
+_HEAT_TARGET_RE = re.compile(r"([SR])\s*(-?(?:\d+\.?\d*|\.\d+))", re.I)
+
+
+def _heats(cmd):
+    """True when a heater line (M104, M109, M140, M190) sets a target above 0: by S, or by R
+    (M109 R200 and M190 R60 wait for the temperature like S, heating up or cooling down to it).
+    The comment is left out, and a word written against the code ("M104S200") or with a space
+    before its number counts, as the firmware reads it."""
+    text = (cmd or "").split(";", 1)[0]
+    return any(float(value) > 0 for _, value in _HEAT_TARGET_RE.findall(text))
+
+
+def _obstacle_margin(module_gap):
+    """How far under the module's lowest point an object already counts as an obstacle (mm):
+    OBSTACLE_CLEARANCE_MARGIN, or half the module gap when that is less, so that the threshold
+    (the gap less this) stays above the burn surface for any gap above 0."""
+    return min(OBSTACLE_CLEARANCE_MARGIN, max(0.0, float(module_gap)) / 2.0)
+
+
+_G28_RE = re.compile(r"^\s*G28(?![\d.])(.*)$", re.I)
+
+
+def _g28_axes(cmd):
+    """The axes a G28 line names, as a set of "X", "Y", "Z" (empty for a bare G28, which homes all
+    three), or None when the line is not a G28. The comment is left out."""
+    found = _G28_RE.match((cmd or "").split(";", 1)[0])
+    if found is None:
+        return None
+    return {letter for letter in found.group(1).upper() if letter in "XYZ"}
+
+
 def _g28_homes_x(cmd):
     """True when this G28 homes X: a bare G28 (all axes) or one that names X."""
-    words = cmd.strip().upper().split(";")[0].split()[1:]
-    axes = {w[0] for w in words if w and w[0] in "XYZ"}
-    return not axes or "X" in axes
+    axes = _g28_axes(cmd)
+    return axes is not None and (not axes or "X" in axes)
+
+
+def _g28_homes_all(cmd):
+    """True when this G28 homes X, Y and Z: a bare G28, or one that names all three. What "homed
+    since the printer connected" means: a "G28 Z" or a "G28 X Y" leaves an axis where a power
+    cycle or a stall put it."""
+    axes = _g28_axes(cmd)
+    return axes is not None and (not axes or axes == {"X", "Y", "Z"})
 
 class _OctoSender(object):
     """The bridge's way to the printer: OctoPrint's queue, tagged so the sent hook can count."""
@@ -347,7 +388,7 @@ class LaserHeightProbePlugin(
         self._closeup_tiles = []              # [(jpeg, (x, y, z))] of the last close-up
         self._closeup_base = None             # (key, canvas) of the overview resampled
         self._headcam_pose = None             # where the overview photo was taken
-        self._homed = False                   # a G28 sent since the printer connected
+        self._homed = False                   # a G28 of all three axes sent since the printer connected
         self._closeup_h = 0.0                 # the height the last close-up's tiles were placed at
         # the fixed USB bed camera (closeup_base = "usb"); the tests put a fake camera here
         self._bedcam_get = functools.partial(headcam.http_get, what="the bed camera")
@@ -361,6 +402,8 @@ class LaserHeightProbePlugin(
         self._bed_last = None                 # what the guard last did, for the page
         self._bed_allow_until = 0.0           # "Print anyway": the next print start before this is not held
         self._bed_lock = threading.Lock()
+        self._bed_begin_lock = threading.Lock()   # the guard failing to start is said once per print
+        self._bed_begin_failed_at = 0.0
         self._bed_store_cache = None
         # the machine's frame (frame.py): the travel's ends as last read from M211, and the kit setting from M1005
         self._frame_machine = None            # (y max, z max), None until read on this connection
@@ -821,18 +864,27 @@ class LaserHeightProbePlugin(
             return                                # a purifier line: not the bridge's, not a burn
         if self._air is not None:
             self._air.on_sent(cmd)
-        if cmd and cmd.lstrip().upper().startswith("G28"):
-            # counted when the line is sent, not when the home has finished, and for any G28 (a
-            # "G28 Z" alone too): the routines that need a home and the automatic mode go by this
-            self._homed = True                    # any home (ours, a job's, LightBurn's)
+        if _g28_axes(cmd) is not None:
+            # counted when the line is sent, not when the home has finished. Only a home of all
+            # three axes (a bare G28: ours and the automatic one; "G28 X Y Z": LightBurn's Home
+            # button) makes the machine "homed": the routines that need a home and the automatic
+            # mode go by this, and a "G28 Z" or "G28 X Y" leaves an axis unhomed.
+            if _g28_homes_all(cmd):
+                self._homed = True                # a whole home (ours, a job's, LightBurn's)
+            # any G28 moves where an axis counts from (a height map made before it is stale), and
+            # the automatic mode waits for it to finish
             self._homed_at = time.time()
             self._auto_offset = None              # the work offset the automatic mode met: the mode check looks again
             if _g28_homes_x(cmd):
                 # X homes ~12 mm differently with the probe on than with the 10W seated (2026-11-22):
                 # note which head this home was made with, once it has finished. A G28 Y or Z (the
                 # rotary routine's, back from the housing touch) leaves X, and that note, alone.
+                # With no probe board set there is no probe to home with, and nothing reads the
+                # note (the rotary measurement needs the probe): no questions 40 s after each home.
                 self._homed_head = None
-                threading.Thread(target=self._note_homed_head, name="laserheightprobe-homed-head", daemon=True).start()
+                if str(self._settings.get(["esp_url"]) or "").strip():
+                    threading.Thread(target=self._note_homed_head, name="laserheightprobe-homed-head",
+                                     daemon=True).start()
             if self._mesh_loaded():
                 # in laser mode G28 leaves levelling OFF (seen 2026-11-21): put the map back on at
                 # once, queued straight after the home, before any burn can follow it
@@ -1065,6 +1117,36 @@ class LaserHeightProbePlugin(
             out["mm_per_px"] = dm.mm_per_px(z, out["h"])
         return out
 
+    def _dot_clearance(self, ctx, lowest, what, flat=False):
+        """Before a red-dot routine moves: is its lowest head Z (machine Z) high enough here?
+        The reading heights are fixed machine heights, so what clears under the module depends
+        on this machine's bed and module gap: with the head at Z the module's lowest point is
+        Z - (the surface's focus Z - module_gap) above the working surface (ctx["hood_touch_z"]
+        is the head Z at which it would touch). It must pass at least closeup_min_clearance above
+        the tallest thing that may stand there: the "Tallest object" setting (closeup_max_height),
+        or nothing at all when the routine is for flat paper only (flat: the calibration, whose
+        tick box says so). Returns the clearance (mm). Raises ValueError naming the numbers."""
+        tall = 0.0 if flat else float(ctx["max_height"])
+        least = float(ctx["min_clearance"])
+        above = lowest - ctx["hood_touch_z"]              # the module's lowest point above the surface
+        clearance = above - tall
+        if clearance >= least - 1e-6:
+            return clearance
+        over = "what is on the bed" if ctx.get("platform") else "the bed"
+        if above < least - 1e-6:
+            raise ValueError("%s is refused: it goes down to Z%.0f, where the laser module's lowest point would be "
+                             "%.1f mm above %s (it meets the surface at Z%.1f: the focus height less the Module gap). "
+                             "The least allowed is %g mm (Hood clearance). The red dot's reading heights are fixed "
+                             "machine heights, and they do not fit this machine's bed height"
+                             % (what, lowest, above, over, ctx["hood_touch_z"], least))
+        fits = int(math.floor(above - least + 1e-9))
+        raise ValueError("%s is refused: it goes down to Z%.0f, where the laser module's lowest point would be %.1f mm "
+                         "above %s. That is %.1f mm %s an object %g mm tall (Tallest object), and the least allowed "
+                         "is %g mm (Hood clearance). If nothing taller than %d mm is on the bed, set Tallest object to "
+                         "%d mm or less (Settings, OctoBurn, Head camera and close-ups, Advanced) and try again"
+                         % (what, lowest, above, over, abs(clearance), "above" if clearance >= 0 else "BELOW the top of",
+                            tall, least, fits, fits))
+
     def _dot_z(self, data, ctx, default):
         """The head height a red-dot routine reads from (z in the request): never below DOT_Z_MIN,
         the floor the calibration uses, nor above the Z soft limit."""
@@ -1084,6 +1166,10 @@ class LaserHeightProbePlugin(
         self._dot_platform_check(platform)
         lb = (_number(data, "x", -XY_BOX, XY_BOX), _number(data, "y", -XY_BOX, XY_BOX))
         z1 = self._dot_z(data, ctx, DOT_Z_HIGH + platform)
+        # the second reading is from DOT_STANDOFF above the surface the first one finds (the bed
+        # at the lowest), and is only taken when that is more than 15 mm below the first
+        lowest = DOT_STANDOFF + platform if DOT_STANDOFF + platform < z1 - 15.0 else z1
+        self._dot_clearance(ctx, lowest, "The red-dot measurement")
         o = ctx["o"]
         target = (lb[0] + o[0], lb[1] + o[1])
         self._door_shut("the red-dot measurement")
@@ -1158,7 +1244,7 @@ class LaserHeightProbePlugin(
         if offsets:
             tops = [t - (radius - math.sqrt(max(0.0, radius * radius - o * o))) for t, o in zip(tops, offsets)]
         z = round(max(max(tops) - bed + DOT_STANDOFF, highest + DOT_ROTARY_CLEAR), 1)
-        if z > (ctx["z_max"] if ctx.get("z_max") is not None else rotary_gcode.Z_MAX) - 5.0:   # the machine's own limit (M211)
+        if z > self._z_top(ctx.get("z_max")) - 5.0:          # the machine's own limit (M211), or the recorded travel
             raise ValueError("the reading height Z%.0f is too near the top of Z" % z)
         ctx["travel_floor"] = max(DOT_ROTARY_TRAVEL, ctx["current"][2])
         self._door_shut("the red-dot check of the rotary object")
@@ -1425,8 +1511,9 @@ class LaserHeightProbePlugin(
             self._auto_retry_at = time.time() + self.AUTO_MODE_RETRY_S
             return None
         self._auto_why = None
-        self._log_line("Mode set automatically (%s): %s" % ("the rotary is plugged in" if d.get("rotary") else "no rotary",
-                                                            out.get("describe")))
+        how = "the rotary is plugged in" if d.get("rotary") else (
+            "no rotary; the material thickness last used, %g mm, is used again: check it before you burn" % data["height"])
+        self._log_line("Mode set automatically (%s): %s" % (how, out.get("describe")))
         return out
 
     AUTO_HOME_WAIT_S = 8.0           # after the detection: its replies must not queue behind the home
@@ -1809,6 +1896,7 @@ class LaserHeightProbePlugin(
         if nx * ny < 4:
             raise ValueError("a map needs a box at least one step across both ways")
         z = self._dot_z(data, ctx, DOT_MAP_Z + ctx.get("platform", 0.0))
+        self._dot_clearance(ctx, z, "The red-dot map")      # every point is read, and the bed crossed, at this height
         o = ctx["o"]
         raw = self._map_raw()
         # points in the probed map's own terms: the surface's Z (G-code and machine) and its focus,
@@ -1888,12 +1976,15 @@ class LaserHeightProbePlugin(
             self._write_json(MAP_PREVIOUS_FILE, old)
             if old.get("source") != "red dot":
                 self._write_json(BED_MAP_FILE, old)
-        if tallest > config["module_gap"] - OBSTACLE_CLEARANCE_MARGIN:
+        if tallest > config["module_gap"] - _obstacle_margin(config["module_gap"]):
             # an object the module cannot clear at bed focus: keep it off it in flat burns (the
             # scan's footprint, in LightBurn mm, grown by a margin: the object may reach past it)
             fp, grow = built["footprint"], 10.0
             self._add_obstacle([fp[0] - o[0] - grow, fp[1] - o[1] - grow, fp[2] - o[0] + grow, fp[3] - o[1] + grow],
                                tallest, "the red-dot mapped object", "red dot", map_created=built.get("created"))
+            self._log_line("The red-dot map added that obstacle by itself: the mapped object is %.1f mm tall, more than "
+                           "the laser module clears at the bed's focus (Module gap %g mm). When the object is off the "
+                           "bed, press Clear obstacles (Camera tab)." % (tallest, config["module_gap"]))
         self._map = built
         self._write_json(MAP_FILE, built)
         if self._mesh_loaded():
@@ -1928,6 +2019,8 @@ class LaserHeightProbePlugin(
         zs = checks.numbers(data.get("z") or [z + platform for z in DOT_CALIB_Z],
                             "z (the head heights the red dot calibrates from)",
                             DOT_Z_MIN + platform, self._z_top(ctx.get("z_max")), least=4, most=12, unit="mm")
+        # the tick box says the bed holds nothing but flat paper: the clearance is over that
+        self._dot_clearance(ctx, min(zs), "The red-dot calibration", flat=True)
         self._door_shut("the red-dot calibration")
         self._closeup_settle(config, ctx)
         if self._grbl is not None:
@@ -2287,7 +2380,7 @@ class LaserHeightProbePlugin(
         # disconnected, Off, a change of what is on the bed or of the machine's travel).
         if self._grbl is not None and self._grbl.context is not None:
             self._grbl.set_context(None)
-            self._log_line("LightBurn bridge disarmed: %s." % why)
+            self._log_line("LightBurn bridge disarmed and the mode withdrawn: %s." % why)
 
     def _work_offset(self):
         """(dx, dy, dz) of any G92 / work origin beyond the home offsets (M206), or raise."""
@@ -2334,9 +2427,13 @@ class LaserHeightProbePlugin(
         config = self._checked_loose()
         self._mesh_guard()                                 # a home since the map was loaded can fade it out
         shift = self._work_offset()
-        # With the height map loaded the firmware's correction at the head can differ from the
-        # map's by up to ~0.16 mm (seen 2026-11-20: its grid sits slightly elsewhere); a real Z
-        # work offset (LightBurn's G92 Z0) is millimetres.
+        # With the height map loaded the step count holds the firmware's lift at the head, which
+        # _work_offset subtracts as heightmap.evaluate models it. On 2026-11-20 the two differed
+        # by up to ~0.16 mm, because the model was plain bilinear and the A350 lays its grid
+        # slightly elsewhere (27 mm a point, not 28); since the firmware's own interpolation is
+        # modelled (2026-11-21, the note in heightmap.py) they match to 0.002 mm. So MESH_Z_TOLERANCE (0.1) is slack over
+        # that match, not room for the old 0.16, which it would refuse. A real Z work offset
+        # (LightBurn's G92 Z0) is millimetres.
         z_tolerance = MESH_Z_TOLERANCE if (self._mesh and self._mesh.get("loaded_at")) else 0.02
         if max(abs(shift[0]), abs(shift[1])) > 0.02 or abs(shift[2]) > z_tolerance:
             raise WorkOffsetError(_work_origin(shift), shift)
@@ -2688,13 +2785,23 @@ class LaserHeightProbePlugin(
         if why:
             raise ValueError(why)
 
-    @staticmethod
-    def _z_top(z_max):
-        """The highest head Z an API request may ask for: the printer's Z soft limit, or the top of
-        the settings' Z range when the printer does not report one."""
-        # Z_BOX is 400, above any Snapmaker 2.0's travel (an A350's is 334): with no M211 answer this
-        # check passes heights the machine cannot reach, and only its soft endstops hold them
-        return z_max if z_max is not None else Z_BOX
+    def _z_top(self, z_max):
+        """The highest head Z an API request may ask for: the printer's Z soft limit as just read
+        (z_max). When that reading names no Z: the limit read earlier on this connection, else the
+        travel the frame guard recorded (frame_z_max). Refused when none of them is known: the top
+        of the settings' Z range (Z_BOX, 400) is above any Snapmaker 2.0's travel (an A350's is
+        334), so it is never taken for the machine's."""
+        if z_max is not None:
+            return z_max
+        seen = getattr(self, "_limits_seen", None)
+        if seen is not None and seen[2] is not None:
+            return seen[2]
+        recorded = self._frame_recorded()
+        if recorded is not None:
+            return recorded[1]
+        raise ValueError("the top of the machine's Z travel is not known: the printer's answer to M211 names no Z "
+                         "limit, and OctoBurn has none on record (it records the travel the first time the printer "
+                         "reports it). A height cannot be checked against the travel, so this is refused")
 
     def _focus_range(self, config, module, z_max):
         """(lowest, highest, why) a focus Z given through the API may be. Lowest: 1 mm under the
@@ -3746,10 +3853,14 @@ class LaserHeightProbePlugin(
         if self._mesh_loaded() and not self._head_over_map():
             where = ctx["current"]
             x, y, z = config["headcam_x"], config["headcam_y"], config["headcam_z"]
+            up = max(z, where[2], closeup_plan.TRAVEL_FLOOR)
+            self._log_line("A height map is loaded in the printer and the head (X%.1f Y%.1f) is outside its area: "
+                           "moving the head up to Z%.1f and over the bed to X%.1f Y%.1f first."
+                           % (where[0], where[1], up, x, y))
             if self._grbl is not None:
                 self._grbl.lock_out("moving the head over the bed")
             try:
-                self._bridge.run(["M5", "G90", "G0 Z%.1f F1500" % max(z, where[2], closeup_plan.TRAVEL_FLOOR),
+                self._bridge.run(["M5", "G90", "G0 Z%.1f F1500" % up,
                                   "G0 X%.1f Y%.1f F4000" % (x, y)], 120.0)
             finally:
                 if self._grbl is not None:
@@ -4089,21 +4200,25 @@ class LaserHeightProbePlugin(
         """After LightBurn's Head photo: the close-up image again on the new overview. LightBurn
         is locked out meanwhile (about 80 s on the test machine): the compose loads the CPU, and a burn
         streamed through the bridge must not stall."""
-        locked = False
+        locked, how = False, "is rebuilt"
         try:
             if self._grbl is not None:
                 if self._grbl.state() != "Idle":
                     return
                 self._grbl.lock_out("rebuilding the close-up image on the new overview")
                 locked = True
+                self._log_line("LightBurn's camera macro took a new overview: the close-up image is being rebuilt on "
+                               "it, and LightBurn's moves are refused until that is done (about a minute and a half).")
             if not self._closeup_tiles:
                 self._closeup_load_last()
             self._closeup_recompose(self._closeup_tiles, own_lock=locked)
         except Exception as exception:                       # noqa: BLE001
             self._logger.info("close-up image not rebuilt after the overview: %s", exception)
+            how = "was not rebuilt (%s)" % exception
         finally:
             if locked:
                 self._grbl.lock_release()
+                self._log_line("The close-up image %s: LightBurn's moves are accepted again." % how)
 
     def _api_closeup_clear(self, data):
         """Back to the overview alone."""
@@ -5548,8 +5663,7 @@ class LaserHeightProbePlugin(
                 return [(cmd, cmd_type)] + [(line, None, {AIR_TAG}) for line in extra[1:]]
         if gcode_ not in self.HEATERS:
             return None
-        m = re.search(r"\bS(\d+(?:\.\d+)?)", cmd or "")
-        if m is None or float(m.group(1)) == 0:
+        if not _heats(cmd):
             return None                                    # a heater off is always fine
         detected = self._detected or {}
         if not detected.get("laser"):
@@ -6862,7 +6976,7 @@ class LaserHeightProbePlugin(
             surface = focus_z - bed_focus
         except ValueError:
             surface = 0.0                              # unknown: assume burning on the bed
-        limit = surface + config["module_gap"] - OBSTACLE_CLEARANCE_MARGIN
+        limit = surface + config["module_gap"] - _obstacle_margin(config["module_gap"])
         loaded = (self._map or {}).get("created") if self._mesh_loaded() else None
         out = []
         for ob in self._obstacles():
@@ -7060,27 +7174,53 @@ class LaserHeightProbePlugin(
 
     def _check_mesh_before_print(self):
         """A height map is still marked loaded. That is fine for a laser job, never for a print:
-        a 3D print over a height map instead of the print mesh drives the nozzle into the plate."""
+        a 3D print over a height map instead of the print mesh drives the nozzle into the plate.
+        So the print goes on only when the printer has said a laser is fitted, or its mesh has
+        been read and is the print mesh again. Whatever cannot be read or checked cancels it."""
         self._hold(True)
         try:
-            head = meshload.read_toolhead(self._bridge)
-            if head.upper() not in meshload.LASER_HEADS:
-                if meshload.matches(self._bridge, self._mesh["backup"]):
-                    self._clear_mesh("Print start: the printer has its print mesh, height map "
-                                     "unloaded.")
-                    return
-                self._printer.cancel_print()
-                self._mesh_warning = ("Print cancelled: the toolhead is %s but the printer's mesh is "
-                                      "not the print mesh the plugin copied. Power-cycle the printer "
-                                      "(it reloads the print mesh from flash) and reconnect; if the "
-                                      "mesh still differs, recalibrate it with NozzleTouch." % head)
-                self._log_line(self._mesh_warning)
-                self._plugin_manager.send_plugin_message(
-                    self._identifier, dict(type="failed", mode="mesh", message=self._mesh_warning))
-        except Exception as exception:                       # noqa: BLE001
-            self._logger.warning("could not check the toolhead at print start: %s", exception)
+            try:
+                head = meshload.read_toolhead(self._bridge)
+            except Exception as exception:                   # noqa: BLE001
+                self._mesh_print_cancel("Print cancelled: a laser height map is still loaded in the printer, and "
+                                        "which head is fitted could not be read (%s). With the print head on, the "
+                                        "nozzle would follow the laser's map into the plate. If this is a 3D print, "
+                                        "power-cycle the printer (it reloads the print mesh from flash) and reconnect; "
+                                        "for a laser job, check the connection and start it again." % exception)
+                return
+            if head.upper() in meshload.LASER_HEADS:
+                return                                       # a laser job through OctoPrint
+            try:
+                back = meshload.matches(self._bridge, self._mesh["backup"])
+            except Exception as exception:                   # noqa: BLE001
+                self._mesh_print_cancel("Print cancelled: the toolhead is %s and a laser height map is still marked as "
+                                        "loaded, and the printer's mesh could not be read to see whether it is the "
+                                        "print mesh again (%s). Power-cycle the printer (it reloads the print mesh "
+                                        "from flash), reconnect and start the print again." % (head, exception))
+                return
+            if back:
+                self._clear_mesh("Print start: the printer has its print mesh, height map "
+                                 "unloaded.")
+                return
+            self._mesh_print_cancel("Print cancelled: the toolhead is %s but the printer's mesh is "
+                                    "not the print mesh the plugin copied. Power-cycle the printer "
+                                    "(it reloads the print mesh from flash) and reconnect; if the "
+                                    "mesh still differs, recalibrate it with NozzleTouch." % head)
         finally:
             self._hold(False)
+
+    def _mesh_print_cancel(self, message):
+        """Cancel a print that started with a laser height map loaded, and say why: the warning on
+        the tab, the Activity log and a pop-up."""
+        try:
+            self._printer.cancel_print()
+        except Exception as exception:                       # noqa: BLE001
+            self._logger.exception("could not cancel the print")
+            message += " CANCELLING FAILED (%s): stop the print yourself." % exception
+        self._mesh_warning = message
+        self._log_line(message)
+        self._plugin_manager.send_plugin_message(
+            self._identifier, dict(type="failed", mode="mesh", message=message))
 
     # -- 3D printing: the bed mesh (bedmesh.py) ----------------------------------
     #
@@ -7355,11 +7495,16 @@ class LaserHeightProbePlugin(
 
     def _bed_event(self, event):
         if event == Events.PRINT_STARTED:
-            self._bed_print_begin(sync=False)             # in case the start script hook was not called
+            try:
+                self._bed_print_begin(sync=False)         # in case the start script hook was not called
+            except Exception as exception:                # noqa: BLE001
+                self._bed_begin_failed(exception)
         elif event in ("PrintDone", "PrintFailed", "PrintCancelled"):
             self._bed_job = None
+            self._bed_begin_failed_at = 0.0               # the next print's guard speaks for itself
         elif event in (getattr(Events, "CONNECTED", "Connected"), Events.DISCONNECTED, Events.ERROR):
             self._bed_job = None
+            self._bed_begin_failed_at = 0.0
             self._bed_reading = None                      # a power cycle or a head swap may lie in between
 
     def bed_script_hook(self, comm_instance, script_type, script_name, *args, **kwargs):
@@ -7369,8 +7514,8 @@ class LaserHeightProbePlugin(
         try:
             if script_type == "gcode" and script_name == "beforePrintStarted":
                 self._bed_print_begin(sync=True)
-        except Exception:                                    # noqa: BLE001
-            self._logger.exception("the bed mesh guard could not start")
+        except Exception as exception:                       # noqa: BLE001
+            self._bed_begin_failed(exception)
         return None
 
     def _bed_take_hold(self, blocking):
@@ -7439,8 +7584,9 @@ class LaserHeightProbePlugin(
                     return
             job["levelling_off"] = reading.get("levelling") is False
             self._bed_judge(job, guard, reading, temperatures, after_home=False)
-        except Exception:                                    # noqa: BLE001
+        except Exception as exception:                       # noqa: BLE001
             self._logger.exception("the bed mesh guard failed at the start of a print")
+            self._bed_failed(job, guard, exception, temperatures, bedmesh.BEFORE_FIRST_MOVE)
         finally:
             with self._bed_lock:
                 job["checked"] = True
@@ -7465,8 +7611,9 @@ class LaserHeightProbePlugin(
                 return
             job["levelling_off"] = reading.get("levelling") is False
             self._bed_judge(job, guard, reading, temperatures, after_home=True)
-        except Exception:                                    # noqa: BLE001
+        except Exception as exception:                       # noqa: BLE001
             self._logger.exception("the bed mesh guard failed after the print's home")
+            self._bed_failed(job, guard, exception, temperatures, bedmesh.AFTER_HOME)
         finally:
             if held:
                 self._bed_release_hold()
@@ -7494,6 +7641,48 @@ class LaserHeightProbePlugin(
                                                 "Printing page first."))
         elif guard == "warn":
             self._bed_note(job, "warn", "notice", "Bed mesh warning", what + ". The print goes on.")
+
+    def _bed_failed(self, job, guard, exception, temperatures, when):
+        """The guard's own code failed (a fault in the plugin, not an answer from the printer), so
+        the mesh was not checked. Hold: the print is cancelled, as for a mesh that could not be
+        read, unless "Print anyway" was pressed for it. Otherwise the user is warned and the print
+        goes on. Nothing more for a job that is already over (cancelled, or not a print)."""
+        if job["over"]:
+            return
+        what = ("The bed mesh guard failed before it could check the mesh (%s: %s)"
+                % (type(exception).__name__, exception))
+        if guard == "hold" and not job["allowed"]:
+            self._bed_stop(job, "Print cancelled: the bed mesh could not be checked",
+                           bedmesh.stop_message(what, temperatures, when,
+                                                "Start it again, or press \"Print anyway\" on the OctoBurn tab's "
+                                                "Printing page first. If it happens again, octoprint.log has the "
+                                                "details to report."))
+        else:
+            self._bed_note(job, "warn", "notice", "Bed mesh warning",
+                           what + ". The mesh was not checked and the print goes on.")
+
+    def _bed_begin_failed(self, exception):
+        """The guard could not even start (the start script hook, or the PrintStarted event). The
+        hook must not wait, so the cancelling is left to a thread. Not for a job on a laser or CNC
+        head, which is not a print. A guard mode that cannot be read counts as hold."""
+        self._logger.exception("the bed mesh guard could not start")
+        try:
+            if bedmesh.head_kind((self._detected or {}).get("toolhead")) in ("laser", "cnc"):
+                return
+            guard, auto = self._bed_modes()
+            if guard == "off" and auto == "off":
+                return
+        except Exception:                                    # noqa: BLE001
+            guard = "hold"
+        with self._bed_begin_lock:
+            now = time.time()
+            if now - self._bed_begin_failed_at < BED_SAME_START_S:
+                return                                       # the hook and the event of one print: said once
+            self._bed_begin_failed_at = now
+        allowed = now < self._bed_allow_until or bool((self._bed_job or {}).get("allowed"))   # "Print anyway"
+        job = dict(over=False, allowed=allowed)
+        threading.Thread(target=self._bed_failed, name="laserheightprobe-bedmesh", daemon=True, args=(
+            job, guard, exception, self._bed_temperatures(), bedmesh.BEFORE_FIRST_MOVE)).start()
 
     def _bed_job_target(self, temperatures):
         """The bed temperature of the print that is starting: the first one its file sets, else

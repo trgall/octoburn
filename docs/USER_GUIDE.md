@@ -475,8 +475,16 @@ mistakes. They do not replace you.
   printer still does not answer, and keeps trying if the switch cannot be reached.
 - **Rotary speed.** Rotary moves never turn faster than 1500 deg/min by default. Faster burn
   moves are slowed with their power scaled down to match, so the burn depth stays the same.
-- **Air purifier.** It starts with the burn, picks its gear from the smoke the air sensor sees,
-  and runs on until the air is clear.
+- **Air purifier.** It does not start with the burn. It starts once a job has burned 300 joules
+  of laser energy (10 W at full power for 30 seconds), or at once when the air sensor reads much
+  more fine dust than before the job (PM2.5 up by 300 micrograms per cubic metre). Its gear
+  follows the recent laser power while burning (gear 2 above 4 W, gear 3 above 8 W) and the
+  smoke afterwards. After the last burn it runs on until two readings in a row are "bearable",
+  which is not clean: PM2.5 within 150 of what it was before the job. It runs on for at least
+  60 seconds (180 after a heavy burn) and stops after 20 minutes at the latest, even if the air
+  is still bad. With no air sensor it runs on a timer worked out from the energy burned. The
+  numbers are settings (Air purifier). More:
+  [why does it do that](WHY_IT_DOES_THAT.md#the-air-purifier).
 - **The network.** The LightBurn link (GRBL over TCP) has no password. Let only the LightBurn
   computer reach port 2323 through the OctoPrint host's firewall.
 
