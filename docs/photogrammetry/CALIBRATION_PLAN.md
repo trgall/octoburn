@@ -140,7 +140,7 @@ value does not exist in the code. Status is for this machine.
 | B6 | Thickness sensor: where the dot lands | offset `(dx, dy)` at bed level plus a slope per mm of height (the ray leaves about 30 degrees off vertical, so the landing point moves about 0.58 mm per mm of height [I]) | The reading belongs to a different spot than assumed: matters at edges and on slopes | none (`--dot-offset` in the offline tool) | head + (-3, -1) +-2 mm, found on an 11 mm object [M]; the slope is not measured |
 | B7 | Thickness sensor: failures | none (reject rule) | A bad reading used as a height | none for this sensor | No reading on edges and polished stone; about -75 mm past the bed [M]. Must be rejected, never read as low |
 | B8 | Octoburn's own red-dot gauge | `DotModel` a, b, c, row line, ray | Adds to `h` | `closeup/dot_model.json` (`redot.py`) | Not calibrated here. 0.3 to 0.6 mm [U] |
-| B9 | Stereo height | height grid, zero = the calibration sheet's plane | Adds to `h`; tilt of the reference plane becomes a tilt of every map | `stereo.py` (offline) | 0.15 mm SD on paper; granite 9.89 mm against 9.8 to 10.0, with an unexplained 1.4 mm tilt across the tile [M] |
+| B9 | Stereo height | height grid, zero = the calibration sheet's plane | Adds to `h`; tilt of the reference plane becomes a tilt of every map | `tools/offline/stereo.py` (offline) | 0.15 mm SD on paper; granite 9.89 mm against 9.8 to 10.0, with an unexplained 1.4 mm tilt across the tile [M] |
 | B10 | Material not flat (curl, lifted paper) | none (clamp it, or map it) | Focus and parallax, locally | none | [A] loose paper lifts 0.5 to 1 mm |
 
 ### 4.3 Camera
@@ -567,12 +567,12 @@ check must simply be habitual. This is an open question.
 | B1 bed focus Z | `flat_bed_z` + `laser_modules` focus offset; `_dot_bed_focus()` | a direct per-module bed focus for probe-less machines; a UI field (`flat_bed_z` has none) |
 | B3 lowest-point gap | `calibration.FOCAL_10W`; `map_focus_gap` (height-map warning only; now one setting, `module_gap`) | a per-module measured value used by `hood_touch_z()` and `_active_obstacles()`; the conservative rule |
 | A2 backlash | `bridge_backlash_x`; `FlatEmitter` (`rotary_gcode.py`, the `bx` logic); `closeup_approach_mm` | default 0; `bridge_backlash_y`; the step 3 generator and solver |
-| C1 to C7, C9, C10 | `camera_model.py`, `closeup/camera_model.json`, `calib_solve.solve_board`, `sheet_calib.py` | `sheet_calib` not wired into the plugin; `z_range` not enforced |
+| C1 to C7, C9, C10 | `camera_model.py`, `closeup/camera_model.json`, `calib_solve.solve_board`, `tools/offline/sheet_calib.py` | `sheet_calib` not wired into the plugin; `z_range` not enforced |
 | C8 `t` | `CameraModel.t`, `o_burn`, `calib_solve.solve_tie` | an explicit "tied" state; fixed-arrival crosses |
 | B2 | `height_map.json`, `heightmap.py`, firmware mesh; `sheet_calib` `gx, gy` (discarded); the plane stage A fits with the head's moves as the ruler (`CameraModel.bed_plane`, PLAN.md) | a sensor-grid source |
-| B5 to B7 | offline only (`fusion.py`, `tools/`) | a provider for the touchscreen sensor with reject and anchor rules; stored landing offset |
+| B5 to B7 | offline only (`tools/offline/fusion.py`, `tools/`) | a provider for the touchscreen sensor with reject and anchor rules; stored landing offset |
 | B8 | `redot.py`, `closeup/dot_model.json` | nothing; not yet calibrated on this machine |
-| B9 | `stereo.py`, `locate.py`, `fusion.py` (offline) | wiring (PLAN M3, M4) |
+| B9 | `stereo.py`, `locate.py`, `fusion.py` (offline: in `tools/offline/`) | wiring (PLAN M3, M4) |
 | D4, D5, D7 | LightBurn | a measured record; nothing in the plugin |
 | P1 to P3 | netcut `register.py` | marker detection in the plugin returning corners in LightBurn mm; scale and residual limits |
 | Provenance, tiers, "check due" | `created`, `residuals`, `z_range` in the camera model only | everywhere else |

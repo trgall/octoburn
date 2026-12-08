@@ -55,6 +55,11 @@ python tools/bump_build.py --show  # prints the current one
   `test_a_disarm_in_the_middle_of_a_job_ends_it_in_an_alarm`.
 - The tests run without OctoPrint installed. `tests/conftest.py` mounts the package under the name
   `lhp_pkg`, and `tests/fakes.py` stands in for the printer, the settings and the plugin manager.
+- A module the plugin does not import is not installed with it: it lives in `tools/offline`
+  (the offline photogrammetry, the surface simulator, the resume planner). The tests and the
+  tools import those under `lhp_pkg` too, and they import the package's modules relatively.
+  `tests/test_imports.py` fails if a module of the package imports one of them: move it into
+  the package in the commit that first uses it.
 - A test that needs more than a few seconds is marked `@pytest.mark.slow`.
 - Tests read only files inside the repository. Fixtures live in `tests/data`.
 - Give every wait a timeout. A test that can hang will, in CI, at the worst time.

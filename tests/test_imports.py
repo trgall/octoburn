@@ -49,3 +49,52 @@ def test_the_guard_sees_a_top_level_import(tmp_path):
     bad.write_text("import numpy as np\ntry:\n    import cv2\nexcept ImportError:\n    cv2 = None\n"
                    "def f():\n    import PIL\n")
     assert _top_level_imports(str(bad)) == ["numpy", "cv2"]
+
+
+# -- the modules that are not installed ----------------------------------------------------------
+# tools/offline holds modules written like the package's own (the tests and the tools import them
+# under the same name, see conftest.py) but left out of the installed plugin. So nothing in the
+# package may import one of them, not even inside a function: on a machine it would not be there.
+OFFLINE = os.path.join(os.path.dirname(__file__), os.pardir, "tools", "offline")
+
+
+def _offline_names():
+    return sorted(name[:-3] for name in os.listdir(OFFLINE) if name.endswith(".py"))
+
+
+def _package_imports(path):
+    """The package's modules a file imports, at any depth: `from . import a`, `from .a import b`,
+    and the same through the package's full name."""
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), path)
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            parts = (node.module or "").split(".")
+            if node.level == 0 and parts[0] != "octoprint_laserheightprobe":
+                continue
+            inner = parts if node.level else parts[1:]
+            found.update([inner[0]] if inner and inner[0] else [alias.name for alias in node.names])
+        elif isinstance(node, ast.Import):
+            found.update(alias.name.split(".")[1] for alias in node.names
+                         if alias.name.startswith("octoprint_laserheightprobe."))
+    return found
+
+
+def test_the_offline_modules_are_the_ones_expected_and_none_has_a_twin_in_the_package():
+    assert _offline_names() == ["fusion", "locate", "resume", "sheet_calib", "stereo", "surface_sim", "surface_sources"]
+    assert [name for name in _offline_names() if os.path.exists(os.path.join(PACKAGE, name + ".py"))] == []
+
+
+@pytest.mark.parametrize("name", list(_modules()))
+def test_no_module_of_the_installed_package_imports_an_offline_module(name):
+    used = _package_imports(os.path.join(PACKAGE, name)) & set(_offline_names())
+    assert used == set(), "%s imports %s, which is in tools/offline and not installed with the plugin" % (name, sorted(used))
+
+
+def test_the_offline_guard_sees_an_import_inside_a_function(tmp_path):
+    bad = tmp_path / "bad.py"
+    bad.write_text("from .surface import INF\nimport os\n"
+                   "def f():\n    from . import stereo, heightmap\n    from .fusion import fuse\n"
+                   "    import octoprint_laserheightprobe.locate\n    from octoprint_laserheightprobe import resume\n")
+    assert _package_imports(str(bad)) == {"surface", "stereo", "heightmap", "fusion", "locate", "resume"}
