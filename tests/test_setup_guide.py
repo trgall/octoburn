@@ -26,6 +26,7 @@ def done_facts(**changes):
         camera_model=dict(z_range=[80.0, 330.0], bed_plane=True, since="2026-12-05"),
         standoff=dict(value=80.0, lo=80.0, hi=150.0, ok=True, suggest=None),
         dot_calibrated=True, burns=3, markers=dict(ok=True, found=4, rms=0.06, message=None), meshes=2,
+        kit=dict(flag=True, fitted="yes", mismatch=False, why=None),
     )
     facts.update(changes)
     return facts
@@ -45,7 +46,7 @@ def test_a_fresh_install_has_every_minimum_step_to_do_and_the_safety_kit_comes_f
     assert "press Detect" in steps["machine"]["detail"]
     assert steps["purifier"]["state"] == "optional" and steps["height_map"]["state"] == "optional"
     assert [lv["id"] for lv in out["levels"]] == ["minimum", "medium", "fine"]      # no 3D printing until asked
-    assert 12 <= len(out["steps"]) <= 18
+    assert 12 <= len(out["steps"]) <= 19
 
 
 def test_an_owner_without_the_probe_board_is_told_to_type_the_bed_height_in_the_settings():

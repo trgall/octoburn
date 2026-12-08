@@ -37,6 +37,8 @@ class FakeSnapmaker(object):
         self.fail_m421_at = None        # (i, j) refused with an error
         self.g1029_start = (52.0, 43.0)
         self.xy_max = xy_max
+        self.z_max = 330.0              # the top of the Z travel (M211), where G28 leaves the head
+        self.kit = False                # the touchscreen's Quick Swap Kit setting (M1005's "kits:" line)
         self.x = self.y = 0.0
         self.b = 0.0                    # rotary, degrees
         self.rotary = True              # rotary module online: M114 reports B
@@ -50,6 +52,21 @@ class FakeSnapmaker(object):
         self.listeners = []             # called after every move with the machine
         self.hooks = []                 # called before every command with (machine, command)
 
+
+    def set_kit(self, on):
+        """Switch the touchscreen's Quick Swap Kit setting, as the firmware does it: Y max and Z max
+        15 mm lower with it on (Configuration.h, INSTALL_QUICK_CHANGE_ADAPTER_LENGTH_CHANGE_Y / _Z),
+        so every physical point gets another number."""
+        if bool(on) != self.kit:
+            by = -15.0 if on else 15.0
+            self.kit = bool(on)
+            self.xy_max = (self.xy_max[0], self.xy_max[1] + by)
+            self.z_max += by
+
+    def m1005(self):
+        """M1005 as firmware SM2-4.7.2 prints it (M1005_1007.cpp): the kits line only with a kit set."""
+        return (["Marlin SM2-4.7.2", "Compiled: Jun  3 2024, 17:42:45", "PACKAGE: Snapmaker_V4.7.2"]
+                + (["kits: quick_change_kit"] if self.kit else []) + ["Machine Size: L"])
 
     def levelling_dz(self):
         """What the firmware adds to Z with levelling on: the mesh at the machine X, Y (the step
@@ -79,7 +96,7 @@ class FakeSnapmaker(object):
                     continue
                 value = getattr(self, axis.lower()) + params[axis] if self.relative else params[axis]
                 if self.soft_endstops:
-                    high = {"X": self.xy_max[0], "Y": self.xy_max[1], "Z": 330.0}[axis]
+                    high = {"X": self.xy_max[0], "Y": self.xy_max[1], "Z": self.z_max}[axis]
                     value = min(max(value, 0.0), high)
                 setattr(self, axis.lower(), value)
             if "B" in params:
@@ -88,7 +105,7 @@ class FakeSnapmaker(object):
                 listener(self)
         elif code == "G28":
             axes = [w[0] for w in words[1:] if w[0] in "XYZ"] or ["X", "Y", "Z"]
-            for axis, home in (("X", 0.0), ("Y", 0.0), ("Z", 330.0)):
+            for axis, home in (("X", 0.0), ("Y", 0.0), ("Z", self.z_max)):
                 if axis in axes:
                     setattr(self, axis.lower(), home)
             self.relative = False
@@ -97,8 +114,10 @@ class FakeSnapmaker(object):
         elif code == "M211":
             if "S" in params:
                 self.soft_endstops = params["S"] != 0
-            replies.append("echo:Soft endstops: %s  Min:  X0.00 Y0.00 Z0.00   Max:  X%.2f Y%.2f Z330.00"
-                           % ("On" if self.soft_endstops else "Off", self.xy_max[0], self.xy_max[1]))
+            replies.append("echo:Soft endstops: %s  Min:  X0.00 Y0.00 Z0.00   Max:  X%.2f Y%.2f Z%.2f"
+                           % ("On" if self.soft_endstops else "Off", self.xy_max[0], self.xy_max[1], self.z_max))
+        elif code == "M1005":
+            replies += self.m1005()
         elif code == "M114":
             replies.append("X:%.2f Y:%.2f Z:%.2f E:0.00%s Count X:%d Y:%d Z:%d"
                            % (self.x, self.y, self.z, " B:%.2f" % self.b if self.rotary else "",
@@ -496,7 +515,8 @@ class FakePrintHead(FakeSnapmaker):
     def _print_head(self, code, words, command):
         params = dict((w[0], float(w[1:])) for w in words[1:] if len(w) > 1 and re.match(r"^-?\d*\.?\d+$", w[1:]))
         if code == "M1005":
-            return recorded("m1005_3dp.txt")[:-1]
+            lines = recorded("m1005_3dp.txt")[:-1]
+            return lines[:-1] + (["kits: quick_change_kit"] if self.kit else []) + lines[-1:]
         if code == "M1006":
             return ["Tool Head: %s" % self.toolhead]
         if code == "M119":

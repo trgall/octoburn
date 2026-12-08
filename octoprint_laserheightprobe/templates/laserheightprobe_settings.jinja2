@@ -32,6 +32,31 @@
     </div>
   </div>
   <div class="control-group">
+    <label class="control-label" for="lhp-set-quick_swap_fitted">Quick-swap kit fitted</label>
+    <div class="controls">
+      <select id="lhp-set-quick_swap_fitted" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.quick_swap_fitted">
+        <option value="">Not answered</option>
+        <option value="yes">Yes: the quick-swap kit is fitted</option>
+        <option value="no">No: no quick-swap kit</option>
+      </select>
+      <span class="help-block">Is the quick-swap kit (the plates that let the tool head and the platform be swapped without screws) fitted on this machine? OctoBurn cannot sense it, so answer once. The touchscreen has its own Quick Swap Kit setting, which must say the same: OctoBurn reads it from the printer and warns when the two disagree.</span>
+      <span class="help-block"><strong>Set the touchscreen's setting before calibrating anything.</strong> Switching it moves the machine's Y and Z numbers by 15 mm, so the bed height, the beam offset, the camera and red-dot calibrations and stored meshes set before it must all be set again.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <div class="controls" data-bind="allowBindings: false">
+      <div id="laserheightprobe_frame">
+        <span class="help-block"><strong>Machine travel when the heights were set:</strong> <span data-bind="text: frameRecordedText"></span> <span data-bind="text: frameMachineText"></span></span>
+        <div class="alert alert-error" role="alert" data-bind="visible: frameText">
+          <i class="fas fa-exclamation-triangle"></i> <span data-bind="text: frameText"></span>
+        </div>
+        <button type="button" class="btn" data-bind="click: frameAccept, enable: frameCanAccept"><i class="fas fa-check"></i> Confirm the machine's new travel</button>
+        <span class="help-block" data-bind="visible: frameAcceptMessage, text: frameAcceptMessage"></span>
+        <span class="help-block">Where the machine's Y and Z travel end (the printer's M211). OctoBurn records it the first time it reads it, and refuses to use the bed height and the calibrations when the machine reports another travel: the touchscreen's Quick Swap Kit setting moves it by 15 mm, and every stored height with it. Set the bed height, the beam offset's Y and the overview pose again first, then press the button. It changes no height itself. The camera calibration, the red dot, stored meshes and height maps made with the old travel stay refused after it, until each is made again.</span>
+      </div>
+    </div>
+  </div>
+  <div class="control-group">
     <label class="control-label" for="lhp-set-laser_modules">Modules</label>
     <div class="controls">
       <textarea rows="4" id="lhp-set-laser_modules" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.laser_modules"></textarea>

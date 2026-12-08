@@ -8,7 +8,8 @@ go. What the plugin cannot know (goggles, LightBurn's device, "arming is my acti
 tick, kept in the setup_ticks setting as step id -> the date it was ticked.
 
 Levels (docs/FIRST_SETUP.md, docs/photogrammetry/CALIBRATION_PLAN.md section 6):
-- minimum: a safe first burn on flat stock (with or without the probe board);
+- minimum: a safe first burn on flat stock (with or without the probe board), with the
+  touchscreen's quick-swap kit setting matching what is fitted before any height is stored;
 - medium: placing designs by the head camera, and heights from the red dot;
 - fine: the wide calibration, backlash, sheet markers and an optional height map;
 - printing: only shown when the "I also 3D print" tick is set.
@@ -136,6 +137,39 @@ def _machine(f):
         return step("todo", "The %s is on the head, but the enclosure door has not been read yet: press Detect." % name)
     said = "no enclosure door" if door is None else "the door read (%s now)" % door
     return step("done", "The %s is on the head and will fire; %s." % (name, said))
+
+
+def _kit(f):
+    """Is the quick-swap kit fitted, and does the touchscreen say the same? Done only when the
+    owner has answered AND the answer agrees with the setting read from the printer (M1005): the
+    setting moves the machine's Y and Z numbers by 15 mm, so it has to be right before any height
+    is stored."""
+    why = ("The touchscreen's Quick Swap Kit setting moves the machine's Y and Z numbers by 15 mm, so it must match "
+           "what is fitted before any height or calibration is stored.")
+    title = "Is the quick-swap kit fitted? The touchscreen must say the same."
+    go = _go_settings("lhp-set-quick_swap_fitted", "Quick-swap kit fitted")
+    kit = f.get("kit") or {}
+    fitted, flag = kit.get("fitted"), kit.get("flag")
+    said = {True: "on", False: "off"}.get(flag)
+
+    def step(state, detail):
+        return _step(f, "kit", "minimum", title, state, why, detail, go=go)
+    if kit.get("mismatch"):
+        return step("attention", kit.get("why") or "Your answer and the touchscreen's setting disagree.")
+    if fitted is None:
+        detail = ("Not answered: say whether the quick-swap kit is fitted in Settings > OctoBurn > The bed and the "
+                  "laser module > Quick-swap kit fitted.")
+        if said:
+            detail += " The touchscreen's Quick Swap Kit setting is %s." % said
+        if kit.get("why"):
+            detail += " " + kit["why"]
+        return step("todo", detail)
+    answer = "fitted" if fitted == "yes" else "not fitted"
+    if flag is None:
+        return step("todo", "You answered that the kit is %s, but the touchscreen's setting has not been read from the "
+                            "printer yet: connect the printer and press Detect at the right of the status strip."
+                    % answer)
+    return step("done", "The kit is %s, and the touchscreen's Quick Swap Kit setting is %s: they agree." % (answer, said))
 
 
 def _home(f):
@@ -494,7 +528,7 @@ def _filament(f):
 ORDER = (
     lambda f: _manual(f, "safety", "minimum", "Goggles, enclosure and extinguisher",
                       "The beam and its reflections blind, and a burn can catch fire: these stand between you and both."),
-    _machine, _home, _bridge, _lightburn, _bed_focus, _module_gap,
+    _machine, _kit, _home, _bridge, _lightburn, _bed_focus, _module_gap,
     lambda f: _manual(f, "arming", "minimum", "Arming is your action",
                       "OctoBurn never arms the laser or starts a burn by itself: you arm it on the Burn tab for each "
                       "burn and stay with the machine.",
@@ -505,7 +539,7 @@ ORDER = (
     _bed_mesh, _filament,
 )
 
-STEP_IDS = ("safety", "machine", "home", "bridge", "lightburn", "bed_focus", "module_gap", "arming", "first_burn",
+STEP_IDS = ("safety", "machine", "kit", "home", "bridge", "lightburn", "bed_focus", "module_gap", "arming", "first_burn",
             "beam_offset", "purifier", "camera", "camera_calibration", "red_dot", "backlash", "wide_calibration",
             "markers", "height_map", "bed_mesh", "filament")
 

@@ -753,7 +753,7 @@ def test_nothing_the_plugin_sends_for_the_mesh_is_on_the_never_send_list(module,
     assert machine.harmful == [] and len(machine.sent) > 60
     for command in machine.sent:
         assert bedmesh.screen(command) is None, command
-        assert command.split()[0] in ("M1005", "M1006", "M420", "M421", "G1029", "M500", "M400", "M114", "M118"), command
+        assert command.split()[0] in ("M1005", "M1006", "M211", "M420", "M421", "G1029", "M500", "M400", "M114", "M118"), command
 
 
 def test_the_start_hook_returns_at_once_even_when_the_guard_is_busy(module, tmp_path):

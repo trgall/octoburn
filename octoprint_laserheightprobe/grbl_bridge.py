@@ -1003,9 +1003,10 @@ class FlatContext(_Context):
     mode = "flat"
 
     def __init__(self, focus_z, offset_x=0.0, offset_y=0.0, bounds=(0.0, 0.0, 320.0, 350.0),
-                 seg_max=5.0, backlash_x=0.0, obstacles=None, **kw):
+                 seg_max=5.0, backlash_x=0.0, obstacles=None, z_max=None, **kw):
         _Context.__init__(self, **kw)
         self.focus_z, self.ox, self.oy, self.bounds = focus_z, offset_x, offset_y, bounds
+        self.z_max = z_max                    # the machine's Z limit (M211), None when not known: a hop's ceiling
         self.seg_max = seg_max
         self.backlash_x = backlash_x
         self.obstacles = list(obstacles or [])
@@ -1015,7 +1016,7 @@ class FlatContext(_Context):
 
     def emitter(self):
         return FlatEmitter(self.focus_z, self.ox, self.oy, self.bounds, seg_max=self.seg_max,
-                           backlash_x=self.backlash_x, obstacles=self.obstacles)
+                           backlash_x=self.backlash_x, obstacles=self.obstacles, z_max=self.z_max)
 
     def jog_move(self, u0, v0, words, relative, feed):
         if words.get("A", 0.0):
