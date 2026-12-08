@@ -432,7 +432,8 @@ def test_a_burn_needs_the_job_to_name_the_selected_laser():
     clock, sender, bridge, session, written = rig(ctx)
     replies = feed(session, bridge, clock, [JOB])
     refused = [r for t, r in replies if r != "ok"]
-    assert refused and "does not say which laser and mode" in refused[0] and refused[0].endswith("error:9")
+    assert refused and "a burn move arrived outside a job (no Start GCode marker)" in refused[0]
+    assert refused[0].endswith("error:9")
     assert "Snapmaker 10W rotary via OctoPrint" in refused[0]
     assert not any(re.search(r" S[1-9]", l) for l, c in sender.lines if l.startswith("G1"))
     bridge.reset()
@@ -481,6 +482,25 @@ def test_the_beam_offset_moves_the_head_but_not_the_lightburn_position():
         assert b["Z"] == pytest.approx(a["Z"]) and b["B"] == pytest.approx(a["B"])
     y = 25.0 + 30.0 - 2.0
     assert shifted.to_lightburn(0.0, y, 0.0, -20.0)[0] == pytest.approx(30.0)
+
+
+def test_a_burn_move_with_no_job_marker_names_lightburns_fire_button_before_the_device():
+    # 2026-12-07: Frame in LightBurn with its Fire button latched sends powered moves and no Start
+    # GCode. The refusal said "this job does not say which laser and mode it is for", which sent
+    # the owner to the device settings; it now says what happened in the order a user meets it.
+    ctx, clock = flat(armed=True, module="10W")
+    clock, sender, bridge, session, written = rig(ctx)
+    frame = b"G90\nM3\nG1 X10 Y10 S3 F6000\nG1 X40 Y10\nG1 X40 Y30\nG1 X10 Y30\nG1 X10 Y10\nM5\n"
+    replies = feed(session, bridge, clock, [frame])
+    refused = [r for t, r in replies if r != "ok"]
+    assert refused and refused[0].endswith("error:9")
+    said = refused[0]
+    assert ("a burn move arrived outside a job (no Start GCode marker). If you pressed Frame in LightBurn, its Fire "
+            "button is on: switch Fire off and frame again. Otherwise send the job from the LightBurn device "
+            "\"Snapmaker 10W flat via OctoPrint\"") in said
+    assert said.index("Fire button") < said.index("LightBurn device")
+    assert "does not say which laser" not in said
+    assert not any(re.search(r" S[1-9]", l) for l, c in sender.lines if l.startswith("G1"))    # and nothing burned
 
 
 def test_a_flat_job_on_the_rotary_alarms_and_a_marker_without_mode_cannot_burn():

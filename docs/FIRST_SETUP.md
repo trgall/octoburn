@@ -283,8 +283,10 @@ for example a 20 mm square, on the device you made in [INSTALL.md](INSTALL.md#in
 
 - LightBurn stops at the first burn line with "the laser is not armed: arm it in OctoPrint ...":
   arm, then start again.
-- "this job does not say which laser and mode it is for": the LightBurn device has no job marker
-  in its Start GCode. See [INSTALL.md](INSTALL.md#in-lightburn).
+- "a burn move arrived outside a job (no Start GCode marker)": if you pressed **Frame**,
+  LightBurn's **Fire** button is on, so it framed with the beam on: switch Fire off and frame
+  again. If you pressed **Start**, the LightBurn device has no job marker in its Start GCode. See
+  [INSTALL.md](INSTALL.md#in-lightburn).
 - You opened the door or pressed Disarm during the job: the job is stopped and a red **Alarm** bar
   appears. Press **Stop** in LightBurn to clear it (arming does not), arm again, and start the job
   from the beginning. A stopped job cannot be resumed.

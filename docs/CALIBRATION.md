@@ -6,6 +6,11 @@ calibration**, and how to read what the page tells you on the way.
 Everything here happens on the **Calibrate** pane of the OctoBurn tab, in the card **Close-up
 camera and red dot**. Words you do not know are in the [glossary](GLOSSARY.md).
 
+Two sections at the end are not about the camera: the
+[focus ladder](#focus-ladder-finding-the-focus-with-a-burn), which checks the laser's focus height
+with a burn, and a list of
+[every file a calibration needs](#files-a-calibration-needs-and-where-octoburn-serves-them).
+
 > **Safety.** Photographing the board moves the head by itself for about 10 to 25 minutes, down to
 > head height Z40 (A4 board; higher with a small module gap) or Z80 (the other boards). The laser stays off, and OctoBurn disarms
 > it when the photos start. Shut the door (the photos stop if it opens) and keep the bed clear of
@@ -378,3 +383,155 @@ For close-ups refused after a calibration, see
 [troubleshooting](TROUBLESHOOTING.md#a-close-up-is-refused). The engineering background is in
 [`photogrammetry/CALIBRATION_PLAN.md`](photogrammetry/CALIBRATION_PLAN.md) and
 [`photogrammetry/PLAN.md`](photogrammetry/PLAN.md), written for developers.
+
+## Focus ladder: finding the focus with a burn
+
+The height OctoBurn focuses at is a sum: the **Bed height**, plus **What is on the bed**, plus the
+material's thickness, plus the fitted module's **focus offset**. A focus ladder checks that sum on
+real material. It is a test burn of short lines, each burned with the head at a slightly different
+height. The thinnest line shows where the focus really is, and one button then corrects the focus
+offset by the difference.
+
+LightBurn's own Focus Test cannot be used through OctoBurn: it moves Z, and Flat mode accepts X and
+Y only. So the ladder is a G-code file, made by the card **Focus ladder** on the **Calibrate**
+pane, that you print from OctoPrint's file list.
+
+> **Safety.** The file fires the laser, and it does **not** go through OctoBurn's arm: while it
+> prints, nothing checks the door, the fitted module or an arm timer. OctoBurn only makes the file.
+> It never uploads it, selects it or starts it: you do, with the enclosure shut and your goggles
+> on, and you stay with the machine. The file's first lines say all this again, with the heights,
+> the place and the power it was made for. Read them before you print it.
+
+### What you need
+
+- The **Bed height** and the fitted module's **focus offset** set, even roughly (the README's
+  "Without the probe" says how to find a first value). The ladder looks from 2 mm above that focus
+  to 1 mm below it.
+- The printer connected, so that OctoBurn has read how far the machine travels.
+- A piece of **brown card**: a parcel box, the back of a notepad. Not white paper. White paper
+  has to start charring before a line shows at all, so its lines start late or stay invisible:
+  on a 10W, plain white paper showed nothing at 25 % and 3000 mm/min, and was cut through at 30 %
+  and 1200 mm/min, with up to 6 mm missing from the start of a line.
+- The card's thickness, measured. A wrong thickness moves every line of the ladder by that much,
+  and the error ends up in the focus offset.
+
+### The steps
+
+1. Tape the card flat on the bed. The ladder needs a patch about 25 mm wide and 40 mm deep. Take
+   everything else off the bed: the file brings the head down where it stands and then crosses
+   the bed with the module only a few millimetres above the card (the file's first lines say how
+   many).
+2. On the **Focus ladder** card, type the material's thickness and where line 1 starts, in
+   LightBurn's X and Y (to see the place, draw a small box there in LightBurn and press Frame).
+   Line 1 is the line furthest from the front of the machine; the others follow towards the
+   front, 3 mm apart.
+3. Power and speed start at 30 % and 1200 mm/min, the setting at which a 10W cut plain white
+   paper. Brown card takes a mark more readily than white paper, so expect to come down from
+   there: if every line comes out wide and burnt, or the card is cut apart, lower the power and
+   burn again on a fresh place. If nothing shows, raise it. Other modules need their own values.
+4. Press **Show the ladder**. The table lists every line: how far from the expected focus it is
+   burned, the head's height, where it lands and how long it is. A ladder that cannot be made
+   safely is refused here, with the reason.
+5. Shut the door and home the machine from OctoPrint's Control tab. The file's heights are
+   machine heights: they are right only after a home.
+6. Press **Download the G-code**. OctoBurn hands the file out only once it has seen a home since
+   the printer connected.
+7. Upload the file to OctoPrint's file list and press its Print button yourself. It burns for
+   under a minute and leaves the head raised, with the beam off.
+8. Read the lines (below), pick the thinnest in **The thinnest line is number**, and press **Use
+   this focus**.
+
+### Reading the lines
+
+Count from the back of the machine: line 1 is the furthest from you and was burned highest, 2 mm
+above the expected focus. Each next line was burned 0.25 mm lower; the last, line 13, 1 mm below.
+
+All the lines start at the same place on the left, 5 mm before the X you gave. That run-in gives
+the material time to start burning and is not counted. Look at where the lines end on the right:
+
+- the line that reaches furthest (16 mm) was burned at the **expected focus**, the one in use now;
+- a line a little longer than its neighbours (13 mm) is a whole millimetre above or below it;
+- the others are 10 mm.
+
+The thinnest, sharpest line is the best focus. A line burned too high is wide, scorched along its
+edges, and starts late: its first millimetres are missing. Towards the focus the lines get
+narrower and start on time.
+
+The 10W is forgiving: over about 0.4 mm either side of its best focus the lines look the same by
+eye. When several neighbours look equally thin, take the middle one.
+
+**If the lines cut through the material, read them against a light.** Hold the card up to a small
+light (a phone's torch across the room) and look at the light through each slit. The light
+spreads into a band across the slit. The **widest** band comes from the **thinnest** cut, and the
+thinnest cut is the best focus. It is easy to take a wider band as a worse line: here it is the
+other way round. This reading separates lines that look identical by eye, and it is sharper than
+a close-up photo from the head camera.
+
+### Use this focus
+
+**Use this focus** sets the fitted module's focus offset to the old offset plus the offset of the
+line you picked (line 10 of the first ladder was burned 0.25 mm below the expected focus, so
+picking it lowers the focus by 0.25 mm). It asks first and says the old and the new value. Then:
+
+- The old value is kept. **Go back to the previous focus** brings it back, and pressing that
+  button again undoes the going back.
+- A mode that is set is withdrawn, so that nothing goes on burning at the old focus. Press **Flat
+  mode** on the Burn pane again (the automatic mode does it by itself).
+- It is refused while the laser is armed, while a job runs or a file prints, and when the focus
+  offset is no longer the one the ladder was made with (so pressing twice cannot move the focus
+  twice). Picking the long line changes nothing.
+
+### A finer ladder
+
+For a closer answer, pick **Finer: 9 lines, 0.125 mm apart** in the card's **Ladder** list, move
+line 1 to a fresh place, and repeat from step 4. The finer ladder runs from 0.5 mm above the
+focus in use to 0.5 mm below it, so use the first ladder's answer before you burn it.
+
+It is optional. It is worth doing when you read the cuts against a light, which tells lines
+0.125 mm apart from each other. Read by eye alone, its lines look the same, because the 10W
+forgives about 0.4 mm either side.
+
+Other ladders can be asked for by address, with the same arguments the card sends:
+`/plugin/laserheightprobe/focus_ladder.gcode?x=120&y=196&thickness=0.5&power=30&feed=1200&top=2&step=0.25&count=13`.
+`top` is how far above the expected focus line 1 is burned (0 to 5 mm), `step` the height between
+two lines (0.05 to 1 mm), `count` the number of lines (3 to 41). `top` must be a whole number of
+steps, so that one line is burned at the expected focus itself.
+
+### What the ladder refuses
+
+| Message | Cause | What to do |
+|---|---|---|
+| "The bed height is not set. ..." | No Bed height | Set it (Settings > OctoBurn > The bed and the laser module) |
+| "The ...'s focus offset is not set: set it first ..." | The fitted module has no focus offset | Calibrate pane, Focus offset |
+| "The machine's travel has not been read yet ..." | The printer has not been connected since OctoPrint started, or was reconnected a moment ago | Connect the printer, or press Detect |
+| "The printer has a work origin set ..." | OctoBurn knows a work origin is in force | Home the machine from OctoPrint |
+| "OctoBurn has not seen a home since the printer connected, ..." (the download only; the table still shows) | No home has gone through OctoPrint since the printer connected, so the head's height cannot be trusted | Shut the door, home from OctoPrint's Control tab, download again |
+| "The lowest line would be burned ... mm under the expected focus: ..." | A line more than 1 mm under the expected focus, or one that would bring the module's lowest point (the **Module gap** under its focus) within 0.5 mm of the material | Fewer lines or a smaller step |
+| "The ladder would cover LightBurn X... to X..., Y... to Y..., outside what the laser can reach ..." | Line 1 is too near an edge | Move line 1 |
+| "The ladder needs the head at Z..., above the machine's Z limit ..." | The material and what is on the bed are too tall for this ladder | A lower top line |
+| "A height map is loaded into the printer ..." | The printer would add the map's shape to every height | **Restore print mesh** first |
+| "The rotary is plugged in ..." / "No laser is fitted ..." | The ladder is for a laser over the flat bed | Fit the laser, unplug the rotary |
+| "The top line (...) must be a whole number of ... mm steps above the expected focus ..." | No line would be at the expected focus | Change `top` or `step` |
+| "the ...'s focus offset is ... mm now and the ladder was made with ... mm ..." | **Use this focus** was pressed for a ladder made before the offset changed | Download and burn a new ladder |
+| "the laser is armed: disarm it first" | **Use this focus** while armed | Disarm, then press it again |
+
+## Files a calibration needs, and where OctoBurn serves them
+
+Every file is made by OctoBurn when you ask for it, from the links and buttons on the
+**Calibrate** pane. Each address is under `/plugin/laserheightprobe/` on your OctoPrint and needs
+a login, like the page itself.
+
+| File | What it is for | On the Calibrate pane | Address |
+|---|---|---|---|
+| Calibration board, A4 | Print at 100 %, for the camera's lens ([step 1](#step-1-print-the-board-at-true-size-and-tape-it-down)) | Close-up camera and red dot, step 1: **A4 paper** | `closeup_board.pdf` |
+| The same board on Letter paper | The same | step 1: **Letter paper** | `closeup_board.pdf?paper=letter` |
+| Large board | The same, from a printer that takes big paper | step 1: **Tabloid (11 x 17 in) paper**, **A3 paper** | `closeup_board.pdf?board=large`, with `&paper=a3` for A3 |
+| Two Letter sheets | The same, as two sheets laid side by side | step 1: **sheet A**, **sheet B** | `closeup_board.pdf?board=split&sheet=a`, `...&sheet=b` |
+| Any board as a picture | The same pages as PNG images | no link | `closeup_board.png`, with the same `board` and `sheet` |
+| Alignment crosses (SVG) | Import into LightBurn and burn, to line the camera up with the laser ([step 4](#step-4-burn-the-four-crosses)) | step 3: **download the crosses (SVG)** | `closeup_crosses.svg` |
+| Focus ladder (G-code) | Print from OctoPrint's file list, to find the focus ([above](#focus-ladder-finding-the-focus-with-a-burn)). **Fires the laser** | Focus ladder: **Download the G-code** | `focus_ladder.gcode`, with `x`, `y`, `thickness`, `power`, `feed`, `top`, `step`, `count` |
+| Focus ladder, as a table | What the card shows before the download | Focus ladder: **Show the ladder** | `focus_ladder.json`, with the same arguments |
+
+OctoBurn burns none of these and prints none of them. The boards go to your paper printer, the
+crosses through LightBurn with the laser armed as for any job, and the focus ladder through
+OctoPrint's own Print button.
