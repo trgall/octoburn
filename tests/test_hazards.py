@@ -204,3 +204,40 @@ def test_a_red_dot_reading_height_above_the_recorded_travel_is_refused_when_the_
     p._settings.values.update(frame_y_max=None, frame_z_max=None)
     with pytest.raises(ValueError, match="Z travel is not known"):
         p._dot_z(dict(z=120), ctx, 170.0)
+
+
+# -- the obstacle threshold with a small module gap ----------------------------------------------------
+
+def test_the_obstacle_margin_is_two_millimetres_or_half_the_module_gap_when_that_is_less(module):
+    margin = module._obstacle_margin
+    assert margin(10.0) == 2.0 and margin(4.0) == 2.0 and margin(30.0) == 2.0
+    assert margin(2.0) == 1.0 and margin(1.0) == 0.5 and margin(0.0) == 0.0
+    assert all(gap - margin(gap) > 0 for gap in (0.1, 0.5, 1.0, 2.0, 3.0, 10.0))   # the threshold is above the work
+
+
+def test_with_a_two_millimetre_gap_an_object_lower_than_the_burn_surface_plus_one_is_no_obstacle(module, tmp_path):
+    p = make_plugin(module, Rig(), tmp_path)
+    p._log_line = lambda text: None
+    p._bed_focus = lambda config, module=None: (21.4, "")
+    p._api_obstacle_add(dict(box=[0, 0, 20, 20], height=0.8))              # a sheet of card beside the work
+    assert p._active_obstacles(dict(module_gap=2.0), 21.4) == []
+    p._api_obstacle_add(dict(box=[40, 40, 60, 60], height=1.5))            # this the nozzle would not clear by 1 mm
+    assert [ob["top"] for ob in p._active_obstacles(dict(module_gap=2.0), 21.4)] == [1.5]
+    assert p._active_obstacles(dict(module_gap=10.0), 21.4) == []          # the bare hood clears both
+
+
+def test_a_red_dot_map_of_flat_paper_adds_no_obstacle_with_a_two_millimetre_gap(module, tmp_path):
+    from test_closeup_plugin import _dot_map_plugin
+    p = _dot_map_plugin(module, tmp_path)
+    config, model, ctx = p._closeup_setup()
+    p._closeup_setup = lambda need_model=True, own_lock=False: (dict(config, module_gap=2.0), model, ctx)
+    # paper on the bed, read to the red dot's accuracy: a few tenths of a millimetre up and down
+    p._dot_read = lambda config, ctx, model, dm, target, z, h: dict(
+        h=0.3 + 0.004 * (target[1] - 150.0), dot_b=list(target), px=[600.0, 641.0], head=[0, 0, z])
+    p._api_dot_map(dict(x0=136, y0=152, x1=168, y1=232, step=16))
+    assert p._obstacles() == []
+    # an object 1.5 mm tall is one: the module's lowest point passes 2 mm above the bed's focus
+    p._dot_read = lambda config, ctx, model, dm, target, z, h: dict(
+        h=1.5, dot_b=list(target), px=[600.0, 641.0], head=[0, 0, z])
+    p._api_dot_map(dict(x0=136, y0=152, x1=168, y1=232, step=16))
+    assert len(p._obstacles()) == 1 and p._obstacles()[0]["source"] == "red dot"

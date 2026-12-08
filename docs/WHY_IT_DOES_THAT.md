@@ -328,7 +328,7 @@ lists the messages.
 | No reading from below Z 90 | The lowest height the red dot's calibration covers | | Fixed |
 | A red-dot map replaces the stored height map | The old one is kept as the previous map. If a map was loaded in the printer, the new one is loaded in its place | The stored and the loaded map must be the same | Fixed |
 | Points of a red-dot map are missing | A point that fails is left out. A map is made if at least half of them worked | | Fixed. A warning in the map says how many |
-| An obstacle appears on the list after a red-dot map | An object taller than the **Module gap** less 2 mm is added by itself, with 10 mm added all round | The module cannot pass over it at focus height | Fixed. **Clear obstacles** removes it |
+| An obstacle appears on the list after a red-dot map | An object taller than the **Module gap** less a margin is added by itself, with 10 mm added all round. The margin is 2 mm, or half the gap when that is less: taller than 8 mm with a gap of 10, taller than 1 mm with a gap of 2 | The module cannot pass over it at focus height | Fixed. **Clear obstacles** removes it |
 
 **These heights are machine heights, not heights above the work.** A red-dot map reads every point
 from Z 100 and crosses the bed at that height. How much clears under the module there depends on

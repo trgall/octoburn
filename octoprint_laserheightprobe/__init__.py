@@ -140,9 +140,10 @@ SURFACE_LIFT_MAX = 50.0                 # mm a surface-mode dry run may be raise
 MAP_PREVIOUS_FILE = "height_map_previous.json"   # the map a red-dot map replaced
 OBSTACLES_FILE = "obstacles.json"               # tall objects on the bed, LightBurn boxes + top height
 # An obstacle counts (flat burns refuse to pass the module over it) when its top is above the burn
-# surface + module_gap - this margin. With the 10 mm gap of a bare hood that is 8 mm above the
-# work; with a 2 mm gap it is 0, so anything standing above the burn surface counts and every
-# red-dot mapped object is added as an obstacle (_dot_map).
+# surface + module_gap - a margin (_obstacle_margin): this, but never more than half the gap. With
+# the 10 mm gap of a bare hood the threshold is 8 mm above the work; with a 2 mm gap (an
+# air-assist nozzle) it is 1 mm, not 0: at 0 the red dot's own noise on flat paper made every
+# mapped sheet an obstacle (_dot_map), and anything on the list counted in every burn.
 OBSTACLE_CLEARANCE_MARGIN = 2.0                 # mm: an object this close to the module's underside counts
 BED_MAP_FILE = "height_map_bed.json"             # the last probed (whole-bed) map, kept for "Back to the bed map"
 # the light's ray before any calibration (measured 2026-11-21): where it is level with the head,
@@ -206,6 +207,13 @@ def _heats(cmd):
 
 
 _G28_RE = re.compile(r"^\s*G28(?![\d.])(.*)$", re.I)
+
+
+def _obstacle_margin(module_gap):
+    """How far under the module's lowest point an object already counts as an obstacle (mm):
+    OBSTACLE_CLEARANCE_MARGIN, or half the module gap when that is less, so that the threshold
+    (the gap less this) stays above the burn surface for any gap above 0."""
+    return min(OBSTACLE_CLEARANCE_MARGIN, max(0.0, float(module_gap)) / 2.0)
 
 
 def _g28_axes(cmd):
@@ -1880,7 +1888,7 @@ class LaserHeightProbePlugin(
             self._write_json(MAP_PREVIOUS_FILE, old)
             if old.get("source") != "red dot":
                 self._write_json(BED_MAP_FILE, old)
-        if tallest > config["module_gap"] - OBSTACLE_CLEARANCE_MARGIN:
+        if tallest > config["module_gap"] - _obstacle_margin(config["module_gap"]):
             # an object the module cannot clear at bed focus: keep it off it in flat burns (the
             # scan's footprint, in LightBurn mm, grown by a margin: the object may reach past it)
             fp, grow = built["footprint"], 10.0
@@ -6861,7 +6869,7 @@ class LaserHeightProbePlugin(
             surface = focus_z - bed_focus
         except ValueError:
             surface = 0.0                              # unknown: assume burning on the bed
-        limit = surface + config["module_gap"] - OBSTACLE_CLEARANCE_MARGIN
+        limit = surface + config["module_gap"] - _obstacle_margin(config["module_gap"])
         loaded = (self._map or {}).get("created") if self._mesh_loaded() else None
         out = []
         for ob in self._obstacles():
