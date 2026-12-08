@@ -118,7 +118,9 @@ CALIB_CLEAR_BOX = "The bed holds nothing but the board (or the crosses' paper)"
 # above the work. What clears under the module with the head at Z is Z - the bed's focus Z +
 # module_gap, so "60 mm objects", "~35 mm" and _dot_read's "~89 mm at Z100" hold for the machine
 # they were measured on and change with a machine's bed focus Z and its module gap (a nozzle that
-# leaves 2 mm takes 8 mm off each). The plugin does not check an object's height against them.
+# leaves 2 mm takes 8 mm off each). The heights are not changed for a machine; each red-dot
+# routine works its own clearance out before it moves and refuses when it is too little
+# (_dot_clearance: against closeup_max_height and closeup_min_clearance).
 DOT_Z_HIGH = 170.0                      # the first red-dot reading: high enough for 60 mm objects
 DOT_STANDOFF = 100.0                    # the second: this far above the first reading's surface
 DOT_AGREE_MM = 0.5                      # the two readings must agree this well
@@ -1102,6 +1104,36 @@ class LaserHeightProbePlugin(
             out["mm_per_px"] = dm.mm_per_px(z, out["h"])
         return out
 
+    def _dot_clearance(self, ctx, lowest, what, flat=False):
+        """Before a red-dot routine moves: is its lowest head Z (machine Z) high enough here?
+        The reading heights are fixed machine heights, so what clears under the module depends
+        on this machine's bed and module gap: with the head at Z the module's lowest point is
+        Z - (the surface's focus Z - module_gap) above the working surface (ctx["hood_touch_z"]
+        is the head Z at which it would touch). It must pass at least closeup_min_clearance above
+        the tallest thing that may stand there: the "Tallest object" setting (closeup_max_height),
+        or nothing at all when the routine is for flat paper only (flat: the calibration, whose
+        tick box says so). Returns the clearance (mm). Raises ValueError naming the numbers."""
+        tall = 0.0 if flat else float(ctx["max_height"])
+        least = float(ctx["min_clearance"])
+        above = lowest - ctx["hood_touch_z"]              # the module's lowest point above the surface
+        clearance = above - tall
+        if clearance >= least - 1e-6:
+            return clearance
+        over = "what is on the bed" if ctx.get("platform") else "the bed"
+        if above < least - 1e-6:
+            raise ValueError("%s is refused: it goes down to Z%.0f, where the laser module's lowest point would be "
+                             "%.1f mm above %s (it meets the surface at Z%.1f: the focus height less the Module gap). "
+                             "The least allowed is %g mm (Hood clearance). The red dot's reading heights are fixed "
+                             "machine heights, and they do not fit this machine's bed height"
+                             % (what, lowest, above, over, ctx["hood_touch_z"], least))
+        fits = int(math.floor(above - least + 1e-9))
+        raise ValueError("%s is refused: it goes down to Z%.0f, where the laser module's lowest point would be %.1f mm "
+                         "above %s. That is %.1f mm %s an object %g mm tall (Tallest object), and the least allowed "
+                         "is %g mm (Hood clearance). If nothing taller than %d mm is on the bed, set Tallest object to "
+                         "%d mm or less (Settings, OctoBurn, Head camera and close-ups, Advanced) and try again"
+                         % (what, lowest, above, over, abs(clearance), "above" if clearance >= 0 else "BELOW the top of",
+                            tall, least, fits, fits))
+
     def _dot_z(self, data, ctx, default):
         """The head height a red-dot routine reads from (z in the request): never below DOT_Z_MIN,
         the floor the calibration uses, nor above the Z soft limit."""
@@ -1121,6 +1153,10 @@ class LaserHeightProbePlugin(
         self._dot_platform_check(platform)
         lb = (_number(data, "x", -XY_BOX, XY_BOX), _number(data, "y", -XY_BOX, XY_BOX))
         z1 = self._dot_z(data, ctx, DOT_Z_HIGH + platform)
+        # the second reading is from DOT_STANDOFF above the surface the first one finds (the bed
+        # at the lowest), and is only taken when that is more than 15 mm below the first
+        lowest = DOT_STANDOFF + platform if DOT_STANDOFF + platform < z1 - 15.0 else z1
+        self._dot_clearance(ctx, lowest, "The red-dot measurement")
         o = ctx["o"]
         target = (lb[0] + o[0], lb[1] + o[1])
         self._door_shut("the red-dot measurement")
@@ -1809,6 +1845,7 @@ class LaserHeightProbePlugin(
         if nx * ny < 4:
             raise ValueError("a map needs a box at least one step across both ways")
         z = self._dot_z(data, ctx, DOT_MAP_Z + ctx.get("platform", 0.0))
+        self._dot_clearance(ctx, z, "The red-dot map")      # every point is read, and the bed crossed, at this height
         o = ctx["o"]
         raw = self._map_raw()
         # points in the probed map's own terms: the surface's Z (G-code and machine) and its focus,
@@ -1928,6 +1965,8 @@ class LaserHeightProbePlugin(
         zs = checks.numbers(data.get("z") or [z + platform for z in DOT_CALIB_Z],
                             "z (the head heights the red dot calibrates from)",
                             DOT_Z_MIN + platform, self._z_top(ctx.get("z_max")), least=4, most=12, unit="mm")
+        # the tick box says the bed holds nothing but flat paper: the clearance is over that
+        self._dot_clearance(ctx, min(zs), "The red-dot calibration", flat=True)
         self._door_shut("the red-dot calibration")
         self._closeup_settle(config, ctx)
         if self._grbl is not None:

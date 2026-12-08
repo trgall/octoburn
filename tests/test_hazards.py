@@ -241,3 +241,117 @@ def test_a_red_dot_map_of_flat_paper_adds_no_obstacle_with_a_two_millimetre_gap(
         h=1.5, dot_b=list(target), px=[600.0, 641.0], head=[0, 0, z])
     p._api_dot_map(dict(x0=136, y0=152, x1=168, y1=232, step=16))
     assert len(p._obstacles()) == 1 and p._obstacles()[0]["source"] == "red dot"
+
+
+# -- the red dot's fixed reading heights against this machine's bed ------------------------------------
+#
+# The reading heights are machine Z chosen on a bed whose focus is Z22 under a bare hood (10 mm gap):
+# at Z100 the module's lowest point is 88 mm above that bed. On a bed whose focus is Z37.7 with an
+# air-assist nozzle (2 mm gap) it is 64.3 mm: 4.3 mm over a 60 mm object.
+
+def moved(rig):
+    return [c for c in rig.machine.sent if c.split()[0] in ("G0", "G1", "G28")]
+
+
+def red_dot(module, tmp_path, **settings):
+    """The real close-up setup over the fake machine, with a calibrated red dot and a probed map."""
+    import os
+    pytest.importorskip("numpy")
+    from lhp_pkg import redot
+    from test_closeup_plugin import ready
+    p, rig, _ = ready(module, tmp_path, flat_bed_z=31.95, laser_modules="10W = 5.75, 2.0, -2.5", module_gap=2.0,
+                      **settings)
+    dm = redot.DotModel(10.11, 65707.8, 3.52, 641.0, 0.0, (19.4, -0.4, 0.0), (-0.5209, 0.0141, -0.8535), (100, 180))
+    p._save_json(os.path.join(module.CLOSEUP_DIR, module.DOT_MODEL_FILE), dm.to_dict())
+    p._map = dict(nodes=[[0.0] * 11 for _ in range(11)], start=[42.0, 34.0], spacing=[27.0, 29.0],
+                  base=dict(x=60.0, y=116.0, z=31.95, machine_x=79.0, machine_y=126.0, machine_z=31.95,
+                            focus=37.7, machine_focus=37.7),
+                  samples=[dict(x=x, y=y) for x in (60.0, 300.0) for y in (80.0, 260.0)])
+    reads = []
+
+    def read(config, ctx, model, dm, target, z, h):
+        reads.append(z)
+        return dict(h=0.0, dot_b=list(target), px=[600.0, 641.0], head=[target[0] + 40.0, target[1], z],
+                    mm_per_px=0.1, mapped=False)
+    p._dot_read = read
+    rig.machine.sent[:] = []
+    return p, rig, reads
+
+
+TOO_CLOSE = (r"is refused: it goes down to Z100, where the laser module's lowest point would be 64\.3 mm above the bed\. "
+             r"That is 4\.3 mm above an object 60 mm tall \(Tallest object\), and the least allowed is 10 mm \(Hood "
+             r"clearance\)\. If nothing taller than 54 mm is on the bed, set Tallest object to 54 mm or less")
+
+
+def test_a_red_dot_measurement_is_refused_before_it_moves_when_the_module_would_pass_too_close(module, tmp_path):
+    p, rig, reads = red_dot(module, tmp_path)
+    with pytest.raises(ValueError, match="The red-dot measurement " + TOO_CLOSE):
+        p._api_dot_measure(dict(x=150.0, y=150.0))
+    assert reads == [] and moved(rig) == []
+
+
+def test_focus_from_the_red_dot_is_refused_the_same_way_and_sets_no_mode(module, tmp_path):
+    from lhp_pkg import grbl_bridge
+    from test_plugin import BridgeSender
+    p, rig, reads = red_dot(module, tmp_path)
+    p._grbl = grbl_bridge.Bridge(BridgeSender())
+    with pytest.raises(ValueError, match="The red-dot measurement " + TOO_CLOSE):
+        p._api_dot_focus(dict(x=150.0, y=150.0))
+    assert reads == [] and moved(rig) == [] and p._grbl.context is None
+
+
+def test_a_red_dot_map_is_refused_before_it_moves_when_the_module_would_pass_too_close(module, tmp_path):
+    p, rig, reads = red_dot(module, tmp_path)
+    with pytest.raises(ValueError, match="The red-dot map " + TOO_CLOSE):
+        p._api_dot_map(dict(x0=136, y0=152, x1=168, y1=232, step=16))
+    assert reads == [] and moved(rig) == [] and p._map.get("source") != "red dot"
+
+
+def test_the_red_dot_routines_run_once_the_tallest_object_setting_leaves_the_clearance(module, tmp_path):
+    p, rig, reads = red_dot(module, tmp_path, closeup_max_height=54.0)
+    out = p._api_dot_measure(dict(x=150.0, y=150.0))
+    assert out["ok"] and reads == [170.0, 100.0]                           # the heights themselves are unchanged
+    del reads[:]
+    assert p._api_dot_map(dict(x0=136, y0=152, x1=168, y1=232, step=16))["ok"] and set(reads) == {100.0}
+
+
+def test_a_red_dot_reading_from_higher_up_is_checked_at_the_height_it_really_goes_down_to(module, tmp_path):
+    p, rig, reads = red_dot(module, tmp_path)
+    # from Z110 there is no second, lower reading (it would be less than 15 mm lower): 74.3 mm over the bed
+    assert p._api_dot_measure(dict(x=150.0, y=150.0, z=110.0))["ok"] and reads == [110.0]
+    del reads[:]
+    assert p._api_dot_map(dict(x0=136, y0=152, x1=168, y1=232, step=16, z=110.0))["ok"] and set(reads) == {110.0}
+    del reads[:]
+    with pytest.raises(ValueError, match="The red-dot measurement " + TOO_CLOSE):
+        p._api_dot_measure(dict(x=150.0, y=150.0, z=116.0))                # Z116 first, then down to Z100: that is checked
+    assert reads == []
+
+
+def test_the_red_dot_calibration_is_checked_over_flat_paper_as_its_tick_box_says(module, tmp_path):
+    from test_closeup_plugin import _calib_reads, _dot_map_plugin
+    p = _dot_map_plugin(module, tmp_path)
+    config, model, ctx = p._closeup_setup()
+    ctx.update(hood_touch_z=35.7)                                          # focus Z37.7, a 2 mm gap
+    p._dot_read = _calib_reads(0.1)
+    assert p._api_dot_calibrate(dict(x=100.0, y=115.0, clear=True))["ok"]  # 64.3 mm over paper at its lowest, Z100
+    ctx.update(hood_touch_z=93.0)                                          # a bed whose surface the module meets at Z93
+    reads = []
+    p._dot_read = lambda *a, **k: reads.append(a)
+    with pytest.raises(ValueError, match=r"The red-dot calibration is refused: it goes down to Z100, where the laser "
+                                         r"module's lowest point would be 7\.0 mm above the bed \(it meets the surface "
+                                         r"at Z93\.0: the focus height less the Module gap\)\. The least allowed is "
+                                         r"10 mm \(Hood clearance\)"):
+        p._api_dot_calibrate(dict(x=100.0, y=115.0, clear=True))
+    assert reads == []
+
+
+def test_with_something_fitted_on_the_bed_the_red_dot_clearance_is_measured_from_its_top(module, tmp_path):
+    p = make_plugin(module, Rig(), tmp_path)
+    bare = dict(hood_touch_z=35.7, max_height=54.0, min_clearance=10.0)
+    fitted = dict(bare, hood_touch_z=35.7 + 8.5, platform=8.5)
+    assert p._dot_clearance(bare, 100.0, "The red-dot map") == pytest.approx(10.3)
+    assert p._dot_clearance(fitted, 108.5, "The red-dot map") == pytest.approx(10.3)   # read from that much higher
+    with pytest.raises(ValueError, match=r"55\.8 mm above what is on the bed\. That is 1\.8 mm above an object 54 mm tall"):
+        p._dot_clearance(fitted, 100.0, "The red-dot map")
+    with pytest.raises(ValueError, match=r"That is 6\.0 mm BELOW the top of an object 70\.3 mm tall"):
+        p._dot_clearance(dict(bare, max_height=70.3), 100.0, "The red-dot map")

@@ -620,7 +620,8 @@ def test_red_dot_measure_two_readings_agree(module, tmp_path):
     class Model(object):
         def to_plane(self, head, px, h, d_bed=0.0):
             return np.array([[head[0] - 40.0, head[1] + 1.0]])
-    ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), z_max=330.0, current=(100.0, 100.0, 200.0))
+    ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), z_max=330.0, current=(100.0, 100.0, 200.0),
+               hood_touch_z=12.2, max_height=60.0, min_clearance=10.0)   # bed Z13.6 + focus offset 8.6 - gap 10
     p._closeup_setup = lambda need_model=True, own_lock=False: (dict(headcam_url="http://screen"), Model(), ctx)
     p._closeup_settle = lambda config, c: False
     p._map = dict(nodes=[[0.0] * 11] * 11, start=[42.0, 34.0], spacing=[27.0, 29.0],
@@ -684,7 +685,8 @@ def _dot_map_plugin(module, tmp_path):
                   base=dict(x=60.0, y=116.0, z=12.8, machine_x=79.0, machine_y=126.0, machine_z=12.8,
                             focus=21.4, machine_focus=21.4),
                   samples=[dict(x=x, y=y) for x in (60.0, 300.0) for y in (80.0, 260.0)])
-    ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), z_max=330.0, current=(100.0, 100.0, 200.0))
+    ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), z_max=330.0, current=(100.0, 100.0, 200.0),
+               hood_touch_z=12.2, max_height=60.0, min_clearance=10.0)   # bed Z13.6 + focus offset 8.6 - gap 10
     p._closeup_setup = lambda need_model=True, own_lock=False: (
         dict(headcam_url="http://screen", map_tolerance=0.5, module_gap=10.0, laser_modules=[],
              flat_bed_z=None), object(), ctx)

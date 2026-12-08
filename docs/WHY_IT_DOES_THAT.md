@@ -332,8 +332,23 @@ lists the messages.
 
 **These heights are machine heights, not heights above the work.** A red-dot map reads every point
 from Z 100 and crosses the bed at that height. How much clears under the module there depends on
-your bed's height and your **Module gap**. OctoBurn does not check the height of what is on the bed
-against it. Before a red-dot map, be sure nothing on the bed reaches the module at Z 100.
+your bed's height and your **Module gap**: 88 mm on the first machine (focus at Z 22, a bare hood),
+64 mm on one whose focus is at Z 37.7 with an air-assist nozzle.
+
+### A red-dot routine is refused as too close
+
+- **What:** "... is refused: it goes down to Z..., where the laser module's lowest point would be
+  ... mm above the bed". Nothing has moved.
+- **When:** before a red-dot measurement, a focus from the red dot, a red-dot map or the red dot's
+  calibration, OctoBurn works out how far the module's lowest point would be above the bed at the
+  routine's lowest height. It must clear the tallest thing that may stand on the bed by the
+  **Hood clearance** (10 mm). The tallest thing is the **Tallest object** setting (60 mm). For the
+  calibration it is flat paper, as its tick box says.
+- **Why:** the heights were chosen on one machine. On another bed the same Z can bring the module
+  down onto an object.
+- **Change it:** the heights are fixed. If nothing as tall as **Tallest object** is on the bed,
+  lower that setting to the height the message names. It does not know what is really on the bed:
+  the setting is your word for it.
 
 ## The rotary
 
@@ -432,4 +447,4 @@ A350 with a 10W). Yours may differ. Where there is a setting, measure and set it
 | Speed and acceleration limits used by surface mode | One A350's (`M503`, 7 December 2026) | Fixed |
 | Purifier thresholds and gears | One enclosure, one sensor, a 10 W module | Partly (Air purifier) |
 | Bed mesh "suspect" above | 3 mm from lowest to highest point | Fixed |
-| Photo and reading heights (Z 100, 150, 170, 200, 290) | Machine heights chosen on an A350's 334 mm of travel | Some (Head camera and close-ups) |
+| Photo and reading heights (Z 100, 150, 170, 200, 290) | Machine heights chosen on an A350's 334 mm of travel. The red dot's are checked against your bed before each routine ([above](#a-red-dot-routine-is-refused-as-too-close)) | Some (Head camera and close-ups) |
