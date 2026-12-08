@@ -72,7 +72,9 @@ def moves_z(sent):
 @pytest.mark.slow
 def test_the_large_board_through_the_plugin_gives_the_print_scale_and_the_bed_slope(module, tmp_path, monkeypatch):
     monkeypatch.setattr(cplan, "BOARD_LARGE_LEVELS", ((110.0, 30.0), (330.0, 60.0)))
+    monkeypatch.setattr(cplan, "LARGE_MIN_LEVELS", 2)         # two heights are enough for this test
     p, rig, screen = ready(module, tmp_path, model=False)
+    rig.machine.z_max = 334.0                                 # an A350 with the kit setting off: the top photos are from Z330
     truth = true_model()
     raster, rgeom = large_board_scene()
     p._headcam_get = SlopedScreen(rig.machine, truth, raster, rgeom).get
@@ -363,7 +365,9 @@ def two_sheet_scene(gap=3.0, along=2.0, turn=0.7):
 @pytest.mark.slow
 def test_two_sheets_through_the_plugin_are_read_sheet_by_sheet_and_each_measured(module, tmp_path, monkeypatch):
     monkeypatch.setattr(cplan, "BOARD_LARGE_LEVELS", ((110.0, 30.0), (330.0, 60.0)))
+    monkeypatch.setattr(cplan, "LARGE_MIN_LEVELS", 2)         # two heights are enough for this test
     p, rig, screen = ready(module, tmp_path, model=False)
+    rig.machine.z_max = 334.0                                 # an A350 with the kit setting off: the top photos are from Z330
     truth = true_model()
     raster, rgeom = two_sheet_scene()
     p._headcam_get = SlopedScreen(rig.machine, truth, raster, rgeom).get

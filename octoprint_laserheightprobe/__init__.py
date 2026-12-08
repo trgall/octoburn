@@ -2485,16 +2485,19 @@ class LaserHeightProbePlugin(
                     changed=bool(why), message=machine_frame.sentence(why) if why else None)
 
     def _frame_probe(self):
-        """The connect-time reading (from _detect): the travel's ends (M211) and the touchscreen's
-        kit setting (M1005). Reports only; moves nothing. A printer that answers neither leaves
-        both unknown."""
-        lines = self._bridge.run(["M211", "M1005"], 30.0)
-        found = machine_frame.limits(lines)
+        """The reading with every detection (_detect: at a connect, the Detect button, a mode being
+        set): the travel's ends (M211), and the touchscreen's kit setting (M1005) when it is not
+        known on this connection or the travel has changed since the last reading (the setting is
+        what moves it). Reports only; moves nothing. A printer that answers neither leaves both
+        unknown."""
+        before = self._frame_machine
+        found = machine_frame.limits(self._bridge.run(["M211"], 15.0))
         if found is not None:
             self._frame_note(found[1][1], found[2])
-        flag = machine_frame.kit_flag(lines)
-        if flag is not None:
-            self._kit_flag = flag
+        if self._kit_flag is None or machine_frame.differs(self._frame_machine, before):
+            flag = machine_frame.kit_flag(self._bridge.run(["M1005"], 30.0))
+            if flag is not None:
+                self._kit_flag = flag
 
     def _api_frame_accept(self, data):
         """Confirm the machine's new travel: the recorded frame becomes the one the machine reports

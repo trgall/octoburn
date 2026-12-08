@@ -28,7 +28,15 @@ def test_the_touchscreens_kit_setting_is_read_with_what_is_fitted_and_never_from
     assert rig.machine.sent == []                             # the status asked nothing
     p._api_detect({})
     assert p._status_light()["kit"]["flag"] is False          # M1005 answered, with no kits line
+    # known on this connection: M1005 is not asked again with every detection or mode ...
+    rig.machine.sent[:] = []
+    p._api_detect({})
+    p._api_bridge_mode(dict(mode="flat", height=0))
+    assert "M211" in rig.machine.sent and "M1005" not in rig.machine.sent
+    # ... until the travel is seen to have moved, which is what the setting does (it needs no reconnect)
     rig.machine.set_kit(True)
+    p._api_detect({})
+    assert "M1005" in rig.machine.sent and p._status_light()["kit"]["flag"] is True
     p.on_event("Disconnected", {})
     assert p._status_light()["kit"]["flag"] is None           # a reconnect: not known until it is read again
     p._api_detect({})
