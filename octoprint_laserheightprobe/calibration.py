@@ -362,3 +362,201 @@ def ladder_offset(z_ref, best_z):
     """The focus offset from the ladder: the best line's Z (or a Z between two lines) minus the
     probe's trigger Z at the same spot."""
     return round(_num(best_z, "the best line's Z") - _num(z_ref, "the probe's reference Z"), 4)
+
+
+# -- the focus ladder on the bed (no probe) -----------------------------------------------
+#
+# The same kind of FILE, built from the expected focus on the bed instead of a probe touch: the
+# bed height + what is on the bed + the material + the module's focus offset. The caller works
+# that Z out and hands it in with the bridge's beam offset and bounds, so the place is given in
+# LightBurn coordinates and the heights as offsets from the expected focus. First run by hand on
+# 2026-12-07 (10W, paper): line 1 is the highest and the furthest from the front, each next line
+# is `step` lower and `pitch` nearer the front, so Z only ever goes down and the lines are counted
+# from the back. The line AT the expected focus is the longest and the ones a whole millimetre
+# from it a little longer than the rest, so a line can be found without counting all of them.
+#
+# Every line starts `lead_in` to the left of the given X with the beam already on: white paper
+# lost up to 6 mm of a line's start before it began to char, at every height. The lead-in is not
+# part of the counted length, and all the lines start at the same X: compare their right-hand ends.
+
+BED_LADDER_COUNT = 13
+BED_LADDER_TOP = 2.0
+BED_LADDER_STEP = 0.25
+BED_LADDER_PITCH = 3.0
+BED_LADDER_LENGTHS = (16.0, 13.0, 10.0)      # the expected focus, a whole millimetre from it, the rest
+BED_LADDER_LEAD_IN = 5.0
+BED_LADDER_FLOOR = 1.0                       # no line lower than this under the expected focus
+BED_LADDER_GAP_MARGIN = 0.5                  # the module's lowest point stays this far above the surface
+BED_LADDER_RISE = 5.0                        # the travel height above the top line
+BED_LADDER_POWER = 30.0                      # percent: with 1200 mm/min the 10W cut white paper (2026-12-07)
+BED_LADDER_FEED = 1200.0
+BED_LADDER_RANGES = dict(count=(3, 41), top=(0.0, 5.0), step=(0.05, 1.0), power=(1.0, 100.0), feed=(100.0, 6000.0),
+                         lead_in=(0.0, 20.0))
+
+
+def _whole(value):
+    """value as an int when it is a whole number (5, 5.0, "5"), else None. True and False are not."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(number) or math.isinf(number) or number != int(number):
+        return None
+    return int(number)
+
+
+def bed_ladder_offsets(count=BED_LADDER_COUNT, top=BED_LADDER_TOP, step=BED_LADDER_STEP):
+    """[offset of line 1, of line 2, ...] in mm from the expected focus (+ is above it): `top`,
+    then `step` lower each line. One line must sit at the expected focus (top a whole number of
+    steps, and enough lines to come down to it): it is the long line the others are counted from."""
+    top, step = _num(top, "the top of the ladder"), _num(step, "the ladder step")
+    lines = _whole(count)
+    if lines is None:
+        raise CalibrationError("the number of lines must be a whole number (got %r)" % (count,))
+    low, high = BED_LADDER_RANGES["count"]
+    if not low <= lines <= high:
+        raise CalibrationError("the ladder needs %d to %d lines (got %d)" % (low, high, lines))
+    low, high = BED_LADDER_RANGES["step"]
+    if not low <= step <= high:
+        raise CalibrationError("the ladder step must be %g to %g mm (got %g)" % (low, high, step))
+    low, high = BED_LADDER_RANGES["top"]
+    if not low <= top <= high:
+        raise CalibrationError("the top line must be %g to %g mm above the expected focus (got %g)" % (low, high, top))
+    steps = top / step
+    if abs(steps - round(steps)) > 1e-6:
+        raise CalibrationError("the top line (%+g mm) must be a whole number of %g mm steps above the expected focus, "
+                               "so that one line is burned at the expected focus itself" % (top, step))
+    if int(round(steps)) > lines - 1:
+        raise CalibrationError("%d lines %g mm apart from %+g mm stop at %+g mm, above the expected focus: use more "
+                               "lines, a bigger step or a lower top line" % (lines, step, top, top - (lines - 1) * step))
+    return [round(top - n * step, 4) + 0.0 for n in range(lines)]
+
+
+def bed_ladder_floor(module_gap, floor=BED_LADDER_FLOOR):
+    """How far under the expected focus a line may be burned: `floor`, and never so far that the
+    module's lowest point (module_gap under the focus) comes within 0.5 mm of the surface."""
+    gap, floor = _num(module_gap, "the module gap"), _num(floor, "the floor")
+    if floor < 0.0:
+        raise CalibrationError("the floor must be 0 or more (got %g)" % floor)
+    return max(0.0, min(floor, gap - BED_LADDER_GAP_MARGIN))
+
+
+def bed_ladder_line_offset(line, count=BED_LADDER_COUNT, top=BED_LADDER_TOP, step=BED_LADDER_STEP):
+    """How far from the expected focus line number `line` (1 = the top one) was burned."""
+    offsets = bed_ladder_offsets(count, top, step)
+    n = _whole(line)
+    if n is None or not 1 <= n <= len(offsets):
+        raise CalibrationError("the line must be a whole number from 1 to %d (got %r)" % (len(offsets), line))
+    return offsets[n - 1]
+
+
+def bed_ladder(focus_z, x, y, offset=(0.0, 0.0), count=BED_LADDER_COUNT, top=BED_LADDER_TOP, step=BED_LADDER_STEP,
+               power=BED_LADDER_POWER, feed=BED_LADDER_FEED, lead_in=BED_LADDER_LEAD_IN, module_gap=FOCAL_10W,
+               z_max=None, bounds=(0.0, 0.0, 320.0, 350.0), floor=BED_LADDER_FLOOR, pitch=BED_LADDER_PITCH,
+               travel_feed=3000.0, source="", notes=()):
+    """A focus ladder on the bed as a G-code file: dict(lines, rows, ...). Pure: nothing is sent.
+
+    focus_z: the machine Z at which the module is expected to be in focus on the material.
+    x, y: where line 1's counted length starts, in LightBurn coordinates; offset: the bridge's
+    beam offset (machine = LightBurn + offset); bounds: the bridge's LightBurn bounds (x0, y0,
+    x1, y1). power in percent (sent as S0-255), feed in mm/min. z_max: the top of the Z travel
+    (None: not known, not checked). source: how focus_z was worked out, and notes: more comment
+    lines, both for the file's header.
+
+    rows: one dict per line, n (1 = the highest and the furthest from the front), offset (mm from
+    the expected focus), z, y (LightBurn), length (counted, without the lead-in), x_from / x_to
+    (LightBurn, the burned span with the lead-in), expected (the line at the expected focus).
+
+    Refused (CalibrationError): a line lower than `floor` under the expected focus or one that
+    would bring the module's lowest point within 0.5 mm of the surface (bed_ladder_floor), a Z
+    above the travel, a line outside the bounds, power outside 1 to 100 %, feed outside 100 to
+    6000. Highest line first, so Z only goes down; M5 before every Z change; it ends with M5 and
+    a rise."""
+    focus_z, x, y = _num(focus_z, "the expected focus Z"), _num(x, "X"), _num(y, "Y")
+    ox, oy = _num(offset[0], "the beam offset in X"), _num(offset[1], "the beam offset in Y")
+    power, feed = _num(power, "the power"), _num(feed, "the feed")
+    lead_in, pitch = _num(lead_in, "the lead-in"), _num(pitch, "the line pitch")
+    travel_feed, gap = _num(travel_feed, "the travel feed"), _num(module_gap, "the module gap")
+    low, high = BED_LADDER_RANGES["power"]
+    if not low <= power <= high:
+        raise CalibrationError("the power must be %g to %g %% (got %g)" % (low, high, power))
+    low, high = BED_LADDER_RANGES["feed"]
+    if not low <= feed <= high:
+        raise CalibrationError("the feed must be %g to %g mm/min (got %g)" % (low, high, feed))
+    if not 300.0 <= travel_feed <= 6000.0:
+        raise CalibrationError("the travel feed must be 300 to 6000 mm/min (got %g)" % travel_feed)
+    low, high = BED_LADDER_RANGES["lead_in"]
+    if not low <= lead_in <= high:
+        raise CalibrationError("the lead-in must be %g to %g mm (got %g)" % (low, high, lead_in))
+    if not 0.5 <= pitch <= 10.0:
+        raise CalibrationError("the line pitch must be 0.5 to 10 mm (got %g)" % pitch)
+    offsets = bed_ladder_offsets(count, top, step)
+    step = _num(step, "the ladder step")
+    deepest = bed_ladder_floor(gap, floor)
+    if offsets[-1] < -deepest - 1e-9:
+        if deepest < _num(floor, "the floor"):
+            why = ("the module's lowest point is %g mm under its focus (the Module gap) and must stay %g mm above the "
+                   "surface, so no line may be more than %g mm under the expected focus"
+                   % (gap, BED_LADDER_GAP_MARGIN, deepest))
+        else:
+            why = "no line may be more than %g mm under the expected focus" % deepest
+        raise CalibrationError("the lowest line would be burned %g mm under the expected focus: %s. Use fewer lines "
+                               "or a smaller step" % (-offsets[-1], why))
+    z_high, z_low = round(focus_z + offsets[0], 3), round(focus_z + offsets[-1], 3)
+    travel = round(z_high + BED_LADDER_RISE, 3)
+    if z_low - gap < 0.0:
+        raise CalibrationError("the lowest line (Z%.3f) would put the module's lowest point, %g mm under it, below Z0: "
+                               "the expected focus Z%.3f cannot be right" % (z_low, gap, focus_z))
+    if z_max is not None and travel > _num(z_max, "the Z limit") + 1e-9:
+        raise CalibrationError("the ladder needs the head at Z%.3f (the top line Z%.3f and %g mm to travel above it), "
+                               "above the machine's Z limit (Z%g)" % (travel, z_high, BED_LADDER_RISE, float(z_max)))
+    x0, y0, x1, y1 = (_num(v, "the bounds") for v in bounds)
+    longest, whole_mm, plain = BED_LADDER_LENGTHS
+    rows = []
+    for n, off in enumerate(offsets):
+        expected = abs(off) < 1e-6
+        length = longest if expected else (whole_mm if abs(off - round(off)) < 1e-6 else plain)
+        rows.append(dict(n=n + 1, offset=off, z=round(focus_z + off, 3), y=round(y - n * pitch, 3), length=length,
+                         x_from=round(x - lead_in, 3), x_to=round(x + length, 3), expected=expected))
+    left, right = round(x - lead_in, 3), round(x + longest, 3)
+    front, back = rows[-1]["y"], rows[0]["y"]
+    if left < x0 - 1e-9 or right > x1 + 1e-9 or front < y0 - 1e-9 or back > y1 + 1e-9:
+        raise CalibrationError("the ladder would cover LightBurn X%g to X%g, Y%g to Y%g, outside what the laser can "
+                               "reach (X%g to X%g, Y%g to Y%g): move line 1"
+                               % (left, right, front, back, x0, x1, y0, y1))
+    s = max(1, min(255, int(power * 255.0 / 100.0 + 0.5)))     # halves up: 30 % is S77, not the even S76
+    out = ["; OctoBurn focus ladder: %d lines, %+g to %+g mm from the expected focus in %g mm steps."
+           % (len(rows), offsets[0], offsets[-1], step),
+           "; THIS FILE FIRES THE LASER. IT DOES NOT GO THROUGH OCTOBURN'S ARM: NOTHING HERE CHECKS THE DOOR,",
+           "; THE MODULE OR AN ARM TIMER. RUN IT YOURSELF ONLY, ENCLOSURE SHUT, GOGGLES ON, AND STAY WITH THE MACHINE.",
+           "; HOME THE MACHINE FIRST (G28 from OctoPrint): every height here is a machine Z, right only after a home.",
+           "; Expected focus Z%.3f%s." % (focus_z, " (%s)" % source if source else ""),
+           "; Heights: line 1 at Z%.3f, line %d at Z%.3f, travel at Z%.3f. Z only goes down between lines."
+           % (z_high, len(rows), z_low, travel),
+           "; Place: line 1 starts at LightBurn X%g Y%g (machine X%g Y%g); each next line is %g mm nearer the front."
+           % (x, y, round(x + ox, 3), round(y + oy, 3), pitch),
+           "; Every line is burned from %g mm to the left of that X (a lead-in, not counted) to its length to the right."
+           % lead_in,
+           "; Power %g %% (S%d of 255), %g mm/min." % (power, s, feed),
+           "; Reading it: count from the back. The %g mm line is the expected focus, a %g mm line is a whole"
+           % (longest, whole_mm),
+           "; millimetre from it, the others are %g mm. The thinnest line is the best focus." % plain]
+    out += ["; %s" % text for text in notes]
+    out += ["M5", "G53 ; machine coordinates: no work origin can move this job", "G90", "G21", "M211 S1",
+            "G0 Z%.3f F1200" % travel]
+    for row in rows:
+        my = row["y"] + oy
+        out += ["; line %d: %+g mm from the expected focus, Z%.3f, %g mm long" % (row["n"], row["offset"], row["z"],
+                                                                               row["length"]),
+                "M5",
+                "G0 X%.3f Y%.3f F%d" % (row["x_from"] + ox, my, int(travel_feed)),
+                "G0 Z%.3f F600" % row["z"],
+                "M3 S0 ; beam on at zero: the power is inline on the G1",
+                "G1 X%.3f Y%.3f S%d F%d" % (row["x_to"] + ox, my, s, int(feed)),
+                "M5"]
+    out += ["M5", "G0 Z%.3f F1200" % travel]
+    return dict(lines=out, rows=rows, focus_z=round(focus_z, 3), z_high=z_high, z_low=z_low, travel_z=travel,
+                s=s, power=power, feed=feed, lead_in=lead_in, pitch=pitch, count=len(rows), top=offsets[0],
+                step=step, x=x, y=y, span=[left, front, right, back])
