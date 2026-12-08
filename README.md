@@ -695,44 +695,15 @@ speed, shows the ladder as a table, and downloads the file. The procedure, how t
   runs or a file prints, and when the stored offset is not `was` any more. **Go back to the
   previous focus** is `focus_ladder_back` with `confirm: true`.
 
-**From a probe touch: `calibration.focus_ladder()`.** The older generator, for a developer with
-the probe head: it has no button, and like the card's file it is only ever a file.
-`calibration.focus_ladder()` writes the G-code for a ladder centred on a probe touch plus an
-offset guess:
-
-- G53 (no G92 can shift it), soft limits on, highest Z first so Z only goes down; X, Y and Z
-  are the M114 values (the same frame as Probe here's trigger Z and the head position). On
-  this firmware G53 drops the work offset and keeps M206, and M114 Z equals the step-counter Z
-  (measured 2026-11-17), so G53 lines land in the M114 frame as long as no laser mesh is loaded
-  (a mesh adds its correction to every Z) and **no work offset was in force when the probe
-  values were read**. The generator refuses without proof of that (the caller passes
-  `gcode.work_offset()` of an M503 + M114 reply, which must be 0, 0, 0). This matters: the G54
-  workspace on this machine holds a stale offset of about X-147.5 Y-153.5 Z-245.1 from old
-  LightBurn flat jobs, so anything that sends G54 (LightBurn's old flat start code or stream
-  header) moves the frame 245 mm in Z. Probe in G53;
-- M5 before every Z change, so the beam never fires while Z moves; power inline on each G1 after
-  one `M3 S0` (the translator's convention);
-- the middle line (k = 0, at trigger + the offset guess) is 1.6x long and every 4th from it 1.3x,
-  so lines can be counted; 13 lines at 0.25 mm cover +-1.5 mm;
-- it refuses a ladder that would bring the 10W hood within 2 mm of the surface even with 2 mm of
-  pre-travel.
-
-Procedure: Probe here over a flat piece of card or ply and note the trigger Z. Masking tape on
-anodised aluminium also works. Generate the ladder at that spot. Lines run +X from it, stacked +Y
-at 1.5 mm, so the patch is about 16 x 18 mm and must be flat. Check the file, swap in the laser and
-run it at low power. Pick the thinnest line, or a point between two, and offset = its Z - the
-trigger Z (`calibration.ladder_offset`). It is a burn, so it is only ever run by hand
-after checking the file and the module. Inline S power after `M3 S0` is proven on the 10W
-(the 2026-11-18 to 20 burns), but run a ladder with the beam power low and watch it.
-
 ### The 2W IR module
 
 The 2W IR's focus is set with the focus lever or by eye, so there is no fixed hood-to-focus
 distance and the card method has no constant to add. Use the ladder as the primary method. Probe here over the
 spot, swap in the 2W IR, focus it by its lever and press **Use current Z**: offset guess = that
-Z - trigger Z. Run a ladder centred on that guess, with a 0.2 mm step over +-1.6 mm, 17 lines.
-Its focus depth is about +-1.5 mm. The ladder's
-hood check is for the 10W only, so look at the lowest line's height yourself. Measure its XY
+Z - trigger Z. Save it, then burn the Focus ladder card's ladder (above), which is built around the
+saved offset, and correct the offset with **Use this focus**. Its focus depth is about +-1.5 mm.
+The ladder keeps the module's lowest point above the material by the Module gap setting, so check
+that setting for the 2W IR before burning. Measure its XY
 offset as above as well: its beam is not on the pin's axis.
 
 ## Use the numbers in LightBurn

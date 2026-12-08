@@ -933,7 +933,7 @@ $(function () {
         self.modules.subscribe(defaultFocal);
 
         // Any saved offset, however it was found: a negative one is the sign slip (the hood in
-        // the work), and a 10W one far from the CAD is suspect. Mirrors calibration.cad_check.
+        // the work), and a 10W one far from the CAD is suspect (calibration.py's docstring has the geometry).
         function offsetCheck(name, offset) {
             if (offset === null || offset === undefined) return "";
             if (offset <= 0) return "NEGATIVE: focus Z must be ABOVE the trigger Z, or the hood goes into the work. Check the sign.";
