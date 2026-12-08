@@ -742,11 +742,45 @@ $(function () {
                 (s.across !== null && s.across !== undefined ? " That is " + mm(s.across) + " mm from the lowest corner of the work area to the highest." : "") +
                 (self.slopeInfo().follow ? " Flat mode follows it." : " Flat mode does not follow it: the box below is not ticked.");
         });
-        self.slopeAnchorText = ko.pureComputed(function () {
-            var s = self.slopeInfo().stored;
-            if (!s) return "a focus ladder's thinnest line if you have burned one, else the middle of the readings.";
-            return slopePlace(s) + ". A focus ladder burned with the box unticked moves that place to the ladder.";
+        // Where the focus is taken as right (the slope's anchor), and the two fields that change it.
+        self.slopeAtX = ko.observable("");
+        self.slopeAtY = ko.observable("");
+        self.slopePlaceText = ko.pureComputed(function () {
+            var info = self.slopeInfo(), s = info.stored, a = info.anchor;
+            if (s && s.anchor) {
+                return "The focus is right at X " + mm(s.anchor[0]) + ", Y " + mm(s.anchor[1]) + " (" + s.anchor_source +
+                    "). Away from there the head follows the slope.";
+            }
+            if (a) {
+                return "The focus is taken as right at X " + mm(a.at[0]) + ", Y " + mm(a.at[1]) + " (" + a.source +
+                    "). A slope that is stored next is followed from there.";
+            }
+            return "No place is on record yet. A measured slope is followed from the middle of its readings, unless you give " +
+                "the place here or burn a focus ladder.";
         });
+        self.slopeDropText = ko.pureComputed(function () {
+            var drop = (self.slopeInfo().limits || {}).drop;
+            return drop === null || drop === undefined ? "" : "From that place the head may go at most " + mm(drop) +
+                " mm lower anywhere on the bed (the Module gap less " + mm(self.slopeInfo().limits.gap_margin) +
+                " mm): then the laser module stays clear of the work even if the slope were wrong.";
+        });
+        self.slopeSetPlace = function () {
+            var x = number(self.slopeAtX()), y = number(self.slopeAtY());
+            if (x === null || y === null) {
+                self.slopeMessage("Type the place first: X and Y in LightBurn's coordinates, where you set or proved the focus.");
+                return;
+            }
+            if (!window.confirm("Set the place where the focus is right?\n\nX " + mm(x) + ", Y " + mm(y) + " in LightBurn's " +
+                    "coordinates. The focus you have set is used at that place, and the head follows the bed slope away " +
+                    "from it.\nA wrong place puts every Flat job that follows the slope a little out of focus.\n" +
+                    "A Flat mode that follows the slope now is withdrawn.")) return;
+            command("bed_plane_anchor", {x: x, y: y, confirm: true}).done(function (out) {
+                put(self.slopeInfo, out.bed_plane || {});
+                self.slopeMessage("The focus is taken as right at X " + mm(x) + ", Y " + mm(y) + "." +
+                    (out.withdrawn ? " Flat mode was withdrawn: press Flat mode on the Burn tab (the automatic mode does it by itself)." : ""));
+                self.refresh();
+            }).fail(fail(self.slopeMessage));
+        };
         // why the stored slope cannot be followed: only said when there is one, or the box is ticked
         self.slopeWhy = ko.pureComputed(function () {
             var info = self.slopeInfo();

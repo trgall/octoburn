@@ -123,8 +123,11 @@ Contents:
   with every move, and a ladder file from the Focus ladder card has a Z on its burn lines.
 - **When:** only while **Follow the bed slope in Flat mode** is ticked (Calibrate pane, Bed slope).
   As delivered it is not, and Flat mode keeps one height.
-- **The numbers:** the stored slope, in mm per 100 mm in X and in Y, at most 1 either way. The
+- **The numbers:** the stored slope, in mm per 100 mm in X and in Y, at most 0.5 either way. The
   Burn pane shows it beside the mode with the lowest and the highest height over the work area.
+  The head never goes more than the **Module gap** less 0.5 mm lower than at the place where the
+  focus was set: a slope that would ask for more is refused, so that a wrong slope cannot bring
+  the laser module down onto the work.
 - **Why:** few beds are level with the head's travel. One A350 is 1.7 mm out between opposite
   corners, and the 10W is in focus over about 0.4 mm either side. Following the slope keeps a
   large job in focus. The height is the focus you set, at the place where it was proven, plus the

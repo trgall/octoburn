@@ -18,7 +18,8 @@ ROOT = os.path.join(os.path.dirname(__file__), os.pardir)
 STORED = dict(x=-0.25, y=0.25, text="-0.25 / +0.25 mm per 100 mm", anchor=[160.0, 170.0], anchor_source="the middle of the readings",
               across=1.68, n=9, n_read=9, rms=0.04, worst=0.09, span=[200.0, 240.0], source="red dot", time=1796700000.0,
               platform=0.0, readings=[], left_out=[], failed=[], stale=None)
-LIMITS = dict(slope=1.0, rms=0.3, reject=0.5, readings=6, span=100.0, grid=[2, 5], grid_default=3, z=100.0)
+LIMITS = dict(slope=0.5, rms=0.3, reject=0.5, readings=6, span=100.0, grid=[2, 5], grid_default=3, z=100.0, gap_margin=0.5,
+              drop=1.3)
 
 
 def card():
@@ -61,14 +62,20 @@ def test_the_card_says_what_to_lay_on_the_bed_and_that_no_laser_is_used():
     assert "Burn the focus ladder (the card above) at three places far apart" in steps[4]
     assert "now the same line should be the thinnest at all three" in steps[4]
     assert "Measure the slope (10W only: it uses the red dot. No laser.)" in said
-    assert "Only the slope comes from the measurement. The focus height stays the one you have proven" in said
+    assert ("Only the slope comes from the measurement. The focus height stays the one you have set, and it is taken as right "
+            "at one place on the bed.") in said
+    assert "Give the place where you set or proved the focus" in said and "Near the middle of the bed is best." in said
     # plain words: the owner is never told of a "plane", and no dash stands in for punctuation
     assert "plane" not in said.lower() and " - " not in said and "—" not in card() and "–" not in card()
 
 
 def test_the_cards_buttons_and_boxes_are_each_bound_once_and_wait_for_a_running_job():
     buttons = dict((text, bind) for bind, text in _tags(card()))
-    assert set(buttons) == {"Measure the bed slope", "Use this slope", "Discard"}
+    assert set(buttons) == {"Measure the bed slope", "Use this slope", "Discard", "Set this place"}
+    assert buttons["Set this place"] == "click: slopeSetPlace, enable: canProbe() && !running()"
+    # the place the focus is right at: one line that says it, and two fields that change it
+    assert '<p class="lhp-small" data-bind="text: slopePlaceText"></p>' in card()
+    assert 'data-bind="value: slopeAtX"' in card() and 'data-bind="value: slopeAtY"' in card()
     assert buttons["Measure the bed slope"] == "click: slopeMeasure, enable: canProbe() && printerReady() && !running() && !dotBusy()"
     assert buttons["Use this slope"] == "click: slopeUse, enable: canProbe() && !running()"
     assert buttons["Discard"] == "click: slopeDiscard, enable: canProbe() && !running()"
@@ -90,8 +97,10 @@ def test_the_burn_tab_says_beside_the_mode_when_the_slope_is_followed():
 
 def test_the_page_sends_only_the_bed_slopes_own_commands_and_never_a_laser_one():
     code = block()
-    assert sorted(set(re.findall(r'command\("(\w+)"', code))) == ["bed_plane_discard", "bed_plane_follow", "bed_plane_measure",
-                                                                  "bed_plane_use"]
+    assert sorted(set(re.findall(r'command\("(\w+)"', code))) == ["bed_plane_anchor", "bed_plane_discard", "bed_plane_follow",
+                                                                  "bed_plane_measure", "bed_plane_use"]
+    place = _function(_source(), "slopeSetPlace")
+    assert place.index("window.confirm(") < place.index('command("bed_plane_anchor", {x: x, y: y, confirm: true})')
     for never in ("bridge_laser", "bridge_mode", "OctoPrint.", "sendGcode", "PNotify"):
         assert never not in code, never
     follow, use = _function(_source(), "slopeSetFollow"), _function(_source(), "slopeUse")
@@ -142,11 +151,15 @@ def run(script, info=None, result=None, bridge=None):
 
 def test_with_nothing_stored_the_card_says_so_and_the_box_is_not_ticked():
     out = run("""console.log(JSON.stringify({state: self.slopeState(), stored: self.slopeStoredText(), why: self.slopeWhy(),
-                                           follow: self.slopeFollow(), candidate: self.slopeCandidate(), anchor: self.slopeAnchorText(),
+                                           follow: self.slopeFollow(), candidate: self.slopeCandidate(), anchor: self.slopePlaceText(),
+                                           drop: self.slopeDropText(),
                                            reach: self.slopeReachText(), move: self.slopeMoveText()}));""")
     assert out["state"] == "(not measured)" and out["follow"] is False and out["candidate"] is None and out["why"] == ""
     assert out["stored"] == "No bed slope is stored. Flat mode keeps one focus height over the whole bed."
-    assert out["anchor"] == "a focus ladder's thinnest line if you have burned one, else the middle of the readings."
+    assert out["anchor"] == ("No place is on record yet. A measured slope is followed from the middle of its readings, unless "
+                             "you give the place here or burn a focus ladder.")
+    assert out["drop"] == ("From that place the head may go at most 1.3 mm lower anywhere on the bed (the Module gap less 0.5 "
+                           "mm): then the laser module stays clear of the work even if the slope were wrong.")
     assert out["reach"].startswith("The laser reaches LightBurn X-2 to X318, Y0 to Y350.")
     assert out["move"].startswith("The head goes to each point in turn and reads the red dot from Z100")
     assert "It goes no lower." in out["move"] and "Stop ends it." in out["move"]
@@ -201,7 +214,7 @@ def test_using_and_following_both_ask_first_and_say_that_the_mode_is_withdrawn()
         self.slopeSetFollow();
         console.log(JSON.stringify({declined: declined, confirms: confirms, commands: commands, used: used,
                                     message: self.slopeMessage(), follow: self.slopeFollow(), state: self.slopeState(),
-                                    stored: self.slopeStoredText(), anchor: self.slopeAnchorText()}));
+                                    stored: self.slopeStoredText(), anchor: self.slopePlaceText()}));
     """, info=dict(stored, stored=None, usable=False, candidate=STORED),
         result=dict(bed_plane_use=dict(withdrawn=False, bed_plane=stored),
                     bed_plane_follow=dict(follow=True, withdrawn=True, bed_plane=dict(stored, follow=True))))
@@ -219,7 +232,7 @@ def test_using_and_following_both_ask_first_and_say_that_the_mode_is_withdrawn()
     assert out["follow"] is True and out["state"] == "(-0.25 / +0.25 mm per 100 mm, followed)"
     assert out["stored"].startswith("Stored: -0.25 / +0.25 mm per 100 mm (X, then Y), measured ")
     assert "That is 1.68 mm from the lowest corner of the work area to the highest. Flat mode follows it." in out["stored"]
-    assert out["anchor"].startswith("LightBurn X160, Y170 (the middle of the readings).")
+    assert out["anchor"] == "The focus is right at X 160, Y 170 (the middle of the readings). Away from there the head follows the slope."
 
 
 def test_unticking_asks_nothing_and_a_refusal_leaves_the_box_as_the_server_has_it():
@@ -231,6 +244,37 @@ def test_unticking_asks_nothing_and_a_refusal_leaves_the_box_as_the_server_has_i
     """, info=following)
     assert out["confirms"] == [] and out["commands"] == [["bed_plane_follow", dict(on=False, confirm=False)]]
     assert out["follow"] is True and out["message"].startswith("The laser is armed: disarm it first")
+
+
+def test_the_place_the_focus_is_right_at_is_shown_and_changed_from_the_card_behind_a_question():
+    given = dict(STORED, anchor=[127.0, 178.0], anchor_source="given by you")
+    info = dict(follow=True, usable=True, stored=STORED, candidate=None, limits=LIMITS, bounds=None,
+                anchor=dict(at=[120.0, 196.0], source="focus ladder, line 9"))
+    out = run("""
+        var before = self.slopePlaceText();
+        self.slopeSetPlace();
+        var empty = [self.slopeMessage(), commands.length, confirms.length];
+        self.slopeAtX("127"); self.slopeAtY("178");
+        yes = false; self.slopeSetPlace();
+        var declined = commands.length;
+        yes = true; self.slopeSetPlace();
+        console.log(JSON.stringify({before: before, empty: empty, declined: declined, confirms: confirms, commands: commands,
+                                    message: self.slopeMessage(), after: self.slopePlaceText()}));
+    """, info=info, result=dict(bed_plane_anchor=dict(withdrawn=True, bed_plane=dict(info, stored=given))))
+    assert out["before"] == "The focus is right at X 160, Y 170 (the middle of the readings). Away from there the head follows the slope."
+    assert out["empty"] == ["Type the place first: X and Y in LightBurn's coordinates, where you set or proved the focus.", 0, 0]
+    assert out["declined"] == 0 and len(out["confirms"]) == 2
+    assert out["confirms"][0].startswith("Set the place where the focus is right?\n\nX 127, Y 178 in LightBurn's coordinates.")
+    assert "A wrong place puts every Flat job that follows the slope a little out of focus." in out["confirms"][0]
+    assert out["commands"] == [["bed_plane_anchor", dict(x=127, y=178, confirm=True)]]
+    assert out["message"].startswith("The focus is taken as right at X 127, Y 178. Flat mode was withdrawn")
+    assert out["after"] == "The focus is right at X 127, Y 178 (given by you). Away from there the head follows the slope."
+    # with no slope stored, the place on record is still said
+    alone = run("console.log(JSON.stringify({text: self.slopePlaceText()}));",
+                info=dict(follow=False, usable=False, stored=None, candidate=None, limits=LIMITS, bounds=None,
+                          anchor=dict(at=[120.0, 196.0], source="focus ladder, line 9")))
+    assert alone["text"] == ("The focus is taken as right at X 120, Y 196 (focus ladder, line 9). A slope that is stored next "
+                             "is followed from there.")
 
 
 def test_a_slope_that_cannot_be_followed_is_said_on_the_card():
@@ -273,7 +317,10 @@ def test_the_calibration_guide_says_how_to_measure_the_slope_and_how_to_prove_it
                  "**Measure the bed slope**", "**Use this slope**", "**Follow the bed slope in Flat mode**",
                  "### Proving it: the focus ladder at three places", "the same line should be the thinnest at all three",
                  "### What the measurement refuses", "fewer than 6 good readings", "less than 100 mm",
-                 "1 mm per 100 mm", "0.3 mm", "more than 0.5 mm off", "### Where the focus is taken as right",
+                 "0.5 mm per 100 mm", "0.3 mm", "more than 0.5 mm off", "### Where the focus is taken as right",
+                 "**Set this place**", "**Module gap** less 0.5 mm", "Near the middle of the bed is best", "the head has not moved",
+                 "**Load into the printer** (Height map card) is refused", "`bed_plane_anchor`",
+                 "The red dot gives the material's thickness where it read",
                  "Measure the bed slope again", "`bed_plane_measure`", "No laser"):
         assert said in section, said
     assert "plane" not in section.replace("bed_plane", "").lower()
@@ -283,6 +330,7 @@ def test_the_readme_lists_the_setting_the_commands_and_the_status():
     readme = _doc("README.md")
     section = readme[readme.index("### Bed slope: Flat mode follows it"):readme.index("### LightBurn rotary jobs")]
     for said in ("`bed_plane_measure`", "`bed_plane_use`", "`bed_plane_discard`", "`bed_plane_follow`", "`bed_plane_set`",
+                 "`bed_plane_anchor`", "the Module gap less 0.5 mm lower than at the anchor", "0.5 mm per 100 mm", "(`map_load`) is refused",
                  "`confirm: true`", "`clear: true`", "`bed_plane.json`", "`bed_plane`", "docs/CALIBRATION.md#bed-slope-keeping-a-large-job-in-focus",
                  "never set flat in silence"):
         assert said in section, said

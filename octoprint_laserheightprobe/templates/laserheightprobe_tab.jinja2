@@ -934,8 +934,20 @@
         Follow the bed slope in Flat mode
       </label>
       <p class="muted lhp-small">
-        Only the slope comes from the measurement. The focus height stays the one you have proven, at the place where you proved
-        it: <span data-bind="text: slopeAnchorText"></span>
+        Only the slope comes from the measurement. The focus height stays the one you have set, and it is taken as right at one
+        place on the bed.
+      </p>
+      <!-- where the focus is right (the slope's anchor): shown, and changed with the two fields (slopeSetPlace asks first) -->
+      <p class="lhp-small" data-bind="text: slopePlaceText"></p>
+      <div class="lhp-fields">
+        <label>The focus is right at LightBurn X <input type="number" step="1" class="input-mini" data-bind="value: slopeAtX"></label>
+        <label>Y <input type="number" step="1" class="input-mini" data-bind="value: slopeAtY"></label>
+        <button class="btn btn-small" data-bind="click: slopeSetPlace, enable: canProbe() && !running()">Set this place</button>
+      </div>
+      <p class="muted lhp-small">
+        Give the place where you set or proved the focus: where a focus ladder was burned, or where you found the Bed height.
+        Use this focus on the Focus ladder card sets it by itself. Near the middle of the bed is best.
+        <span data-bind="text: slopeDropText"></span>
       </p>
       <p><strong>Measure the slope</strong> (10W only: it uses the red dot. No laser.)</p>
       <ol class="laserheightprobe-steps">

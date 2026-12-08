@@ -566,7 +566,9 @@ and the result says how far they are off the slope.
    and named: a glint, a hole, a speck of dirt. The table shows every reading.
 5. The result is a candidate, and nothing follows it yet. Press **Use this slope** to store it (it
    asks first), or **Discard**. A stored slope is replaced only by the next one you use.
-6. Prove it with a burn (the next section). Then tick **Follow the bed slope in Flat mode**. It
+6. Check the line under the box that says where the focus is right, and correct it if it is not
+   where you set the focus ([Where the focus is taken as right](#where-the-focus-is-taken-as-right)).
+7. Prove it with a burn (the next section). Then tick **Follow the bed slope in Flat mode**. It
    asks first, and it can only be ticked when a slope is stored.
 
 Ticking or unticking the box, and storing a new slope while it is ticked, withdraws a Flat mode
@@ -600,14 +602,33 @@ A ladder made with the box ticked can only be used with the box ticked, and the 
 ### Where the focus is taken as right
 
 A slope says how the focus changes from place to place. It needs one place where the focus is
-known. The card names it under the box.
+known. The card says it under the box, for example "The focus is right at X 127, Y 178 (given by
+you). Away from there the head follows the slope."
+
+That place comes from one of three things, the latest of them:
+
+- **A focus ladder.** **Use this focus**, on a ladder burned with the box unticked, notes the
+  middle of the line you picked.
+- **You.** Type the place into **The focus is right at LightBurn X ... Y ...** on the card and
+  press **Set this place** (it asks first). Do this if you set the focus before OctoBurn kept its
+  place, or by other means than the ladder: give the place where you found the Bed height or
+  burned the ladder.
+- **The middle of the slope's readings**, when neither of the two has happened.
+
+The place must lie inside the work area. **Near the middle of the bed is best**, for this reason:
+anywhere in the work area the head may go at most the **Module gap** less 0.5 mm lower than at
+that place. Then the laser module's lowest point would still be 0.5 mm above the work even if the
+stored slope were entirely wrong and the bed flat. With a module gap of 1.8 mm that is 1.3 mm.
+From the middle of a bed that slopes 0.25 mm per 100 mm both ways the lowest corner is about
+0.9 mm down, which passes. From a corner the opposite corner is about 1.7 mm down, which is
+refused.
 
 | How the focus was set | Where it is taken as right |
 |---|---|
-| The material's thickness (the usual way, and the automatic mode) | Where a focus ladder last proved it: the middle of the line you picked with **Use this focus**, when that ladder was burned with the box unticked. Before any such ladder: the middle of the slope's readings |
-| A red-dot reading (**At the last Frame**, **From the red dot**) | Where the red dot measured |
+| The material's thickness (the usual way, and the automatic mode) | The place the card names |
+| A red-dot reading (**At the last Frame**, **From the red dot**) | The place the card names. The red dot gives the material's thickness where it read: its reading, less the bed's own height at that place (the bed map's if there is a probed one, else what the slope says the bed is there). So on the low side of the bed thin material is no longer taken for the bare bed |
 | Probe here | Where the pin touched |
-| A focus Z sent through the API | The `anchor` sent with it, else the same place as for the thickness |
+| A focus Z sent through the API | The `anchor` sent with it (inside the work area), else the place the card names |
 
 **Use this focus** on a ladder burned with the box ticked moves the focus everywhere alike and
 leaves the place as it is. **Go back to the previous focus** puts the earlier place back with the
@@ -615,8 +636,9 @@ earlier focus.
 
 ### What the measurement refuses
 
-Nothing is stored when a measurement is refused. The message says where the head is: where it
-stopped, no lower than the reading height, with the laser off.
+Nothing is stored when a measurement is refused. The message says where the head is: "the head
+has not moved" when it was refused before the first move (the door, a work origin), else "the head
+is where it stopped, no lower than Z...". The laser stays off either way.
 
 | Message | Cause | What to do |
 |---|---|---|
@@ -628,7 +650,7 @@ stopped, no lower than the reading height, with the laser off.
 | "The bed slope measurement is refused: it goes down to Z..." | The head would pass too close over the **Tallest object** | Clear the bed, and lower **Tallest object** if nothing that tall is on it |
 | "Only ... of ... red-dot readings worked ..." / "Only ... good readings ..." | There are fewer than 6 good readings: the dot was not found, or readings were left out | A matt sheet, a clean one, more readings |
 | "The good readings span ... they must span at least 100 mm both ways ..." | The readings that worked cover less than 100 mm in X or in Y | A larger area |
-| "The slope in X (or Y) would be ... mm per 100 mm, beyond +/-1 ..." | More than 1 mm per 100 mm: a bed does not slope that much | The sheet is not lying flat, or it is not of even thickness |
+| "The slope in X (or Y) would be ... mm per 100 mm, beyond +/-0.5 ... The sheet is probably resting on something ..." | More than 0.5 mm per 100 mm: a bed does not slope that much | Look under the sheet: a clamp, a chip, a slat. Or the sheet is not of even thickness |
 | "The readings do not lie on one flat slope: they are ... mm off it on average ..." | More than 0.3 mm is left over on average | A flatter sheet. A bed bowed that much needs a height map, not a slope |
 
 ### When Flat mode refuses a slope
@@ -642,6 +664,8 @@ what to do.
 | "... the bed slope was measured when the machine's travel ended at ... Measure the bed slope again ..." | The machine's travel has changed since (the quick-swap kit setting) | Measure the bed slope again |
 | "... a height map is loaded into the printer ... the slope would be counted twice" | The printer already lifts the head by that map | **Restore print mesh**, or untick the box |
 | "... the focus would be Z... at LightBurn X... Y..., above the Z limit ..." | The highest corner of the work area is past the top of the travel | Thinner material, or untick the box |
+| "... the place the focus was set at (LightBurn X... Y...) is outside the work area ..." | The place the slope is followed from is not on the bed | Give the place (**Set this place**), or measure the slope again |
+| "... the focus would be ... mm lower at LightBurn X... Y... than where it was set. At most ... mm lower is allowed ..." | From the place the focus is right at, the slope takes the head down by more than the Module gap less 0.5 mm somewhere in the work area | Set the focus nearer the middle of the bed and give that place, or measure the slope again |
 | "... the lowest corner of the work area: the module's lowest point ... would be at or below Z0" | The lowest corner would take the module to the bottom of the travel | Check the Bed height and the slope |
 | "... this focus comes to Z... where the bed's own focus is known. That is lower than a focus may be there ..." | A focus Z given, carried along the slope, is more than 1 mm under the bed | Check the focus Z and where it was measured |
 
@@ -649,14 +673,20 @@ Obstacles marked on the Camera pane are judged from the lowest height the head w
 with the slope followed a low object in the low corner of the bed may be guarded that was not
 before.
 
+A height map and the slope are never used together. While the box is ticked, **Load into the
+printer** (Height map card) is refused: untick the box first. While a map is loaded, the box
+cannot be ticked: **Restore print mesh** first. The focus ladder gets the same checks as Flat mode
+when it is written on the slope.
+
 ### For the API
 
 `bed_plane_measure` (`x0`, `y0`, `x1`, `y1` in LightBurn mm, `clear: true`; optional `nx`, `ny`
 from 2 to 5, `z`, and `anchor`, `[x, y]`, the place where the focus is right) measures and keeps
 the result as a candidate. `bed_plane_use` with `confirm: true` stores it, and `bed_plane_discard`
 drops it. `bed_plane_follow` with `on` (true or false, and `confirm: true` to switch it on) is the
-box. `bed_plane_set` with `ax`, `ay` (mm per 100 mm, each within 1 either way), `anchor` and
-`confirm: true` stores a slope known from elsewhere. The status carries `bed_plane`. The
+box. `bed_plane_set` with `ax`, `ay` (mm per 100 mm, each within 0.5 either way), `anchor` and
+`confirm: true` stores a slope known from elsewhere. `bed_plane_anchor` with `x`, `y` and
+`confirm: true` is **Set this place**. The status carries `bed_plane`. The
 [README](../README.md#bed-slope-flat-mode-follows-it) has the details.
 
 ## Files a calibration needs, and where OctoBurn serves them

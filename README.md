@@ -1076,8 +1076,12 @@ it with a burn: [docs/CALIBRATION.md](docs/CALIBRATION.md#bed-slope-keeping-a-la
 - **Only the slope comes from the measurement.** The red dot's absolute reading is good to about
   0.2 mm, its differences across one sheet are better. So the focus height stays the proven one
   (bed height + what is on the bed + thickness + focus offset), taken as right at one place (the
-  anchor): where a focus ladder last proved it, else the middle of the readings. A focus from a
-  red-dot reading or a Probe here is anchored where it was measured.
+  anchor): where a focus ladder last proved it, or where the owner says (**Set this place** on the
+  card), else the middle of the readings. A Probe here focus is anchored where the pin touched.
+  A red-dot focus is not anchored at the dot: with the slope followed, the reading is turned into
+  the material's thickness above the bed at the dot's place (above the mapped bed when a probed
+  map is on disk, else above what the slope says the bed is there), clipped at 0, and the mode is
+  set as for a typed thickness. With the box unticked a red-dot focus is what it always was.
 - **The record** is one file, `bed_plane.json`, in the plugin's data folder: the stored slope
   (slopes, the middle of the readings, the readings themselves, how many were used, what the fit
   left over, the source, the date, and the machine travel it was made in), a measured candidate
@@ -1088,12 +1092,24 @@ it with a burn: [docs/CALIBRATION.md](docs/CALIBRATION.md#bed-slope-keeping-a-la
   locked out, Stop and the door opening end it before its next move, and the height is checked
   against the Module gap and the Tallest object first. A reading more than 0.5 mm off the others
   is left out. Nothing is stored with fewer than 6 good readings, readings that span less than
-  100 mm either way, a slope beyond 1 mm per 100 mm, or more than 0.3 mm rms left over.
-- **When the mode is set** the focus is worked out for the four corners of the work area. The
-  highest must stay under the Z limit; the lowest must keep the module's lowest point (the Module
-  gap under the focus) above Z0; the focus, carried along the slope to where the bed's own focus is
-  known, must not be more than 1 mm under it. Obstacles are judged from the lowest. The refusal
-  gives the numbers.
+  100 mm either way, a slope beyond 0.5 mm per 100 mm (the sheet is probably resting on
+  something), or more than 0.3 mm rms left over. A refusal says whether the head has moved.
+- **What ties the lowest focus to the bed.** The anchor must lie inside the work area: checked
+  when it is stored and every time it is read, so a hand-edited file is refused too. No slope
+  beyond 0.5 mm per 100 mm is stored or read. And nowhere in the work area may the focus be more
+  than the Module gap less 0.5 mm lower than at the anchor: then the module's lowest point would
+  still be 0.5 mm above the work even if the stored slope were entirely wrong and the bed flat.
+  With a gap of 1.8 mm, slopes of 0.25 per 100 mm pass from mid-bed (0.9 mm down) and are refused
+  from a corner (1.7 mm down).
+- **When the mode is set** the focus is worked out for the four corners of the work area, after
+  the two checks above. The highest must stay under the Z limit; the lowest must keep the
+  module's lowest point (the Module gap under the focus) above Z0; the focus, carried along the
+  slope to where the bed's own focus is known, must not be more than 1 mm under it. Obstacles are
+  judged from the lowest. The refusal gives the numbers. The focus ladder gets the same checks
+  when it is written on the slope.
+- **A height map and the slope are never both applied.** With the box ticked, Load into the
+  printer (`map_load`) is refused; with a map loaded, the box cannot be ticked and a flat mode
+  that would follow the slope is refused.
 - **With the box ticked and no usable slope** (none stored, or one from before the travel
   changed, or a height map loaded into the printer) Flat mode is refused and the message names
   the fix. It is never set flat in silence, and that holds for the automatic mode too.
@@ -1116,15 +1132,19 @@ API commands (all need the permission that moves the head):
 | `bed_plane_use` | `confirm: true` | The candidate becomes the stored slope |
 | `bed_plane_discard` | none | Drops the candidate |
 | `bed_plane_follow` | `on` (true or false); `confirm: true` to switch it on | The box. Needs a stored slope that can be used |
-| `bed_plane_set` | `ax`, `ay` (mm per 100 mm, each from -1 to 1), `confirm: true`; `anchor` `[x, y]` (LightBurn mm) unless a place is already on record | Stores a slope known from elsewhere |
+| `bed_plane_set` | `ax`, `ay` (mm per 100 mm, each from -0.5 to 0.5), `confirm: true`; `anchor` `[x, y]` (LightBurn mm, inside the work area) unless a place is already on record | Stores a slope known from elsewhere. Refused until the machine's travel has been read |
+| `bed_plane_anchor` | `x`, `y` (LightBurn mm, inside the work area), `confirm: true` | Says where the focus is right (**Set this place**). Works with no slope stored: the place is kept for the next one |
 
-`bridge_mode` takes `anchor` `[x, y]` with `focus_z`: the place where that focus is right.
+`bridge_mode` takes `anchor` `[x, y]` with `focus_z`: the place where that focus is right, inside
+the work area. `dot_focus` returns `thickness` and `bed_there` while the slope is followed.
 `focus_ladder_use` takes `x`, `y` (where line 1 started) and `followed` (the ladder table's
 `followed`), and the ladder's routes add `followed`, `slope` and each row's `z_from`, `z_to` and
 `slope` while the slope is followed. The status carries `bed_plane` (`follow`, `usable`, `why`,
 `stored` and `candidate` with the slopes per 100 mm as `x` and `y`, the anchor in LightBurn mm,
-`n`, `rms`, `worst`, the readings, the date and `stale`), and `bridge.slope` while a flat mode
-follows one.
+`n`, `rms`, `worst`, the readings, the date and `stale`; `anchor`, the place on record with its
+source; `limits`, with `drop`, the Module gap less 0.5 mm), and `bridge.slope` while a flat mode
+follows one. `usable` is false, with the reason in `why`, also when a mode set now would refuse
+the slope for its place or for the drop.
 
 ### LightBurn rotary jobs
 
