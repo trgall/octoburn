@@ -26,6 +26,8 @@ Contents:
 - [The filament pause](#the-filament-pause)
 - [The air purifier](#the-air-purifier)
 - [Settings and files that change by themselves](#settings-and-files-that-change-by-themselves)
+  (and, under the first heading, why
+  [the head's height changes during a Flat job](#the-heads-height-changes-by-tenths-of-a-millimetre-during-a-flat-job))
 - [Numbers that came from one machine](#numbers-that-came-from-one-machine)
 
 ## The head moves when I did not ask
@@ -115,6 +117,26 @@ Contents:
 - **Why:** it takes up the slack in the X axis so that lines burned in both directions meet.
 - **Change it:** **X backlash**. It is 0 as delivered: measure your machine before setting it. The
   2 mm is fixed.
+
+### The head's height changes by tenths of a millimetre during a Flat job
+
+- **What:** during a flat job the Z in the terminal is not one number. It rises and falls a little
+  with every move, and a ladder file from the Focus ladder card has a Z on its burn lines.
+- **When:** only while **Follow the bed slope in Flat mode** is ticked (Calibrate pane, Bed slope).
+  As delivered it is not, and Flat mode keeps one height.
+- **The numbers:** the stored slope, in mm per 100 mm in X and in Y, at most 1 either way. The
+  Burn pane shows it beside the mode with the lowest and the highest height over the work area.
+- **Why:** few beds are level with the head's travel. One A350 is 1.7 mm out between opposite
+  corners, and the 10W is in focus over about 0.4 mm either side. Following the slope keeps a
+  large job in focus. The height is the focus you set, at the place where it was proven, plus the
+  slope's rise from there to where the head is.
+- **Change it:** untick the box. Measure the slope again on the same card when the bed has been
+  refitted or the machine's travel has changed. See
+  [the bed slope](CALIBRATION.md#bed-slope-keeping-a-large-job-in-focus).
+
+A lift on a long move goes 80 mm above the higher of its two ends, never lower than without the
+slope. The first move after a mode change or a stop crosses no lower than the highest focus in
+the work area.
 
 ### The head homes by itself
 
@@ -431,6 +453,8 @@ The purifier runs by rules, mostly fixed, that were tuned on one enclosure with 
 | The selected laser module | When the printer names another | See [above](#the-selected-laser-module-changed) |
 | **Smoke decay time** (Air purifier) | After each run-on with a sensor | Learnt from how fast the smoke fell |
 | The rotary's housing numbers (Rotary) | After each complete rotary measurement | They are measured by that run |
+| The place where the focus is taken as right (the bed slope's anchor) | Each **Use this focus** on a ladder burned with **Follow the bed slope** unticked, and **Go back to the previous focus** | The focus was proven where that ladder's line lies |
+| Flat mode is withdrawn | When **Follow the bed slope** is ticked or unticked, or a new slope is stored while it is ticked | A mode keeps the slope it was set with: the next one is worked out again |
 | The machine's travel | Recorded the first time it is read. Later only by **Confirm the machine's new travel** | To notice the quick-swap kit setting changing |
 | X backlash 0.52 on an install from before the setting existed | Once, at the update | That install was burning with 0.52. New installs get 0 |
 | A whole settings save is refused | One value in it is outside its range | A half-saved set of heights is worse than none |

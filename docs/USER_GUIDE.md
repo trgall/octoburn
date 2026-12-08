@@ -211,6 +211,15 @@ job; the mode and the arm stay as they are.
 > marked on the Camera pane, and the first move after a mode change or a Stop still goes up
 > first. The setting is kept until you tick the box again.
 
+**A large job on a bed that is not level.** Flat mode keeps one height, and few beds are level
+with the head's travel: a quarter of a millimetre per 100 mm is usual. The laser is in focus over
+less than half a millimetre, so a job 250 mm across is out of focus at one edge. The **Bed slope**
+card on the Calibrate pane measures the slope with the red dot (no laser, about 2 minutes) and
+stores it. Tick **Follow the bed slope in Flat mode** there and the head's height follows it, by
+tenths of a millimetre, during every flat job. The Burn pane says so beside the mode. Prove the
+slope first with the focus ladder at three places:
+[the bed slope](CALIBRATION.md#bed-slope-keeping-a-large-job-in-focus).
+
 ## 4. Seeing the work: overview and close-up
 
 The 10W has a camera in it. The 2W IR does not, so the camera options hide when it is fitted.

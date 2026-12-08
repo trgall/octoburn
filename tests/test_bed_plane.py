@@ -273,14 +273,14 @@ def test_a_slope_beyond_one_mm_per_100_mm_is_refused():
     bedplane.check(bedplane.fit(readings(ax=0.0099, ay=-0.0099)))
 
 
-def test_readings_that_do_not_lie_on_a_plane_are_refused():
+def test_readings_that_do_not_lie_on_one_flat_slope_are_refused():
     rows = readings(n=5)
     for r in rows:                                           # a sheet bowed across X: no one reading is the odd one
         r["h"] += 0.195 * ((r["x"] - 160.0) / 50.0) ** 2
     found = bedplane.fit(rows)
     assert found["n"] == 25 and found["worst"] < bedplane.REJECT_MM
-    with pytest.raises(bedplane.BedPlaneError, match=r"do not lie on a plane: they miss it by 0.33 mm rms \(0.39 at the "
-                                                     r"worst\), and at most 0.3 is allowed. Is the sheet flat"):
+    with pytest.raises(bedplane.BedPlaneError, match=r"do not lie on one flat slope: they are 0.33 mm off it on average "
+                                                     r"\(0.39 at the worst\), and at most 0.3 is allowed. Is the sheet flat"):
         bedplane.check(found)
     # a rippled one loses its readings one by one, and is refused for having too few left
     rows = readings()

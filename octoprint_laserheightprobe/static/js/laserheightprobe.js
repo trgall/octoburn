@@ -705,6 +705,155 @@ $(function () {
         self.saveTyped = function () { saveOffset({offset: number(self.typedOffset())}); };
         self.clearOffset = function () { saveOffset({clear: true}); };
 
+        // -- the bed slope (Calibrate tab) ------------------------------------------------------
+        // One stored slope that Flat mode follows while its box is ticked. The server measures it
+        // (the red dot, no laser), keeps the result as a candidate and decides what may be
+        // switched; this only shows the status' bed_plane and sends what was typed.
+        self.slopeInfo = ko.observable({});             // the status' bed_plane
+        self.slopeX0 = ko.observable("");               // the sheet's area: typed, never guessed
+        self.slopeX1 = ko.observable("");
+        self.slopeY0 = ko.observable("");
+        self.slopeY1 = ko.observable("");
+        self.slopeGrid = ko.observable(3);
+        self.slopeClear = ko.observable(false);
+        self.slopeMessage = ko.observable("");
+        self.slopeGrids = [{n: 3, label: "3 by 3 (about 2 minutes)"}, {n: 4, label: "4 by 4 (about 3 minutes)"},
+                           {n: 5, label: "5 by 5 (about 5 minutes)"}];
+        function slopeWhen(seconds) { return seconds ? new Date(seconds * 1000).toLocaleString() : "at an unknown time"; }
+        function slopePlace(s) {
+            return s.anchor ? "LightBurn X" + mm(s.anchor[0]) + ", Y" + mm(s.anchor[1]) + " (" + s.anchor_source + ")" : "a place that is not known";
+        }
+        function slopeFit(s) {
+            if (s.source === "typed") return "typed in " + slopeWhen(s.time);
+            return "measured " + slopeWhen(s.time) + " from " + s.n + " of " + s.n_read + " readings, which miss it by " +
+                mm(s.rms) + " mm on average and " + mm(s.worst) + " mm at the worst";
+        }
+        self.slopeFollow = ko.pureComputed(function () { return !!self.slopeInfo().follow; });
+        self.slopeCandidate = ko.pureComputed(function () { return self.slopeInfo().candidate || null; });
+        self.slopeState = ko.pureComputed(function () {
+            var info = self.slopeInfo(), s = info.stored;
+            if (!s) return info.candidate ? "(measured, not used yet)" : "(not measured)";
+            return "(" + s.text + (info.follow ? ", followed" : ", not followed") + ")";
+        });
+        self.slopeStoredText = ko.pureComputed(function () {
+            var s = self.slopeInfo().stored;
+            if (!s) return "No bed slope is stored. Flat mode keeps one focus height over the whole bed.";
+            return "Stored: " + s.text + " (X, then Y), " + slopeFit(s) + "." +
+                (s.across !== null && s.across !== undefined ? " That is " + mm(s.across) + " mm from the lowest corner of the work area to the highest." : "") +
+                (self.slopeInfo().follow ? " Flat mode follows it." : " Flat mode does not follow it: the box below is not ticked.");
+        });
+        self.slopeAnchorText = ko.pureComputed(function () {
+            var s = self.slopeInfo().stored;
+            if (!s) return "a focus ladder's thinnest line if you have burned one, else the middle of the readings.";
+            return slopePlace(s) + ". A focus ladder burned with the box unticked moves that place to the ladder.";
+        });
+        // why the stored slope cannot be followed: only said when there is one, or the box is ticked
+        self.slopeWhy = ko.pureComputed(function () {
+            var info = self.slopeInfo();
+            if (info.stored && info.stored.stale) return info.stored.stale;
+            return info.follow && !info.usable ? "\"Follow the bed slope\" is ticked, but it cannot be followed. " +
+                (info.why || "") + " Flat mode is refused until this is put right or the box is unticked." : "";
+        });
+        self.slopeReachText = ko.pureComputed(function () {
+            var b = self.slopeInfo().bounds;
+            return b ? "The laser reaches LightBurn X" + mm(b[0]) + " to X" + mm(b[2]) + ", Y" + mm(b[1]) + " to Y" + mm(b[3]) +
+                ". The red dot lands to the left of the head, so the right-hand 50 mm or so of that cannot be read: OctoBurn says so before it moves." : "";
+        });
+        self.slopeMoveText = ko.pureComputed(function () {
+            var z = (self.slopeInfo().limits || {}).z;
+            return "The head goes to each point in turn and reads the red dot from Z" + (z ? mm(z) : "100") + " (higher by what is " +
+                "set as fitted on the bed). It goes no lower. About 12 seconds a reading. Stop ends it.";
+        });
+        self.slopeCandidateText = ko.pureComputed(function () {
+            var c = self.slopeCandidate();
+            if (!c) return "";
+            var out = (c.left_out || []).map(function (r) { return "X" + mm(r.lb[0]) + " Y" + mm(r.lb[1]) + " (" + signedMm(r.miss) + " mm)"; });
+            return "Measured, not used yet: " + c.text + " (X, then Y), " + slopeFit(c) + "." +
+                (out.length ? " Left out, more than " + mm(self.slopeInfo().limits.reject) + " mm off the others: " + out.join(", ") + "." : "") +
+                ((c.failed || []).length ? " " + c.failed.length + " could not be read." : "") +
+                (c.across !== null && c.across !== undefined ? " That is " + mm(c.across) + " mm across the work area." : "") +
+                " The focus would be taken as right at " + slopePlace(c) + ".";
+        });
+        self.slopeRows = ko.pureComputed(function () {
+            var c = self.slopeCandidate();
+            return ((c && c.readings) || []).map(function (r) {
+                return {xText: mm(r.lb[0]), yText: mm(r.lb[1]), missText: signedMm(r.miss) + " mm", used: !!r.used,
+                        usedText: r.used ? "yes" : "no, left out"};
+            });
+        });
+        self.slopeMeasure = function () {
+            var box = {x0: number(self.slopeX0()), y0: number(self.slopeY0()), x1: number(self.slopeX1()), y1: number(self.slopeY1())};
+            if (box.x0 === null || box.y0 === null || box.x1 === null || box.y1 === null) {
+                self.slopeMessage("Type the sheet's area first: X from and to, Y from and to, in LightBurn's coordinates.");
+                return;
+            }
+            if (!self.slopeClear()) {
+                self.slopeMessage("Tick \"A flat sheet covers the area and nothing else is on the bed\" first: the head crosses the " +
+                    "whole area, and the red dot needs a flat, matt sheet to read.");
+                return;
+            }
+            var n = number(self.slopeGrid()) || 3;
+            self.dotBusy(true);
+            self.slopeMessage("Measuring the bed slope with the red dot: " + (n * n) + " readings, about 12 seconds each. No laser.");
+            command("bed_plane_measure", $.extend(box, {nx: n, ny: n, clear: true})).done(function (out) {
+                put(self.slopeInfo, out.bed_plane || {});
+                self.slopeClear(false);
+                self.slopeMessage("Measured: " + out.candidate.text + ". It is not used yet: check the numbers in step 4, then " +
+                    "press Use this slope.");
+            }).fail(fail(self.slopeMessage)).always(function () { self.dotBusy(false); self.refresh(); });
+        };
+        self.slopeUse = function () {
+            var c = self.slopeCandidate(), follow = self.slopeFollow();
+            if (!c) return;
+            if (!window.confirm("Use this bed slope?\n\n" + c.text + " (X, then Y) becomes the stored bed slope" +
+                    (self.slopeInfo().stored ? ", in place of " + self.slopeInfo().stored.text : "") + ".\n" +
+                    (follow ? "\"Follow the bed slope\" is ticked: Flat mode follows the new slope from the next time the mode is set. " +
+                              "A Flat mode that is set now is withdrawn."
+                            : "Flat mode does not follow it until you tick \"Follow the bed slope\"."))) return;
+            command("bed_plane_use", {confirm: true}).done(function (out) {
+                put(self.slopeInfo, out.bed_plane || {});
+                self.slopeMessage("The bed slope is stored." + (out.withdrawn ? " Flat mode was withdrawn: press Flat mode on the Burn " +
+                    "tab (the automatic mode does it by itself)." : ""));
+                self.refresh();
+            }).fail(fail(self.slopeMessage));
+        };
+        self.slopeDiscard = function () {
+            command("bed_plane_discard", {}).done(function (out) {
+                put(self.slopeInfo, out.bed_plane || {});
+                self.slopeMessage("The measured slope was dropped. The stored one, if any, is as it was.");
+            }).fail(fail(self.slopeMessage));
+        };
+        // The box shows what the server says, never the click itself: ticking it asks first, and the
+        // server refuses it with nothing stored, while LightBurn runs a job or while the laser is armed.
+        self.slopeSetFollow = function () {
+            var on = !self.slopeFollow(), s = self.slopeInfo().stored;
+            if (on && !window.confirm("Follow the bed slope in Flat mode?\n\n" + (s ? "The stored slope is " + s.text + " (X, then Y)" +
+                    (s.across !== null && s.across !== undefined ? ", " + mm(s.across) + " mm across the work area" : "") + ". " : "") +
+                    "With this on the head's height changes by tenths of a millimetre during every Flat job, to stay in focus " +
+                    "on a bed that is not level with the head's travel.\nA wrong slope puts the laser out of focus and can bring " +
+                    "the laser module down onto the work: prove it first with the focus ladder at three places.\n" +
+                    "A Flat mode that is set now is withdrawn, so that the next one follows the slope.")) return false;
+            self.slopeMessage("");
+            command("bed_plane_follow", {on: on, confirm: on}).done(function (out) {
+                put(self.slopeInfo, out.bed_plane || {});
+                self.slopeMessage((out.follow ? "Flat mode follows the bed slope from the next time the mode is set."
+                                              : "Flat mode keeps one focus height over the whole bed again.") +
+                    (out.withdrawn ? " Flat mode was withdrawn: press Flat mode on the Burn tab (the automatic mode does it by itself)." : ""));
+                self.refresh();
+            }).fail(fail(self.slopeMessage));
+            return false;
+        };
+        // On the Burn tab, beside the mode: the slope the flat mode that is set follows (the bridge's status)
+        self.uiSlope = ko.pureComputed(function () {
+            var b = self.bridge() || {};
+            return b.mode === "flat" && b.slope ? b.slope : null;
+        });
+        self.uiSlopeText = ko.pureComputed(function () {
+            var s = self.uiSlope();
+            return s ? "Following the bed slope: " + s.text + ". The head's height changes between Z" + s.low.toFixed(2) + " and Z" +
+                s.high.toFixed(2) + " over the work area. To change it: Calibrate tab, Bed slope." : "";
+        });
+
         // -- the focus ladder (Calibrate tab) -------------------------------------------------
         // A G-code FILE that fires the laser when it is printed, outside the bridge's arm. The
         // page only asks the server for the table and the file: it never uploads the file to
@@ -792,6 +941,7 @@ $(function () {
                 t.count + " lines at " + mm(t.power) + " % and " + mm(t.feed) + " mm/min, covering LightBurn X" + mm(t.span[0]) +
                 " to X" + mm(t.span[2]) + ", Y" + mm(t.span[1]) + " to Y" + mm(t.span[3]) + ". The head goes no lower than Z" +
                 t.z_low.toFixed(3) + " and travels at Z" + t.travel_z.toFixed(3) + "." +
+                (t.followed ? " The lines are written on the bed slope (" + t.slope + "): each height in the table is the one at the middle of its line." : "") +
                 (t.homed ? "" : " OctoBurn has not seen a home since the printer connected: home the machine before you download the file.");
         });
         // How to tell the lines apart, with the lengths the server burns them at.
@@ -848,8 +998,10 @@ $(function () {
                       mm(Math.abs(row.offset)) + " mm " + (row.offset > 0 ? "higher" : "lower") + " from now on.\n" +
                       "The focus in use now is kept: \"Go back to the previous focus\" brings it back.\n" +
                       "A mode that is set is withdrawn, so that the next one uses the new focus.")) return;
+            // x, y and followed: where the ladder lay and whether it was written on the bed slope (the bed slope's anchor)
             command("focus_ladder_use", {line: line, top: t.top, step: t.step, count: t.count, module: t.module,
-                                         was: t.focus_offset, confirm: true}).done(function (out) {
+                                         was: t.focus_offset, x: t.x, y: t.y, followed: !!t.followed,
+                                         confirm: true}).done(function (out) {
                 self.ladderTable(null);                 // that ladder is used up: its lines belong to the old focus
                 self.ladderLine(null);
                 self.ladderMessage(out.changed
@@ -1123,6 +1275,7 @@ $(function () {
                     self.closeupInfo(data.closeup || {});
                     calibSeed((data.closeup || {}).calib);
                     ladderSeed(data.focus_ladder);
+                    put(self.slopeInfo, data.bed_plane || {});
                     self.dotInfo(data.dot || {});
                     self.obstacles(data.obstacles || []);
                     self.burnHistory(data.burns || {});
@@ -2422,11 +2575,18 @@ $(function () {
             var m = self.meshState() || {}, hm = self.heightMap() || {};
             // not loaded: no laser height map is in the printer, so the head keeps one focus height over
             // the whole bed (it used to name the printer's own mesh, which is not in use with a laser on)
-            chips.push({label: "Surface", icon: "fas fa-mountain",
+            var surface = {label: "Surface", icon: "fas fa-mountain",
                         value: m.loaded ? (hm.source === "red dot" ? "Follows the object map" : "Follows the bed map") : "Flat (no height map)",
                         level: m.loaded ? (hm.source === "red dot" ? "info" : "ok") : "off",
                         title: m.loaded ? "A height map is loaded in the printer: every move follows it"
-                                        : "No height map is loaded in the printer: the head keeps one focus height over the whole bed"});
+                                        : "No height map is loaded in the printer: the head keeps one focus height over the whole bed"};
+            if (!m.loaded && self.uiSlope()) {
+                // Flat mode follows the stored bed slope (Calibrate tab, Bed slope): not one height any more
+                surface.value = "Follows the bed slope";
+                surface.level = "info";
+                surface.title = "Flat mode follows the stored bed slope: " + self.uiSlope().text + ". The head's height changes a little during a job";
+            }
+            chips.push(surface);
             if (self.rotaryOn()) {
                 var r = self.rotary();
                 chips.push({label: "Rotary", icon: "fas fa-sync-alt",

@@ -57,6 +57,8 @@ def test_every_name_a_binding_uses_exists():
         "tickLabel", "tickDone", "tickDate",
         # foreach: ladderRows (the focus ladder's table)
         "offsetText", "zText", "yText", "lengthText", "expected",
+        # foreach: slopeRows (the bed slope's readings)
+        "xText", "missText", "used", "usedText",
     }
     javascript = {"function", "return", "true", "false", "null", "undefined", "typeof", "new", "this", "var",
                   "Math", "String", "Number", "parseFloat", "parseInt", "window", "document", "event"}

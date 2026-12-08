@@ -5099,7 +5099,7 @@ class LaserHeightProbePlugin(
         raw["candidate"] = candidate
         self._save_json(BED_PLANE_FILE, raw, must=True)
         left_out = [r for r in found["readings"] if not r["used"]]
-        self._log_line("Bed slope measured: %s from %d of %d readings, %.2f mm rms left over (%.2f at the worst)%s. "
+        self._log_line("Bed slope measured: %s from %d of %d readings, which are %.2f mm off it on average (%.2f at the worst)%s. "
                        "It is a candidate: press Use this slope (Calibrate tab, Bed slope) to store it."
                        % (bedplane.slope_text(found["ax"], found["ay"]), found["n"], len(targets), found["rms"],
                           found["worst"], "" if not left_out else "; left out: " + ", ".join(

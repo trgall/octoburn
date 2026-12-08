@@ -157,8 +157,8 @@ def check(found):
                             % (found["span"][0], found["span"][1], MIN_SPAN))
     check_slopes(found["ax"], found["ay"])
     if found["rms"] > RMS_LIMIT:
-        raise BedPlaneError("the readings do not lie on a plane: they miss it by %.2f mm rms (%.2f at the worst), and "
-                            "at most %g is allowed. Is the sheet flat on the bed, and matt?"
+        raise BedPlaneError("the readings do not lie on one flat slope: they are %.2f mm off it on average (%.2f at "
+                            "the worst), and at most %g is allowed. Is the sheet flat on the bed, and matt?"
                             % (found["rms"], found["worst"], RMS_LIMIT))
 
 

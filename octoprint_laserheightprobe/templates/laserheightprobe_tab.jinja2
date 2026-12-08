@@ -237,6 +237,8 @@
         <button class="btn" data-bind="click: function () { bridgeMode('off'); }, enable: canProbe() && bridge().mode" title="LightBurn can no longer move the head. Nothing sets a mode by itself until you pick one again, also after OctoPrint restarts"><i class="fas fa-stop"></i> Off</button>
       </div>
       <p class="lhp-describe" data-bind="visible: bridge().mode, text: bridgeDescribeText"></p>
+      <!-- Flat mode follows the stored bed slope (Calibrate tab, Bed slope): said beside the mode for as long as it holds -->
+      <p class="lhp-small" role="status" aria-live="polite" data-bind="visible: uiSlope, text: uiSlopeText"></p>
       <p class="text-warning lhp-small" data-bind="visible: bridge().mode === 'surface'">Surface mode is set (Surface tab): the head's Z follows
         the height map, not the focus above. Flat mode here replaces it.</p>
       <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: focusMessage, visible: focusMessage"></p>
@@ -913,6 +915,69 @@
           It is worth doing when you read the cuts against a light. By eye alone the lines of the finer ladder look the same.</li>
       </ol>
       <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: ladderMessage, visible: ladderMessage"></p>
+    </details>
+
+    <!-- the bed's slope: measured with the red dot, kept as a candidate until used; Flat mode follows it when the box is ticked -->
+    <details class="lhp-card lhp-details laserheightprobe-slope" id="lhp-go-slope">
+      <summary><i class="fas fa-ruler-combined"></i> Bed slope <span class="muted" data-bind="text: slopeState"></span></summary>
+      <p class="muted lhp-small">
+        Few beds are parallel to the head's travel. A bed that slopes a quarter of a millimetre over 100 mm is nearly a
+        millimetre off from one side to the other, and the laser is in focus over less than half a millimetre. Flat mode burns at
+        one height, so a large job goes out of focus towards its far edge. With the bed's slope stored, Flat mode can follow it:
+        the head rises and falls by tenths of a millimetre as it crosses the bed.
+      </p>
+      <p class="lhp-small" data-bind="text: slopeStoredText"></p>
+      <p class="lhp-preview text-warning" role="status" aria-live="polite" data-bind="visible: slopeWhy, text: slopeWhy"></p>
+      <!-- the box shows what the server says: ticking it asks first (slopeSetFollow), and it needs a stored slope -->
+      <label class="checkbox lhp-choice" title="Flat mode: every height the head burns at follows the stored bed slope. It cannot be changed while LightBurn runs a job or the laser is armed">
+        <input type="checkbox" data-bind="checked: slopeFollow(), click: slopeSetFollow, enable: canProbe() && !running()">
+        Follow the bed slope in Flat mode
+      </label>
+      <p class="muted lhp-small">
+        Only the slope comes from the measurement. The focus height stays the one you have proven, at the place where you proved
+        it: <span data-bind="text: slopeAnchorText"></span>
+      </p>
+      <p><strong>Measure the slope</strong> (10W only: it uses the red dot. No laser.)</p>
+      <ol class="laserheightprobe-steps">
+        <li>Lay a flat sheet of even thickness on the bed: card, plywood, a board. It must be matt. The red dot cannot be read on
+          shiny or very dark material, and the bare slatted platform is a poor target. Take everything else off the bed.</li>
+        <li>Type the sheet's area in LightBurn's coordinates, a little inside its edges. At least 100 mm each way; bigger is better.
+          <div class="lhp-fields">
+            <label>X from <input type="number" step="1" class="input-mini" data-bind="value: slopeX0"></label>
+            <label>to <input type="number" step="1" class="input-mini" data-bind="value: slopeX1"></label>
+            <label>Y from <input type="number" step="1" class="input-mini" data-bind="value: slopeY0"></label>
+            <label>to <input type="number" step="1" class="input-mini" data-bind="value: slopeY1"></label>
+            <label>Readings <select class="lhp-select-wide" data-bind="options: slopeGrids, optionsText: 'label', optionsValue: 'n', value: slopeGrid"></select></label>
+          </div>
+          <span class="muted lhp-small" data-bind="text: slopeReachText"></span></li>
+        <li>Shut the door.
+          <label class="checkbox lhp-inline"><input type="checkbox" data-bind="checked: slopeClear"> A flat sheet covers the area and nothing else is on the bed</label>
+          <button class="btn btn-small btn-primary" data-bind="click: slopeMeasure, enable: canProbe() && printerReady() && !running() && !dotBusy()"><i class="fas fa-ruler-combined"></i> Measure the bed slope</button>
+          <span class="muted lhp-small" data-bind="text: slopeMoveText"></span></li>
+        <li>Check the result, then use it or drop it. Nothing follows a slope until you press Use this slope.
+          <div data-bind="visible: slopeCandidate">
+            <p class="lhp-small" data-bind="text: slopeCandidateText"></p>
+            <table class="table table-condensed lhp-small lhp-calib-result" data-bind="visible: slopeRows().length">
+              <thead>
+                <tr><th scope="col">LightBurn X</th><th scope="col">Y</th><th scope="col">Off the slope</th><th scope="col">Used</th></tr>
+              </thead>
+              <tbody data-bind="foreach: slopeRows">
+                <tr data-bind="css: {'text-warning': !used}">
+                  <td data-bind="text: xText"></td>
+                  <td data-bind="text: yText"></td>
+                  <td data-bind="text: missText"></td>
+                  <td data-bind="text: usedText"></td>
+                </tr>
+              </tbody>
+            </table>
+            <button class="btn btn-small btn-primary" data-bind="click: slopeUse, enable: canProbe() && !running()">Use this slope</button>
+            <button class="btn btn-small" data-bind="click: slopeDiscard, enable: canProbe() && !running()">Discard</button>
+          </div></li>
+        <li>Prove it with a burn before you trust it. Burn the focus ladder (the card above) at three places far apart: two opposite
+          corners and the middle. With the box above unticked, the thinnest line is a different one at each place. Tick the box,
+          download the ladder again for each place, and burn it again: now the same line should be the thinnest at all three.</li>
+      </ol>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: slopeMessage, visible: slopeMessage"></p>
     </details>
 
     <!-- ko ifnot: rotaryOn -->
