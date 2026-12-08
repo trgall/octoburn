@@ -483,6 +483,9 @@ def test_a_mesh_guard_that_cannot_even_start_cancels_the_print_in_hold_mode_once
     start_print(p)                                                         # the hook, then the event: said once
     assert p._printer.cancelled == 1
     assert len(bed_notes(p)) == 1 and bed_notes(p)[0]["title"] == "Print cancelled: the bed mesh could not be checked"
+    p.on_event("PrintCancelled", {})
+    start_print(p)                                                         # started again straight away: cancelled again
+    assert p._printer.cancelled == 2 and len(bed_notes(p)) == 2
     p, machine = broken_guard(module, tmp_path / "warn", monkeypatch, where="_bed_take_hold", mesh_guard="warn")
     start_print(p)
     assert p._printer.cancelled == 0 and bed_notes(p)[-1]["title"] == "Bed mesh warning"

@@ -7455,8 +7455,10 @@ class LaserHeightProbePlugin(
                 self._bed_begin_failed(exception)
         elif event in ("PrintDone", "PrintFailed", "PrintCancelled"):
             self._bed_job = None
+            self._bed_begin_failed_at = 0.0               # the next print's guard speaks for itself
         elif event in (getattr(Events, "CONNECTED", "Connected"), Events.DISCONNECTED, Events.ERROR):
             self._bed_job = None
+            self._bed_begin_failed_at = 0.0
             self._bed_reading = None                      # a power cycle or a head swap may lie in between
 
     def bed_script_hook(self, comm_instance, script_type, script_name, *args, **kwargs):
