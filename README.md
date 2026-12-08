@@ -983,6 +983,34 @@ F800" (A for the rotate buttons, Y still sent in rotary: mm round); Frame starts
 nearest the head; the end of a job sends "G0 X0Y0" then "M2"; streams carry no ";" comments; Pause
 is "!", Resume "~", Stop 0x18 then M5; an error halts the job.
 
+#### Long moves in flat mode
+
+At focus height the laser module is only a few millimetres above the work, and it is wide: it
+drags across anything taller that stands beside the work (on 2026-11-22 LightBurn's finish move
+crossed a 50 mm tape roll). So in flat mode every move of 30 mm or more with the beam off goes up
+80 mm above focus (never past the Z limit), across, and down again. Shorter moves and burns stay
+at focus height. The lift costs about 12 s a move.
+
+**Lift the head on long moves**, the box beside **Arm the laser** on the Burn pane (the setting
+`flat_hop`, on by default), switches it off. It asks first. With it off:
+
+- every move stays at focus height, a long one as a single `G0`, so anything on the bed taller
+  than the work (clamps, weights, a tape roll, the edge of a fixture) will be hit: keep the bed
+  clear;
+- a long move that would take the module across a marked obstacle is still lifted over it, and
+  a move that would come down onto one is still refused;
+- the first move after a connect, a mode change, a Stop or one of OctoBurn's own routines still
+  goes up before it goes across;
+- the tab says so for as long as it is off: beside the box, in the armed bar, in the sidebar, in
+  Ready to burn, and in the mode's description ("no lift on long moves") and the Activity log.
+
+The change takes effect with LightBurn's next move. The mode, its focus and the arm stay as they
+are, and nothing moves. It is refused while LightBurn runs a job or a jog, while the bridge holds
+an alarm and while one of OctoBurn's own jobs runs, so no job is travelled two ways. Surface mode
+plans its own travel and does not use this setting, and neither does rotary mode. The API command
+is `flat_hop` with `on` (true or false), and `confirm: true` to switch it off; the status carries
+`flat_hop`.
+
 #### Link guard: a lost `ok`
 
 On 23 Nov 2026 the Snapmaker stopped answering a burn line three times during dense rotary
@@ -1528,6 +1556,7 @@ since the default changed (`auto_home`), is left as it is.
 | Module gap (`module_gap`) | 10 mm | How far the laser module's lowest point is above the work at focus (10: the bare 10W hood; a few mm with an air-assist nozzle; 0-30). Close-ups, the marker search, the obstacle guard and the height map's warning all use it. It replaces the separate "Laser focus gap" |
 | Surface mode (`surface_mode_enabled`) | off | The LightBurn bridge's surface mode: the head's Z follows the height map. New and not yet tried on a machine; refused while off. See [Surface mode](docs/SURFACE_FOLLOWING.md#surface-mode) |
 | What is on the bed (`platform_height`) | 0 mm | How tall the thing fitted on the bare laser platform is (print bed, spoil board, jig; 0-150). Added to flat mode's focus and to the heights the close-ups, the marker search and the red dot work at. Also on the Burn pane. Not used with the rotary plugged in |
+| Lift the head on long moves (`flat_hop`) | on | Flat mode: a move of 30 mm or more with the beam off goes up 80 mm above focus, across and down, so that the laser module clears what stands beside the work. About 12 s a move. Off: every move stays at focus height, so the bed must hold nothing taller than the work (a marked obstacle is still lifted over, and the first move after a mode change or a Stop still goes up first). Not on the settings page: it is the box beside **Arm the laser** on the Burn pane, which asks before it is switched off. See [Long moves in flat mode](#long-moves-in-flat-mode) |
 | Fastest rotary turn (`rotary_max_b_feed`) | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
 | Wait for an answer (`link_ok_s`) | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |
 | Then cut the power after (`link_power_s`) | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |

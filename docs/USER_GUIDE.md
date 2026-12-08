@@ -186,6 +186,25 @@ to watch the moves, the hops and the focus before you burn something precious.
 
 ![Dry run: every burn at S0](img/ui_burn_dry.png)
 
+**The head goes up on long moves.** While it burns, the laser module is only a few millimetres
+above the work, and it is wide. So before every move of 30 mm or more with the beam off (from one
+shape to a distant one, and LightBurn's last move back to its start), the head goes up 80 mm,
+across, and down again. That way it clears a clamp, a weight or a tape roll standing beside the
+work. Each lift takes about 12 seconds.
+
+If the job has many long moves and there is nothing on the bed to hit, you can switch the lift
+off: untick **Lift the head on long moves (80 mm up, across, down)** under **Arm the laser** on
+the Burn pane, and answer the question. It can be changed whenever LightBurn is not running a
+job; the mode and the arm stay as they are.
+
+> **With the lift off, keep the bed clear.** The head stays at burning height for every move, a
+> few millimetres above the work. Anything on the bed taller than the work (clamps, weights, a
+> tape roll, the edge of a fixture) will be hit. While it is off the tab keeps a warning up
+> beside the box, in the red armed bar and in the sidebar: "No lift on long moves: keep the bed
+> clear of anything taller than the work". OctoBurn still lifts the head over an obstacle you
+> marked on the Camera pane, and the first move after a mode change or a Stop still goes up
+> first. The setting is kept until you tick the box again.
+
 ## 4. Seeing the work: overview and close-up
 
 The 10W has a camera in it. The 2W IR does not, so the camera options hide when it is fitted.
@@ -433,7 +452,9 @@ mistakes. They do not replace you.
 - **Obstacles.** Flat burns refuse any move at focus height whose module outline would pass over
   a known obstacle taller than the module clears.
 - **Travel hops.** Flat travels of 30 mm or more go up 80 mm above focus first, so the module
-  clears a tape roll or a lid beside the work.
+  clears a tape roll or a lid beside the work. You can switch this off with **Lift the head on
+  long moves** on the Burn pane ([section 3](#3-a-flat-burn-start-to-finish)); the tab then warns
+  that the bed must be clear for as long as it is off.
 - **Rotary heights.** Nothing goes below the object's top anywhere on the bed, because the whole X beam
   drops with Z.
 - **A printer that stops answering.** If the printer stops acknowledging burn lines mid-job,
