@@ -1143,7 +1143,7 @@ class LaserHeightProbePlugin(
         raise ValueError("%s is refused: it goes down to Z%.0f, where the laser module's lowest point would be %.1f mm "
                          "above %s. That is %.1f mm %s an object %g mm tall (Tallest object), and the least allowed "
                          "is %g mm (Hood clearance). If nothing taller than %d mm is on the bed, set Tallest object to "
-                         "%d mm or less (Settings, OctoBurn, Head camera and close-ups, Advanced) and try again"
+                         "%d mm or less (Settings, OctoBurn, Head camera and close-ups) and try again"
                          % (what, lowest, above, over, abs(clearance), "above" if clearance >= 0 else "BELOW the top of",
                             tall, least, fits, fits))
 

@@ -253,7 +253,7 @@ OctoPrint's layout ever moves the jog panel, the panel appears in the sidebar in
       checks the pin came out clear. If the pin touched something on the way out, or cannot
       deploy, it resets the probe and says "raise Z a little and retry";
    3. steps down: 0.5 mm steps, then 0.1, then 0.02, re-arming the pin between stages, at most
-      10 mm below the start (the "Probe here window" setting) and never below the Z floor if
+      10 mm below the start (the "Probe here window" setting, under Advanced) and never below the Z floor if
       you set one. After each re-arm a stage first steps at the coarser size, down to just
       above where the coarser stage last did not trip, and only then takes its own steps;
    4. repeats the fine stage until two touches agree within 0.05 mm;
@@ -361,8 +361,8 @@ For each point the plugin:
    is touching something.
 3. Steps down 0.5 mm at a time until the probe trips. Then it rises 1.5 mm above that trigger,
    deploys again, and comes down to a trigger in 0.1 mm steps. Then it rises 1.0 mm above that
-   one and comes down in 0.02 mm steps. (These are the **Stages** setting as delivered:
-   `0.5; 0.1, 1.5; 0.02, 1.0`.) After each rise a stage first steps at the coarser stage's size,
+   one and comes down in 0.02 mm steps. (These are the **Stages** setting, under Advanced, as
+   delivered: `0.5; 0.1, 1.5; 0.02, 1.0`.) After each rise a stage first steps at the coarser stage's size,
    down to just above where that stage last did not trip, and only then takes its own steps.
 4. Repeats the fine stage until two measurements agree within 0.05 mm (up to four tries). A
    stray touch is outvoted and reported as rejected. If two different pairs agree equally, it
@@ -1558,7 +1558,8 @@ The buttons are refused while a job runs.
 
 Every setting has a field on the settings page (Settings > OctoBurn), under a heading, with its
 unit and its allowed range in the line below it; rarely changed ones are folded under
-"Advanced". A value outside its range is refused when you save. A few values are kept with the
+"Advanced" at the end of their group (click it to open it; it says how many of its values differ
+from the defaults). A value outside its range is refused when you save. A few values are kept with the
 settings but set elsewhere: the points list (Probe pane), the picked laser module and the focus
 calibration's reference touch (Calibrate pane), and the last material thickness and Off (Burn
 pane). The table lists the ones most often asked about, by their label on the page (the bed
@@ -1591,18 +1592,18 @@ since the default changed (`auto_home`), is left as it is.
 | Wait after deploying the pin (`arm_wait_s`, Advanced) | 1.0 s | After deploying, before the latch is cleared and checked |
 | Safe Z | none: capture it (automatic job only) | Travel at this height or higher. Must clear the object with the pin out |
 | Z floor | none: capture it (required by the automatic job, used by Probe here if set) | No step goes lower |
-| Max descent | 80 mm | Automatic job: an extra bound below safe Z |
-| Probe here window | 10 mm | Probe here goes at most this far below where you left the head |
-| Stages | `0.5; 0.1, 1.5; 0.02, 1.0` | `step, start_above` for each stage, coarse first. A stage approaches at the coarser step and only takes its own steps over the last bracket |
+| Max descent (Advanced) | 80 mm | Automatic job: an extra bound below safe Z |
+| Probe here window (Advanced) | 10 mm | Probe here goes at most this far below where you left the head |
+| Stages (Advanced) | `0.5; 0.1, 1.5; 0.02, 1.0` | `step, start_above` for each stage, coarse first. A stage approaches at the coarser step and only takes its own steps over the last bracket |
 | Check the pin before the first touch of every point (`verify_pin`, Advanced) | on | The first arm of every point resets the probe and checks the pin position in touch mode |
 | Set the mode by itself (`auto_mode`) | on | Flat mode with no rotary, rotary mode with the rotary plugged in, once the printer is homed. Never arms. Off on the Burn pane pauses it |
 | Home by itself (`auto_home`) | off | G28 after a connect and to clear a work origin: the head moves unasked |
-| Samples | 2 | Fine measurements that must agree, the first included |
-| Tolerance | 0.05 mm | How closely they must agree |
-| Max samples | 4 | Then the point fails |
-| Probe feed | 300 mm/min | Each probing step |
-| Z travel feed | 600 mm/min | Rises and moves between stages |
-| XY travel feed | 3000 mm/min | Travel at safe Z |
+| Samples (Advanced) | 2 | Fine measurements that must agree, the first included |
+| Tolerance (Advanced) | 0.05 mm | How closely they must agree |
+| Max samples (Advanced) | 4 | Then the point fails |
+| Probe feed (Advanced) | 300 mm/min | Each probing step |
+| Z travel feed (Advanced) | 600 mm/min | Rises and moves between stages |
+| XY travel feed (Advanced) | 3000 mm/min | Travel at safe Z |
 | Home (G28) before each automatic job (`home_first`) | on | `G28` before each job |
 | Tap test | on | A finger tap before every automatic job and calibration. Off only behind a warning. Probe here always needs one per session |
 | Laser modules | `10W = , 0, 0` and `2W IR =` | `name = focus offset, dx, dy`, blank until measured |
@@ -1611,7 +1612,7 @@ since the default changed (`auto_home`), is left as it is.
 | Surface mode (`surface_mode_enabled`) | off | The LightBurn bridge's surface mode: the head's Z follows the height map. New and not yet tried on a machine; refused while off. See [Surface mode](docs/SURFACE_FOLLOWING.md#surface-mode) |
 | What is on the bed (`platform_height`) | 0 mm | How tall the thing fitted on the bare laser platform is (print bed, spoil board, jig; 0-150). Added to flat mode's focus and to the heights the close-ups, the marker search and the red dot work at. Also on the Burn pane. Not used with the rotary plugged in |
 | Lift the head on long moves (`flat_hop`) | on | Flat mode: a move of 30 mm or more with the beam off goes up 80 mm above focus, across and down, so that the laser module clears what stands beside the work. About 12 s a move. Off: every move stays at focus height, so the bed must hold nothing taller than the work (a marked obstacle is still lifted over, and the first move after a mode change or a Stop still goes up first). Not on the settings page: it is the box beside **Arm the laser** on the Burn pane, which asks before it is switched off. See [Long moves in flat mode](#long-moves-in-flat-mode) |
-| Fastest rotary turn (`rotary_max_b_feed`) | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
+| Fastest rotary turn (`rotary_max_b_feed`, Advanced) | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
 | Wait for an answer (`link_ok_s`) | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |
 | Then cut the power after (`link_power_s`) | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |
 | Printer power switch (`emergency_power_switch`) | empty | Link guard: a Home Assistant switch on the printer's mains, like `switch.laser_printer`. Uses the purifier's Home Assistant URL and token. Empty: no power cut |

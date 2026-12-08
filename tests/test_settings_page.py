@@ -181,23 +181,127 @@ def test_every_field_has_a_label_a_screen_reader_can_tie_to_it_and_one_line_of_e
         assert '<span class="help-block">' in group, key
 
 
-def test_rarely_changed_fields_are_folded_under_advanced_and_the_everyday_ones_are_not():
+# 2026-12-08: the page showed 94 settings at once, and about 40 of them are tuning an owner never needs in normal use
+# (timeouts, tolerances, feeds, thresholds, image details). Those sit in one closed "Advanced" block at the end of their
+# section. What an owner must measure or decide, every feature switch and everything a setup step or a doc sends the
+# owner to stays in the open.
+ADVANCED = dict([
+    ("LightBurn bridge", ("bridge_seg_mm",)),
+    ("Rotary", ("rotary_max_b_feed",)),
+    ("Probe board", ("http_timeout", "arm_wait_s", "verify_pin")),
+    ("Probe: heights", ("max_descent", "here_max_descent", "here_square_size", "here_square_n", "map_tolerance")),
+    ("Probe: how each point is measured", ("samples", "tolerance", "max_samples", "probe_feed", "z_feed", "xy_feed",
+                                           "stages")),
+    ("Head camera and close-ups (10W)", ("headcam_quality", "closeup_max_tiles", "closeup_overlap", "closeup_shadow_frac",
+                                         "closeup_approach_mm", "closeup_capture_s", "closeup_dpm", "closeup_max_mp",
+                                         "closeup_feather_mm", "closeup_jpeg_quality", "closeup_stream_s",
+                                         "closeup_repeat_minutes")),
+    ("Air purifier", ("purifier_start_j", "purifier_alarm_pm25", "purifier_pm25_margin", "purifier_hcho_margin",
+                      "purifier_runon_min_s", "purifier_runon_max_s", "purifier_tau_s")),
+])
+# the settings that had a field on the page before the tuning ones were folded (build 2026.12.07.6)
+ON_THE_PAGE_BEFORE = """
+    flat_bed_z platform_height quick_swap_fitted laser_modules module_gap lightburn_invert auto_mode auto_home
+    focus_after_frame burn_closeup_after bridge_enabled bridge_port bridge_allow bridge_offset_x bridge_offset_y
+    bridge_backlash_x bridge_arm_minutes pointer_s_max pointer_minutes bridge_seg_mm link_ok_s link_power_s
+    emergency_power_switch rotary_max_b_feed rotary_head_y_limit rotary_ref_offset rotary_ref_slope
+    rotary_ref_housing_z esp_url tap_test home_first http_timeout arm_wait_s verify_pin safe_z z_floor
+    max_descent here_max_descent here_square_size here_square_n map_tolerance surface_mode_enabled samples
+    tolerance max_samples probe_feed z_feed xy_feed stages headcam_url headcam_x headcam_y headcam_z
+    headcam_quality closeup_standoff closeup_fresh_overview closeup_base bedcam_url bedcam_park_x bedcam_park_y
+    bedcam_park_z closeup_max_height closeup_min_clearance closeup_hood_radius closeup_max_tiles closeup_overlap
+    closeup_shadow_frac closeup_approach_mm closeup_capture_s closeup_dpm closeup_max_mp closeup_feather_mm
+    closeup_jpeg_quality closeup_stream_s closeup_repeat_minutes purifier_enabled purifier_enclosure_fan
+    purifier_ha_url purifier_ha_token purifier_switch purifier_pm25 purifier_hcho purifier_start_j
+    purifier_alarm_pm25 purifier_pm25_margin purifier_hcho_margin purifier_runon_min_s purifier_runon_max_s
+    purifier_tau_s mesh_guard mesh_auto mesh_temp_window mesh_restore_save block_harmful_gcode
+""".split()
+
+
+def sections(source):
+    """The page cut at its headings: heading -> that section's text."""
+    parts = re.split(r"<h4>([^<]+)</h4>", source)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def test_the_tuning_fields_sit_in_a_collapsed_advanced_block():
     source = page()
-    folded = set()
-    for block in re.findall(r'<details class="lhp-settings-advanced">(.*?)</details>', source, re.S):
-        assert re.search(r"<summary>Advanced: [^<]+</summary>", block)
-        folded |= set(re.findall(BIND, block))
-    assert {"stages", "verify_pin", "http_timeout", "bridge_seg_mm", "rotary_ref_offset", "closeup_feather_mm",
-            "closeup_jpeg_quality", "closeup_stream_s", "closeup_max_mp"} <= folded
-    for everyday in ("flat_bed_z", "platform_height", "module_gap", "auto_mode", "auto_home", "bridge_enabled",
-                     "bridge_arm_minutes", "emergency_power_switch", "headcam_url", "closeup_standoff", "tap_test",
-                     "mesh_guard", "esp_url"):
-        assert everyday not in folded, everyday
+    folded = {}
+    for heading, section in sections(source).items():
+        blocks = re.findall(r"<details\b([^>]*)>(.*?)</details>", section, re.S)
+        assert len(blocks) <= 1, heading                                  # one block a section
+        if not blocks:
+            continue
+        attrs, block = blocks[0]
+        assert 'class="lhp-settings-advanced"' in attrs and not re.search(r"\bopen\b", attrs), heading   # closed
+        assert section.rstrip().endswith("</details>"), heading           # and the last thing in its section
+        # headed "Advanced" (the count of changed values goes in the empty span), then one plain line
+        assert re.match(r'\s*<summary>Advanced<span class="lhp-advanced-changed"></span></summary>\s*'
+                        r'<p class="help-block lhp-settings-note">[^<]+ The defaults? suits? almost everyone\.</p>',
+                        block), heading
+        folded[heading] = tuple(re.findall(BIND, block))
+    assert folded == ADVANCED
+    assert source.count("<details") == source.count("</details>") == len(ADVANCED)
+    assert not re.search(r"<details[^>]*>(?:(?!</details>).)*<details", source, re.S)      # none inside another
+    everywhere = set(key for keys in folded.values() for key in keys)
+    # what an owner measures or decides, every switch, and what the Setup page's "Go there" opens: in the open
+    for everyday in ("flat_bed_z", "platform_height", "quick_swap_fitted", "laser_modules", "module_gap", "auto_mode",
+                     "auto_home", "focus_after_frame", "burn_closeup_after", "bridge_enabled", "bridge_port",
+                     "bridge_allow", "bridge_offset_x", "bridge_offset_y", "bridge_backlash_x", "bridge_arm_minutes",
+                     "pointer_s_max", "link_ok_s", "link_power_s", "emergency_power_switch", "rotary_head_y_limit",
+                     "rotary_ref_offset", "rotary_ref_slope", "rotary_ref_housing_z", "esp_url", "tap_test",
+                     "home_first", "safe_z", "z_floor", "surface_mode_enabled", "headcam_url", "headcam_z",
+                     "closeup_standoff", "closeup_base", "bedcam_park_y", "closeup_max_height",
+                     "closeup_min_clearance", "closeup_hood_radius", "purifier_enabled", "purifier_ha_url",
+                     "mesh_guard", "mesh_auto", "block_harmful_gcode"):
+        assert everyday not in everywhere, everyday
+    guide = open(os.path.join(os.path.dirname(PAGE), os.pardir, "setup_guide.py")).read()
+    sent_to = re.findall(r"lhp-set-(\w+)", guide)
+    assert len(sent_to) >= 8 and not set(sent_to) & everywhere
     headings = re.findall(r"<h4>([^<]+)</h4>", source)
     assert len(headings) >= 9 and len(set(headings)) == len(headings)
     for heading in ("The bed and the laser module", "What OctoBurn does by itself", "LightBurn bridge", "Rotary",
                     "Probe board", "Air purifier"):
         assert heading in headings, heading
+
+
+def test_every_setting_that_was_on_the_page_is_still_on_it_exactly_once():
+    now = [key for _, _, key in controls(page())]
+    assert len(ON_THE_PAGE_BEFORE) == 94 == len(set(ON_THE_PAGE_BEFORE))
+    for key in ON_THE_PAGE_BEFORE:
+        assert now.count(key) == 1, key
+        assert page().count('id="lhp-set-%s"' % key) == 1, key
+    # within a section, and within its Advanced block, the fields keep the order they had
+    order = [key for key in ON_THE_PAGE_BEFORE if key in now]
+    for section in sections(page()).values():
+        opened, _, closed = section.partition("<details")
+        for part in (opened, closed):
+            keys = re.findall(BIND, part)
+            assert keys == sorted(keys, key=order.index), keys
+
+
+def test_each_advanced_heading_counts_the_fields_that_differ_from_their_defaults():
+    """A changed value in a closed block is a trap, so the heading reads "Advanced (2 changed)". The page is plain
+    HTML: each block carries its fields' defaults, and they must be settings.py's own."""
+    import json
+    source = page()
+    blocks = re.findall(r"<details class=\"lhp-settings-advanced\" data-defaults='([^']*)'>(.*?)</details>", source, re.S)
+    assert len(blocks) == len(ADVANCED)
+    for defaults, block in blocks:
+        keys = re.findall(BIND, block)
+        assert json.loads(defaults) == dict((key, settings.DEFAULTS[key]) for key in keys), keys
+    js = open(os.path.join(os.path.dirname(PAGE), os.pardir, "static", "js", "laserheightprobe.js")).read()
+    count = js[js.index("self.advancedChanged = function"):js.index("self.onAllBound = function")]
+    assert '$("details.lhp-settings-advanced").each(' in count and '$(this).data("defaults")' in count
+    assert "ko.unwrap(values[key])" in count                               # the settings as the dialog holds them now
+    assert "standard === null" in count                                    # no default (learnt, or not set): not counted
+    assert '.find(".lhp-advanced-changed").text(changed ? " (" + changed + " changed)" : "")' in count
+    bound = js[js.index("self.onAllBound = function"):]
+    assert "ko.computed(self.advancedChanged)" in bound                    # again whenever one of them changes
+    # the Setup page's "Go there" opens a block if the field it is sent to is inside one
+    go = js[js.index("function guideOpenSettings"):js.index("self.guideGo = function")]
+    assert '$(el).closest("details").prop("open", true)' in go
+    assert go.index('closest("details")') < go.index('is(":visible")')
 
 
 def test_the_settings_page_says_what_the_plugin_never_does_without_claiming_too_much():
