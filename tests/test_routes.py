@@ -109,7 +109,7 @@ def test_every_route_that_is_not_lightburns_camera_refuses_without_the_view_perm
     files(tmp_path)
     # what the focus ladder is made from: the bed, the module's focus offset and the travel as a detection read it
     p._settings.values.update(laser_modules="10W = 5.75, 0, 0", flat_bed_z=31.95)
-    p._limits_seen = ((0.0, 0.0), (320.0, 350.0), 330.0)
+    p._limits_seen, p._homed = ((0.0, 0.0), (320.0, 350.0), 330.0), True
     routes = view_routes(p, burn(p))
     assert set(routes) | OPEN == set(p.ROUTE_PERMISSIONS)
     for rule, call in routes.items():

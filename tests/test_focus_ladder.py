@@ -156,6 +156,8 @@ def test_the_header_says_in_capitals_that_it_fires_the_laser_outside_octoburns_a
     text = "\n".join(header)
     assert "THIS FILE FIRES THE LASER" in text and "IT DOES NOT GO THROUGH OCTOBURN'S ARM" in text
     assert "HOME THE MACHINE FIRST" in text
+    # the travel height is 5 mm above the top line, which is 2 mm above the focus, where the module's gap is 2 mm
+    assert "CLEAR THE BED" in text and "lowest point ; about 9 mm above the material" in text.replace("\n", " ")
     assert "Expected focus Z37.700 (bed Z31.95 + 10W offset 5.75)" in text
     assert "line 1 at Z39.700, line 13 at Z36.700, travel at Z44.700" in text
     assert "LightBurn X120 Y196 (machine X125.6 Y201.7)" in text

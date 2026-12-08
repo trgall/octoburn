@@ -671,7 +671,8 @@ speed, shows the ladder as a table, and downloads the file. The procedure, how t
   line `M5`, `G0 X Y`, `G0 Z`, `M3 S0`, `G1 X Y S F`, `M5`: the beam is off for every Z change,
   the highest line is burned first so Z only goes down, and it ends with `M5` and a rise.
 - It is refused, with the reason, when the Bed height or the module's focus offset is not set,
-  when a work origin is known to be set, when the machine's travel has not been read on this
+  when a work origin is known to be set, when no home has been seen since the printer connected
+  (the file only: the table is still shown), when the machine's travel has not been read on this
   connection or is not the one the heights were set in, with a height map loaded into the
   printer, when a line would be more than 1 mm under the expected focus (or would bring the
   module's lowest point within 0.5 mm of the material: Module gap minus 0.5 mm), when the ladder

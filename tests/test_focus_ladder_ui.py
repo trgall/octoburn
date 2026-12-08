@@ -58,6 +58,7 @@ def test_the_cards_steps_are_brown_card_home_download_print_yourself_read_and_us
     assert len(steps) == 7
     assert steps[0].strip().startswith("Tape brown card") and "Not white paper" in steps[0]
     assert "Measure the card's thickness and type it above" in steps[0]
+    assert "Take everything else off the bed: the head crosses it only a few millimetres above the card" in steps[0]
     assert "home the machine from OctoPrint's Control tab" in steps[1] and "Shut the door" in steps[1]
     assert "Download the G-code" in steps[2]
     assert "Upload the file to OctoPrint's file list and press its Print button yourself, with the door shut" in steps[3]
@@ -157,13 +158,13 @@ HARNESS = """
 """
 
 
-def run(script, answer=None, result=None, module=None):
+def run(script, answer=None, result=None, homed=True):
     info = dict(x=120.0, y=196.0, power=30.0, feed=1200.0, lead_in=5.0, floor=1.0, lengths=[16.0, 13.0, 10.0], previous=None,
                 ladders=[dict(key="coarse", count=13, top=2.0, step=0.25), dict(key="fine", count=9, top=0.5, step=0.125)])
     if answer is None:
         made = cal.bed_ladder(37.7, 120.0, 196.0, offset=(5.6, 5.7), module_gap=2.0, z_max=330.0, source="bed Z31.95 + 10W focus offset 5.75")
         answer = dict((k, v) for k, v in made.items() if k != "lines")
-        answer.update(module="10W", focus_offset=5.75, homed=False, source="bed Z31.95 + 10W focus offset 5.75")
+        answer.update(module="10W", focus_offset=5.75, homed=homed, source="bed Z31.95 + 10W focus offset 5.75")
     out = _run_in_node(HARNESS % dict(answer=json.dumps(answer), number=_function(_source(), "number"), block=block(),
                                       info=json.dumps(info), script=script,
                                       result=json.dumps(result or dict(changed=True, module="10W", offset=5.25, before=5.75, line=11))))
@@ -197,11 +198,24 @@ def test_the_preview_shows_a_row_for_each_line_and_what_the_ladder_was_made_from
     assert out["lines"][8]["label"] == "9 (the long line: the expected focus)" and out["lines"][10]["label"] == "11 (-0.5 mm)"
     assert out["summary"].startswith("For the 10W: expected focus Z37.700 (bed Z31.95 + 10W focus offset 5.75). 13 lines at 30 % and "
                                      "1200 mm/min, covering LightBurn X115 to X136, Y160 to Y196.")
-    assert "home before you print the file" in out["summary"]
+    assert "has not seen a home" not in out["summary"]
     assert [kind["label"] for kind in out["kinds"]] == ["13 lines, 0.25 mm apart (+2 to -1 mm)",
                                                        "Finer: 9 lines, 0.125 mm apart (+0.5 to -0.5 mm)"]
     assert all(len(kind["label"]) <= 50 for kind in out["kinds"])          # the list is not cut off
     assert "furthest to the right (16 mm) is the expected focus" in out["read"] and "5 mm before the X above" in out["read"]
+
+
+def test_before_a_home_the_table_shows_but_the_file_is_not_fetched():
+    out = run("""
+        self.ladderThickness("0.45"); self.ladderDownload();
+        console.log(JSON.stringify({asked: asked.length, links: links, rows: self.ladderRows().length,
+                                    message: self.ladderMessage(), summary: self.ladderSummary()}));
+    """, homed=False)
+    assert out["asked"] == 1 and out["links"] == [] and out["rows"] == 13
+    assert out["message"].startswith("Home the machine first (step 2).")
+    assert out["summary"].endswith("home the machine before you download the file.")
+    step = [words(s) for s in re.findall(r"<li>(.*?)</li>", card(), re.S)][1]
+    assert "home the machine" in step                           # step 2 is the home the message points at
 
 
 def test_the_finer_ladder_is_asked_for_with_its_own_top_step_and_count():

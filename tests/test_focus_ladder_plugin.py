@@ -23,7 +23,7 @@ MODULES = "10W = 5.75, 3.6, 5.7\n2W IR = , 0, 0"
 USE = dict(line=11, module="10W", was=5.75, confirm=True)       # line 11 of the default ladder: 0.5 mm under
 
 
-def rigged(module, tmp_path, monkeypatch, connected=True, **settings):
+def rigged(module, tmp_path, monkeypatch, connected=True, homed=True, **settings):
     from lhp_pkg import grbl_bridge
     rig = Rig()
     rig.machine.rotary = False
@@ -33,6 +33,7 @@ def rigged(module, tmp_path, monkeypatch, connected=True, **settings):
     p._settings.values.update(settings)
     if connected:
         p._limits_read()                                       # what a detection at the connect reads (M211)
+    p._homed = homed                                           # a G28 has gone through OctoPrint since the connect
     del rig.machine.sent[:]
     monkeypatch.setattr(module.flask, "request", types.SimpleNamespace(args={}), raising=False)
     return p, rig
@@ -98,7 +99,7 @@ def test_the_table_has_a_row_for_each_line_and_what_use_this_focus_must_be_given
     assert len(table["rows"]) == 13 and table["rows"][8]["expected"] is True
     assert (table["module"], table["focus_offset"]) == ("10W", 5.75)
     assert (table["count"], table["top"], table["step"], table["power"], table["feed"]) == (13, 2.0, 0.25, 30.0, 1200.0)
-    assert table["homed"] is False
+    assert table["homed"] is True
 
 
 def test_the_query_arguments_choose_the_place_the_power_the_feed_and_the_ladder(module, tmp_path, monkeypatch):
@@ -160,14 +161,17 @@ def test_the_ladder_is_refused_when_a_work_origin_is_known_to_be_set(module, tmp
     assert "work origin set (a work offset of X-5.40 Y-5.70 Z-37.70" in why and "home the machine" in why
 
 
-def test_the_files_header_says_to_home_first_and_says_so_twice_when_no_home_was_seen(module, tmp_path, monkeypatch):
-    p, rig = rigged(module, tmp_path, monkeypatch)
-    text = p.focus_ladder_gcode().body
-    assert "HOME THE MACHINE FIRST (G28 from OctoPrint)" in text
-    assert "OctoBurn has not seen a home since the printer connected: HOME BEFORE YOU PRINT THIS." in text
+def test_the_file_is_not_handed_out_until_a_home_has_been_seen_and_its_header_still_says_to_home_first(module, tmp_path, monkeypatch):
+    p, rig = rigged(module, tmp_path, monkeypatch, homed=False)
+    text, code = p.focus_ladder_gcode()
+    assert code == 400 and text.startswith("OctoBurn has not seen a home since the printer connected")
+    assert "a work origin cannot be ruled out: home the machine from OctoPrint (G28) with the door shut" in text
+    table = p.focus_ladder_table()                             # the preview still shows, and says why there is no file yet
+    assert table["homed"] is False and len(table["rows"]) == 13
+    assert rig.machine.sent == []                              # and OctoBurn does not home by itself for it
     p._homed = True
-    text = p.focus_ladder_gcode().body
-    assert "HOME THE MACHINE FIRST" in text and "has not seen a home" not in text
+    body = p.focus_ladder_gcode().body                         # the file may be printed on another day: it says so itself
+    assert "HOME THE MACHINE FIRST (G28 from OctoPrint): every height here is a machine Z, right only after a home." in body
     assert p.focus_ladder_table()["homed"] is True
 
 
@@ -187,6 +191,7 @@ def test_a_reconnect_forgets_the_travel_that_was_read_before_it(module, tmp_path
     source = open(os.path.join(os.path.dirname(__file__), os.pardir, "octoprint_laserheightprobe", "__init__.py")).read()
     forget = source[source.index("def on_event"):source.index("self._b_frame_reconnected()")]
     assert "self._frame_machine = self._kit_flag = None" in forget and "self._limits_seen = None" in forget
+    assert "self._homed = False" in forget                     # and the home: the file is not handed out until the next one
 
 
 def test_the_ladder_is_refused_when_the_machines_travel_is_not_the_one_the_heights_were_set_in(module, tmp_path, monkeypatch):

@@ -4174,7 +4174,10 @@ class LaserHeightProbePlugin(
         feed (mm/min), top, step, count. The expected focus is the bare bed's height + what is on
         the bed + the material + the selected module's focus offset. Only what the plugin already
         knows is used: nothing is asked of the printer, so the travel's ends are the ones read at
-        the last detection, and a ladder is refused when they have not been read on this connection."""
+        the last detection, and a ladder is refused when they have not been read on this connection.
+        "homed" in the result: a home (G28) has gone through OctoPrint since the printer connected.
+        Without one the head's height cannot be trusted and a work origin cannot be ruled out, so
+        the file is not handed out (focus_ladder_gcode); the table still is, for the preview."""
         args = args or {}
         ranges = calibration.BED_LADDER_RANGES
         x = checks.number(args.get("x"), "x (where line 1 starts, LightBurn)", -XY_BOX, XY_BOX,
@@ -4236,8 +4239,6 @@ class LaserHeightProbePlugin(
                  % (bounds[0], bounds[2], bounds[1], bounds[3], "Z%g" % z_max if z_max is not None else "an unknown limit"),
                  "Upload this file to OctoPrint's files and press Print yourself. OctoBurn never uploads, selects or "
                  "starts it."]
-        if not self._homed:
-            notes.append("OctoBurn has not seen a home since the printer connected: HOME BEFORE YOU PRINT THIS.")
         try:
             ladder = calibration.bed_ladder(focus, x, y, offset=(ox, oy), count=count, top=top, step=step, power=power,
                                             feed=feed, module_gap=config["module_gap"], z_max=z_max, bounds=bounds,
@@ -4255,11 +4256,17 @@ class LaserHeightProbePlugin(
         owner uploads it to OctoPrint's files and prints it: it fires the laser and does not go
         through the bridge's arm, which its header says in capitals. Asking for it sends nothing
         to the printer and starts nothing. A ladder that is refused is a 400 with the reason as
-        plain text. Needs the VIEW permission."""
+        plain text, and so is any ladder before a home has been seen on this connection: the file
+        takes the head to within the module gap of the material, on heights that are right only
+        after a home. Needs the VIEW permission."""
         if not self._allowed("VIEW"):
             return flask.abort(403)
         try:
             ladder = self._focus_ladder(flask.request.args)
+            if not ladder["homed"]:
+                raise ValueError("OctoBurn has not seen a home since the printer connected, so the head's height "
+                                 "cannot be trusted and a work origin cannot be ruled out: home the machine from "
+                                 "OctoPrint (G28) with the door shut, then download the ladder")
         except ValueError as exception:
             return flask.make_response(machine_frame.sentence(exception), 400)
         return flask.Response("\n".join(ladder["lines"]) + "\n", mimetype="text/plain",

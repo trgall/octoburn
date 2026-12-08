@@ -417,7 +417,10 @@ pane, that you print from OctoPrint's file list.
 
 ### The steps
 
-1. Tape the card flat on the bed. The ladder needs a patch about 25 mm wide and 40 mm deep.
+1. Tape the card flat on the bed. The ladder needs a patch about 25 mm wide and 40 mm deep. Take
+   everything else off the bed: the file brings the head down where it stands and then crosses
+   the bed with the module only a few millimetres above the card (the file's first lines say how
+   many).
 2. On the **Focus ladder** card, type the material's thickness and where line 1 starts, in
    LightBurn's X and Y (to see the place, draw a small box there in LightBurn and press Frame).
    Line 1 is the line furthest from the front of the machine; the others follow towards the
@@ -430,7 +433,8 @@ pane, that you print from OctoPrint's file list.
    safely is refused here, with the reason.
 5. Shut the door and home the machine from OctoPrint's Control tab. The file's heights are
    machine heights: they are right only after a home.
-6. Press **Download the G-code**.
+6. Press **Download the G-code**. OctoBurn hands the file out only once it has seen a home since
+   the printer connected.
 7. Upload the file to OctoPrint's file list and press its Print button yourself. It burns for
    under a minute and leaves the head raised, with the beam off.
 8. Read the lines (below), pick the thinnest in **The thinnest line is number**, and press **Use
@@ -500,6 +504,7 @@ steps, so that one line is burned at the expected focus itself.
 | "The ...'s focus offset is not set: set it first ..." | The fitted module has no focus offset | Calibrate pane, Focus offset |
 | "The machine's travel has not been read yet ..." | The printer has not been connected since OctoPrint started, or was reconnected a moment ago | Connect the printer, or press Detect |
 | "The printer has a work origin set ..." | OctoBurn knows a work origin is in force | Home the machine from OctoPrint |
+| "OctoBurn has not seen a home since the printer connected, ..." (the download only; the table still shows) | No home has gone through OctoPrint since the printer connected, so the head's height cannot be trusted | Shut the door, home from OctoPrint's Control tab, download again |
 | "The lowest line would be burned ... mm under the expected focus: ..." | A line more than 1 mm under the expected focus, or one that would bring the module's lowest point (the **Module gap** under its focus) within 0.5 mm of the material | Fewer lines or a smaller step |
 | "The ladder would cover LightBurn X... to X..., Y... to Y..., outside what the laser can reach ..." | Line 1 is too near an edge | Move line 1 |
 | "The ladder needs the head at Z..., above the machine's Z limit ..." | The material and what is on the bed are too tall for this ladder | A lower top line |

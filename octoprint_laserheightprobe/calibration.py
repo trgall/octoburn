@@ -532,6 +532,9 @@ def bed_ladder(focus_z, x, y, offset=(0.0, 0.0), count=BED_LADDER_COUNT, top=BED
            "; THIS FILE FIRES THE LASER. IT DOES NOT GO THROUGH OCTOBURN'S ARM: NOTHING HERE CHECKS THE DOOR,",
            "; THE MODULE OR AN ARM TIMER. RUN IT YOURSELF ONLY, ENCLOSURE SHUT, GOGGLES ON, AND STAY WITH THE MACHINE.",
            "; HOME THE MACHINE FIRST (G28 from OctoPrint): every height here is a machine Z, right only after a home.",
+           "; CLEAR THE BED: the head comes down where it stands, then crosses the bed with the module's lowest point",
+           "; about %g mm above the material. Nothing taller may lie between the head and the ladder."
+           % round(gap + offsets[0] + BED_LADDER_RISE, 3),
            "; Expected focus Z%.3f%s." % (focus_z, " (%s)" % source if source else ""),
            "; Heights: line 1 at Z%.3f, line %d at Z%.3f, travel at Z%.3f. Z only goes down between lines."
            % (z_high, len(rows), z_low, travel),

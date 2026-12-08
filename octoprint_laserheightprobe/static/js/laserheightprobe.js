@@ -792,7 +792,7 @@ $(function () {
                 t.count + " lines at " + mm(t.power) + " % and " + mm(t.feed) + " mm/min, covering LightBurn X" + mm(t.span[0]) +
                 " to X" + mm(t.span[2]) + ", Y" + mm(t.span[1]) + " to Y" + mm(t.span[3]) + ". The head goes no lower than Z" +
                 t.z_low.toFixed(3) + " and travels at Z" + t.travel_z.toFixed(3) + "." +
-                (t.homed ? "" : " OctoBurn has not seen a home since the printer connected: home before you print the file.");
+                (t.homed ? "" : " OctoBurn has not seen a home since the printer connected: home the machine before you download the file.");
         });
         // How to tell the lines apart, with the lengths the server burns them at.
         self.ladderReadText = ko.pureComputed(function () {
@@ -809,6 +809,11 @@ $(function () {
         // The table first (it is what "Use this focus" is checked against), then the same ladder as a file.
         self.ladderDownload = function () {
             ladderAsk(function (table, query) {
+                if (!table.homed) {
+                    self.ladderMessage("Home the machine first (step 2). OctoBurn has not seen a home since the printer " +
+                        "connected, and it does not hand out the file before one: the file's heights are right only after a home.");
+                    return;
+                }
                 var link = document.createElement("a");
                 link.href = "plugin/laserheightprobe/focus_ladder.gcode?" + $.param(query);
                 link.download = "octoburn-focus-ladder.gcode";
