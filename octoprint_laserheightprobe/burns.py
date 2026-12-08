@@ -21,6 +21,10 @@ from . import statefile
 
 KEEP = 50                      # entries kept in burns.json
 SHOW = 8                       # entries the tab shows
+# The bridge idle (or in an alarm) this long after a real burn ends the job for Recent burns. With
+# burn_closeup_after on (the default) the head then moves by itself to photograph the burned area,
+# and like any close-up that withdraws the mode and the arm and refuses LightBurn until it is done:
+# a second job sent more than 10 s after the first meets that.
 IDLE_S = 10.0                  # the bridge idle this long after a burn: the job has finished
 PAD_MM = 5.0                   # round the burned bounds for the close-up
 S_MAX = 255.0                  # the Snapmaker's laser power scale (S0..S255)

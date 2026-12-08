@@ -38,6 +38,9 @@ import math
 from . import rotary
 
 # The Y endstop triggers at about Y322.97 (2026-11-18): the reference never goes past this.
+# That, ref_x, ref_y, ref_radius and the 133.55 / 160 fallbacks below are one A350's numbers in its
+# probe's frame; a machine whose Y travel ends elsewhere (the quick-swap kit setting moves it by
+# 15 mm) must have them checked before a rotary run.
 REF_Y_MAX = 322.8
 
 DEFAULTS = dict(

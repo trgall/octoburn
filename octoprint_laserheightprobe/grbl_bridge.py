@@ -180,7 +180,9 @@ class GrblSession(object):
             elif ch == 0x85:                                   # jog cancel
                 self.backend.jog_cancel()
             elif ch >= 0x80:
-                pass                                           # overrides: not supported, ignored
+                # GRBL's real-time overrides (LightBurn's speed and power override sliders): not
+                # supported, and dropped without a word, so a job keeps the speed and power it was sent with
+                pass
             elif ch == 0x0D:
                 pass
             elif ch == 0x0A:
@@ -300,6 +302,12 @@ class Bridge(object):
         self.locked = None                                     # why the plugin holds the machine (a close-up)
         self.clock = clock
         self.log = logger
+        # The stop distance, fixed: at most `window` (4) lines wait inside OctoPrint and `depth` (24)
+        # here, so LightBurn's Stop or a disarm has little to drop and the head stops within the few
+        # short moves the firmware already holds (it has no emergency parser: M410 waits its turn).
+        # starve_s / low_water_s: LightBurn quiet for 0.3 s after a burn with under 0.6 s of motion
+        # left queued gets an M5, because the firmware leaves the beam at the last power when its
+        # queue runs dry (the module notes). A burn that follows re-arms with "M3 S0".
         self.window, self.depth = window, depth
         self.starve_s, self.low_water_s = starve_s, low_water_s
         self.cond = threading.Condition(threading.RLock())
@@ -477,6 +485,8 @@ class Bridge(object):
                 raise BridgeError(code, message)
             self._wait_room(gen, still_current)
 
+    # A stream counts as a Frame (for "focus after a Frame" and the tab's last-frame box) when it had
+    # at least 3 moves, burned nothing and enclosed more than 1 mm2 (_close_stream): a jog is not one.
     FRAME_GAP_S = 2.5          # a pause this long between moves ends a stream (a frame or a job)
 
     def _track(self, mv, burns):
@@ -777,6 +787,8 @@ class Bridge(object):
             self._still_current(still_current)
             self._refuse_if_locked()
             self._need_context()
+            # LightBurn's Home button ($H) homes all three axes; 30 s is the bridge's guess of how long
+            # that takes, for the Run state it shows LightBurn meanwhile
             self._enqueue(["G28 X Y Z"], None, 30.0, "home")
             if self.emitter is not None:
                 self.emitter.prev = None
