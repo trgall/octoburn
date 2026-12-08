@@ -88,7 +88,7 @@ message appears under the mode buttons.
 
 | What you see | Cause | What to do |
 |---|---|---|
-| "Flat mode is set automatically once the printer has been homed (G28) since it connected." | Not homed since OctoPrint connected | Send `G28` from OctoPrint's Terminal tab. **The head moves:** Z up, then X and Y to the home corner |
+| "Flat mode is set automatically once the printer has been homed (G28) since it connected." | Not homed since OctoPrint connected. Only a home of all three axes counts: a `G28 Z` or a `G28 X Y` does not | Send `G28` from OctoPrint's Terminal tab. **The head moves:** Z up, then X and Y to the home corner |
 | "the printer has a work origin set (a work offset of X... Y... Z...; the touchscreen often leaves one): home the machine from OctoPrint (G28) to clear it, then try again" | A work origin is active | See [the touchscreen's work origin](#the-touchscreens-work-origin) |
 | "a work origin survived an automatic home (X... Y... Z...): clear it at the touchscreen" | "Home by itself" homed once and the origin is still there | Remove the work origin at the touchscreen |
 | "Homing automatically after connecting once it can: ..." | "Home by itself" is on and waits for the reason given: the door open or not read yet, the rotary plugged in, a routine running | Put that right. With the rotary plugged in the head never homes by itself: send `G28` yourself |

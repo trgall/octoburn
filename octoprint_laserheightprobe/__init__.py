@@ -205,11 +205,30 @@ def _heats(cmd):
     return any(float(value) > 0 for _, value in _HEAT_TARGET_RE.findall(text))
 
 
+_G28_RE = re.compile(r"^\s*G28(?![\d.])(.*)$", re.I)
+
+
+def _g28_axes(cmd):
+    """The axes a G28 line names, as a set of "X", "Y", "Z" (empty for a bare G28, which homes all
+    three), or None when the line is not a G28. The comment is left out."""
+    found = _G28_RE.match((cmd or "").split(";", 1)[0])
+    if found is None:
+        return None
+    return {letter for letter in found.group(1).upper() if letter in "XYZ"}
+
+
 def _g28_homes_x(cmd):
     """True when this G28 homes X: a bare G28 (all axes) or one that names X."""
-    words = cmd.strip().upper().split(";")[0].split()[1:]
-    axes = {w[0] for w in words if w and w[0] in "XYZ"}
-    return not axes or "X" in axes
+    axes = _g28_axes(cmd)
+    return axes is not None and (not axes or "X" in axes)
+
+
+def _g28_homes_all(cmd):
+    """True when this G28 homes X, Y and Z: a bare G28, or one that names all three. What "homed
+    since the printer connected" means: a "G28 Z" or a "G28 X Y" leaves an axis where a power
+    cycle or a stall put it."""
+    axes = _g28_axes(cmd)
+    return axes is not None and (not axes or axes == {"X", "Y", "Z"})
 
 class _OctoSender(object):
     """The bridge's way to the printer: OctoPrint's queue, tagged so the sent hook can count."""
@@ -356,7 +375,7 @@ class LaserHeightProbePlugin(
         self._closeup_tiles = []              # [(jpeg, (x, y, z))] of the last close-up
         self._closeup_base = None             # (key, canvas) of the overview resampled
         self._headcam_pose = None             # where the overview photo was taken
-        self._homed = False                   # a G28 sent since the printer connected
+        self._homed = False                   # a G28 of all three axes sent since the printer connected
         self._closeup_h = 0.0                 # the height the last close-up's tiles were placed at
         # the fixed USB bed camera (closeup_base = "usb"); the tests put a fake camera here
         self._bedcam_get = functools.partial(headcam.http_get, what="the bed camera")
@@ -826,10 +845,15 @@ class LaserHeightProbePlugin(
             return                                # a purifier line: not the bridge's, not a burn
         if self._air is not None:
             self._air.on_sent(cmd)
-        if cmd and cmd.lstrip().upper().startswith("G28"):
-            # counted when the line is sent, not when the home has finished, and for any G28 (a
-            # "G28 Z" alone too): the routines that need a home and the automatic mode go by this
-            self._homed = True                    # any home (ours, a job's, LightBurn's)
+        if _g28_axes(cmd) is not None:
+            # counted when the line is sent, not when the home has finished. Only a home of all
+            # three axes (a bare G28: ours and the automatic one; "G28 X Y Z": LightBurn's Home
+            # button) makes the machine "homed": the routines that need a home and the automatic
+            # mode go by this, and a "G28 Z" or "G28 X Y" leaves an axis unhomed.
+            if _g28_homes_all(cmd):
+                self._homed = True                # a whole home (ours, a job's, LightBurn's)
+            # any G28 moves where an axis counts from (a height map made before it is stale), and
+            # the automatic mode waits for it to finish
             self._homed_at = time.time()
             self._auto_offset = None              # the work offset the automatic mode met: the mode check looks again
             if _g28_homes_x(cmd):

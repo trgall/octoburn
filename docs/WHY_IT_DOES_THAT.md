@@ -119,6 +119,8 @@ Contents:
   set, something running, or after you pressed **Off**.
 - **Why:** most routines need a home since the printer connected, and the touchscreen's work
   origin makes OctoBurn refuse a mode.
+- **What counts as a home:** a `G28` of all three axes (a plain `G28`, or `G28 X Y Z`). A `G28 Z`
+  or a `G28 X Y` leaves an axis unhomed and does not count, also not one after the other.
 - **Change it:** that setting (What OctoBurn does by itself).
 
 ### The head moves after I press Frame in LightBurn
