@@ -1,21 +1,28 @@
 # coding=utf-8
-"""Laser height probe for the Snapmaker 2.0: measure a delicate object with a BLTouch-style
-probe in the laser's Quick Swap bay, and turn the heights into laser focus Z and LightBurn
-Z offsets.
+"""OctoBurn, the OctoPrint plugin for the Snapmaker 2.0's lasers (its internal name is still
+laserheightprobe, from the touch probe it began with).
 
-The main way in is Probe here, a compact panel moved into OctoPrint's Control tab: the user
-jogs the head over a spot with the normal controls and presses one button for the final
-lower. The automatic multi-point job lives on the plugin's own tab.
+This module is the plugin class: the settings, the two permissions, the API commands and routes
+behind the tab and the Control tab's Probe here panel, the status, and OctoPrint's G-code hooks.
+It is the only file that imports OctoPrint. Every other module in the package is plain Python,
+so the tests run whole jobs against a simulated printer and probe.
 
-This is the only file that imports OctoPrint. Every other module in the package is plain
-Python, so the tests run whole jobs against a simulated printer and probe.
+What it sends to the printer, or lets through to it, apart from reading the printer's state:
 
-The laser module stays plugged in while the probe sits in its bay, so the firmware stays in
-laser mode. Nothing here may send a laser, fan or heater command; routine.py lists the only
-G-code the plugin sends, and a test checks it.
-
-One exception, for 3D printing: with the print head fitted, a print that is paused for a filament
-change (filament.py) has its nozzle target lowered and put back, never above what the job had set.
+- Head moves and a home (G28): the probe's jobs (routine.py, probe.py), the red dot, the head
+  camera's photos and close-ups, the marker search, the camera calibrations and the rotary
+  measurement.
+- The laser. LightBurn's jobs come in through the bridge (grbl_bridge.py) and burn only while
+  the laser is armed from OctoBurn's page, which is refused with the door open or the module
+  not seated. The pointer is the 10W's own beam capped at pointer_s_max (M3 S) or the 2W IR's
+  crosshair, and the red dot is switched with M2002 L. A focus ladder fires the laser too, but
+  it is a file handed to the user: nothing here sends it.
+- The air purifier's fan (M1011 F, air.py), following a laser job or for its test.
+- The bed mesh (M420, M421, G1029): the laser's height map (meshload.py), and for 3D printing
+  a stored mesh put back (bedmesh.py).
+- Heaters: with a laser fitted a line that heats is refused and the print cancelled
+  (gcode_queuing). With the print head fitted, a print that is paused for a filament
+  change (filament.py) has its nozzle target lowered and put back, never above what the job had set.
 """
 from __future__ import absolute_import
 
@@ -416,14 +423,19 @@ class LaserHeightProbePlugin(
     def get_additional_permissions(self):
         """Two permissions, split by what the action can do to the machine.
 
-        Reading results is harmless. Probing moves the head down onto the object, so it is
-        kept to administrators by default.
+        VIEW reads (the status, the results, the photos, the files the plugin hands out) and
+        may stop what is running. PROBE is everything that moves the head, changes a setting or
+        a stored result, or arms the laser, so it is kept to administrators by default. Which
+        command and which route needs which: COMMAND_PERMISSIONS and ROUTE_PERMISSIONS.
         """
         return [
             {
                 "key": "VIEW",
                 "name": "View OctoBurn",
-                "description": gettext("Allows reading the progress, the probe state and the results."),
+                "description": gettext(
+                    "Allows reading the status, the results and the photos, downloading the files "
+                    "OctoBurn makes, and stopping what is running."
+                ),
                 "default_groups": [USER_GROUP, ADMIN_GROUP],
                 "roles": ["view"],
             },
@@ -431,8 +443,9 @@ class LaserHeightProbePlugin(
                 "key": "PROBE",
                 "name": "Run OctoBurn (probe, camera, laser)",
                 "description": gettext(
-                    "Allows moving the head, deploying the probe, measuring points and "
-                    "saving the laser focus calibration."
+                    "Allows everything that moves the head or changes something: probing, photos "
+                    "and calibrations, the bed mesh, OctoBurn's settings and stored results, and "
+                    "arming the laser for LightBurn."
                 ),
                 "default_groups": [ADMIN_GROUP],
                 "roles": ["probe"],
@@ -6044,6 +6057,7 @@ class LaserHeightProbePlugin(
     # that is where the way back is handed over, so it runs before the job's next line whichever
     # Resume was pressed. The card's Resume checks the sensor and the head's position first.
 
+    # Added to the table here, not where it is first written, so that the feature stays in this block.
     COMMAND_PERMISSIONS = dict(COMMAND_PERMISSIONS, filament_change="PROBE", filament_unload="PROBE",
                                filament_load="PROBE", filament_purge="PROBE", filament_resume="PROBE",
                                filament_learn="PROBE", filament_time_polls="PROBE", filament_read="PROBE",

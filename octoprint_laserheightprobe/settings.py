@@ -110,7 +110,7 @@ DEFAULTS = dict(
     bridge_allow="127.0.0.1",
     bridge_offset_x=2.0,
     bridge_offset_y=0.0,
-    bridge_backlash_x=0.0,          # per machine: measure it (0.52 on the machine this was written on, 0 on another A350)
+    bridge_backlash_x=0.0,          # per machine: measure it (0.52 on the machine this was written on, under 0.1 on another A350)
     # mm from the laser module's lowest point down to its focus (10: the bare 10W hood; an air-assist
     # nozzle makes it less). One setting for everything that needs it: the close-ups' and marker
     # search's clearance, the obstacle guard, and the height map's "a lost mesh would put the head
@@ -177,7 +177,7 @@ DEFAULTS = dict(
     closeup_jpeg_quality=90,
     closeup_stream_s=2.0,
     closeup_capture_s=6.0,          # one photo at photoQuality 8 (3.9 s; it was 25 s at quality 1, B8)
-    closeup_approach_mm=2.0,        # every photo arrives from -X, -Y: X backlash is ~0.42 mm
+    closeup_approach_mm=2.0,        # every photo arrives from -X, -Y, so X backlash cannot move it (see bridge_backlash_x)
     closeup_fresh_overview=True,    # each close-up takes its own overview first (the bed as it is now)
     burn_closeup_after=True,        # a close-up of the burned area once a LightBurn burn has finished
     closeup_repeat_minutes=30,      # M240 P1 repeats a close-up request only this fresh
