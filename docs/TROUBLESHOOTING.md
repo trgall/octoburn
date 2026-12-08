@@ -146,7 +146,11 @@ Send these from OctoPrint's Terminal tab. Both only report: nothing moves.
 The bracing kit is named on the same `kits:` line, as `reinforcement_kit`.
 
 OctoBurn reads both when OctoPrint connects and when you press **Detect**, and reads the travel
-again before each routine. The settings page shows what the stored heights belong to: "Machine
+again whenever a mode is set, before each camera or red-dot routine and before each arm. The
+touchscreen's setting takes effect at once, without a restart, and leaves the machine unhomed. A
+mode that was set before the change still holds the old numbers until one of those readings: after
+changing the setting, home from OctoPrint (`G28`) and press **Detect** before LightBurn moves the
+head. The settings page shows what the stored heights belong to: "Machine
 travel when the heights were set: Y... Z..." (group "The bed and the laser module").
 
 ### What OctoBurn does when the travel has changed

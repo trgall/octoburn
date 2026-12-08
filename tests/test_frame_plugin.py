@@ -187,6 +187,55 @@ def test_a_set_mode_is_withdrawn_with_its_arm_when_the_travel_changes_and_the_pa
     assert len([m for m in p._plugin_manager.sent if m.get("type") == "refused"]) == 1
 
 
+def test_a_change_under_a_set_mode_is_caught_in_the_answer_to_the_jobs_own_m211(module, tmp_path):
+    # the touchscreen's setting takes effect at once, with OctoPrint connected and a mode set; every job the
+    # bridge sends begins with M211 S1, and its answer carries the travel's ends
+    import threading
+    p, rig = flat(module, tmp_path)
+    rig.machine.security, rig.machine.roll = 0, 1
+    p._door = (0.0, "closed")
+    p._api_bridge_mode(dict(mode="flat", height=0, laser=True))
+    assert "M211 S1" in p._grbl.context.emitter().preamble()
+    del p._plugin_manager.sent[:]
+
+    def hear(line):
+        assert p.gcode_received(None, line) == line           # the line is passed on untouched, at once
+        for thread in threading.enumerate():
+            if thread.name == "laserheightprobe-frame":
+                thread.join(10)
+    hear("echo:Soft endstops: On  Min:  X0.00 Y0.00 Z0.00   Max:  X320.00 Y350.00 Z330.00")
+    hear("X:10.00 Y:10.00 Z:22.20 E:0.00 Count X:4000 Y:4000 Z:8880")
+    assert p._grbl.context is not None and p._plugin_manager.sent == []   # the travel as recorded: nothing happens
+    rig.machine.set_kit(True)
+    hear("echo:Soft endstops: On  Min:  X0.00 Y0.00 Z0.00   Max:  X320.00 Y335.00 Z315.00")
+    assert p._grbl.context is None                            # withdrawn: LightBurn's next line is refused
+    told = [m for m in p._plugin_manager.sent if m.get("type") == "refused"]
+    assert len(told) == 1 and told[0]["title"] == "The machine's coordinates have moved"
+    assert p._status_light()["frame"]["changed"] is True
+    hear("echo:Soft endstops: On  Min:  X0.00 Y0.00 Z0.00   Max:  X320.00 Y335.00 Z315.00")
+    assert len([m for m in p._plugin_manager.sent if m.get("type") == "refused"]) == 1     # said once
+    # before anything is recorded a passing answer records nothing (that is for the plugin's own readings)
+    q, _ = flat(module, tmp_path / "fresh")
+    assert q.gcode_received(None, "echo:Soft endstops: On  Min:  X0.00 Y0.00 Z0.00   Max:  X320.00 Y335.00 Z315.00")
+    assert q._frame_recorded() is None and q._status_light()["frame"]["machine"] is None
+
+
+def test_arming_reads_the_travel_again_and_is_refused_when_it_changed_under_the_set_mode(module, tmp_path):
+    p, rig = flat(module, tmp_path)
+    rig.machine.security, rig.machine.roll = 0, 1
+    p._door = (0.0, "closed")
+    p._api_bridge_mode(dict(mode="flat", height=0))
+    rig.machine.sent[:] = []
+    assert p._api_bridge_laser(dict(laser=True))["laser"] is True and "M211" in rig.machine.sent
+    p._api_bridge_laser(dict(laser=False))
+    rig.machine.set_kit(True)                                 # at the touchscreen, with the mode still set
+    rig.machine.sent[:] = []
+    with pytest.raises(ValueError, match=MOVED):
+        p._api_bridge_laser(dict(laser=True))
+    assert p._grbl.context is None and asked_only(rig.machine.sent)       # not armed, and the mode is withdrawn
+    assert not p._status_light()["bridge"].get("laser_seconds_left")
+
+
 def test_the_setting_switched_back_makes_everything_usable_again_without_a_confirmation(module, tmp_path):
     p, rig = flat(module, tmp_path)
     p._soft_limits()

@@ -345,6 +345,7 @@ class LaserHeightProbePlugin(
         # the machine's frame (frame.py): the travel's ends as last read from M211, and the kit setting from M1005
         self._frame_machine = None            # (y max, z max), None until read on this connection
         self._frame_told = None               # the (machine, recorded) pair the change was last announced for
+        self._frame_lock = threading.Lock()   # one announcement per change, whichever thread reads it first
         self._kit_flag = None                 # the touchscreen's Quick Swap Kit setting: True, False, None (not read)
 
     # -- permissions ------------------------------------------------------
@@ -2424,12 +2425,13 @@ class LaserHeightProbePlugin(
                            "(the touchscreen's Quick Swap Kit setting moves it by %g mm)."
                            % (machine_frame.text(machine), machine_frame.KIT_SHIFT))
             return
-        if not machine_frame.differs(machine, recorded):
-            self._frame_told = None
-            return
-        if self._frame_told == (machine, recorded):
-            return
-        self._frame_told = (machine, recorded)
+        with self._frame_lock:
+            if not machine_frame.differs(machine, recorded):
+                self._frame_told = None
+                return
+            if self._frame_told == (machine, recorded):
+                return
+            self._frame_told = (machine, recorded)
         message = machine_frame.sentence(machine_frame.changed_message(machine, recorded))
         self._log_line(message)
         self._bridge_disarm("the machine's travel changed, so every stored height is in doubt")
@@ -2438,6 +2440,23 @@ class LaserHeightProbePlugin(
                 type="refused", title="The machine's coordinates have moved", message=message))
         except Exception:                                    # noqa: BLE001 - the refusal itself still stands
             self._logger.exception("could not tell the page that the machine's travel changed")
+
+    def _frame_heard(self, line):
+        """A soft-limits line passing by in the printer's replies, whoever asked: every LightBurn
+        job's preamble sends M211 S1, and its answer carries the travel's ends. The touchscreen's
+        kit setting takes effect at once, with no reconnect, so a mode can be set and LightBurn
+        connected when the machine's numbers move; this is where that is caught, at the job's first
+        lines and before it comes down to its focus height. Called on the serial reader's thread:
+        nothing is done here but a comparison, and a change is handled on a thread of its own (the
+        mode is withdrawn, which stops what is being sent). Nothing is recorded from here."""
+        found = machine_frame.limits([line])
+        machine = None if found is None else machine_frame.of(found[1][1], found[2])
+        recorded = self._frame_recorded()
+        if machine is None or not machine_frame.differs(machine, recorded):
+            return
+        if self._frame_told == (machine, recorded):
+            return
+        threading.Thread(target=self._frame_note, args=machine, name="laserheightprobe-frame", daemon=True).start()
 
     def _frame_changed(self):
         """The refusal while the machine's frame, as last read, is not the recorded one; else None."""
@@ -2501,10 +2520,15 @@ class LaserHeightProbePlugin(
             raise ValueError("the laser is armed: disarm it first")
         if b is not None and b.state() != "Idle":
             raise ValueError("LightBurn is running a job or a jog: confirm the travel when it is idle")
-        _, hi, top = self._limits_read()
-        machine = machine_frame.of(hi[1], top)
+        # read here and now, not taken from the last reading; and read plainly (not through _limits_read), so
+        # that the change being confirmed is not announced as news
+        found = machine_frame.limits(self._bridge.run(["M211"], 15.0))
+        if found is None:
+            raise ValueError("cannot read the soft endstop limits (M211)")
+        machine = machine_frame.of(found[1][1], found[2])
         if machine is None:
             raise ValueError("the printer does not report the top of its Z travel (M211), so there is no travel to confirm")
+        self._frame_machine = machine
         before = self._frame_recorded()
         stamped = self._frame_stamp(before) if machine_frame.differs(machine, before) else []
         self._store(dict(frame_y_max=machine[0], frame_z_max=machine[1]))
@@ -4966,6 +4990,10 @@ class LaserHeightProbePlugin(
         if data.get("laser"):
             self._door_check()
             self._laser_on_head()
+            # the mode's heights are stored ones, and the touchscreen's kit setting can move the machine's
+            # numbers under a mode that is set: the travel is read again before every arm (a change
+            # withdraws the mode, and this is refused)
+            self._soft_limits()
             self._grbl.context.laser_until = time.monotonic() + 60.0 * config["bridge_arm_minutes"]
             self._log_line("LightBurn bridge: LASER ARMED for %d min." % config["bridge_arm_minutes"])
         else:
@@ -5072,6 +5100,11 @@ class LaserHeightProbePlugin(
                 self._b_frame_note(line)
             except Exception:                                # noqa: BLE001
                 self._logger.exception("could not follow the rotary's angle")
+        if line and "Soft endstops" in line and "Max:" in line:
+            try:
+                self._frame_heard(line)                      # the travel's ends, in the answer to any M211
+            except Exception:                                # noqa: BLE001
+                self._logger.exception("could not compare the machine's travel")
         fixed = gcode.unglue_ok(line)
         if fixed != line:
             self._logger.info("Repaired an ok glued into the laser report: %r" % line)

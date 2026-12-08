@@ -2,9 +2,11 @@
 """The machine's frame: where its Y and Z travel end, and the quick-swap kit setting that moves it.
 
 A Snapmaker 2.0 homes to the END of its Y and Z travel, and numbers every other point back from
-there. The touchscreen's "Quick Swap Kit" setting (M2000 S11) lowers the firmware's Y max and Z
-max by 15 mm (Marlin/Configuration.h, INSTALL_QUICK_CHANGE_ADAPTER_LENGTH_CHANGE_Y / _Z), so
-switching it on or off renumbers every physical point by 15 mm in machine Y and Z. Everything
+there. The touchscreen's "Quick Swap Kit" setting (M2000 S11 I<kits>) lowers the firmware's Y max
+and Z max by 15 mm (Marlin/Configuration.h, INSTALL_QUICK_CHANGE_ADAPTER_LENGTH_CHANGE_Y / _Z), so
+switching it on or off renumbers every physical point by 15 mm in machine Y and Z. It takes
+effect at once, with no restart (snapmaker/src/hmi/event_handler.cpp: the machine's position is
+recomputed and every axis marked unhomed), so the numbers can move under a connected OctoPrint. Everything
 stored as an absolute machine Y or Z (the bed height, the beam offset's Y, the overview pose, the
 camera and red-dot calibrations, stored bed meshes, height maps) is then 15 mm out, silently. When
 the numbers moved UP after the values were set (the setting switched off), the head goes 15 mm
