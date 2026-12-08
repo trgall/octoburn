@@ -259,6 +259,8 @@ the [Alarm bar](#the-alarm-bar).
 | "Z is set by the probe measurement, not jogged" | LightBurn tried to jog Z | Switch "Enable Z axis" off in the LightBurn device. OctoBurn sets the height |
 | "no rotary in flat mode" | A rotary move in flat mode | Use the flat device in LightBurn |
 | "alarm: .... Press Stop in LightBurn to clear it" | An alarm is held | See the next section |
+| The head goes up between shapes, and the job takes longer than LightBurn says | In flat mode the head goes up 80 mm before every move of 30 mm or more with the beam off, then across and down, so that the laser module clears whatever stands beside the work. Each lift takes about 12 seconds | Nothing is wrong. To switch it off, untick **Lift the head on long moves** under **Arm the laser** on the Burn pane and answer the question. The head then stays at burning height for every move: keep the bed clear of anything taller than the work ([User guide, section 3](USER_GUIDE.md#3-a-flat-burn-start-to-finish)) |
+| "LightBurn is running a job or a jog: change the lift on long moves when it is idle" | **Lift the head on long moves** was clicked during a job | Change it before the job starts or after it has finished |
 | The job runs but nothing burns | A **Dry run** is still set (the Laser chip says "dry run"), or the power is too low, or the material does not mark | Press **Apply this focus** (or **Rotary mode**) to leave the dry run. Blue tape barely marks with the 10W |
 
 ## The Alarm bar

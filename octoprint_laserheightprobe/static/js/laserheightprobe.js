@@ -1058,6 +1058,7 @@ $(function () {
             put(self.uiReady, data.ready || []);
             self.guideLeft(data.setup_left === undefined ? null : data.setup_left);
             self.uiAutoFrame(!!data.focus_after_frame);
+            self.uiFlatHop(data.flat_hop !== false);
             put(self.uiAutoMode, data.auto_mode || {});
             self.uiHomedHead(data.homed_head || null);
             if (!autoHeightLoaded && data.auto_mode && data.auto_mode.flat_height != null) {
@@ -2343,6 +2344,26 @@ $(function () {
             var b = self.bridge() || {};
             return "Laser armed: " + (self.uiModeName() || "?") + " mode, " + self.uiArmClock() + " left";
         });
+        // Flat mode's lift on long moves (the setting flat_hop, in the status as flat_hop): the box
+        // beside Arm the laser. While it is off the warning stays up beside the box, in the armed
+        // bar, in the sidebar and in the Control tab's panel.
+        self.uiFlatHop = ko.observable(true);
+        self.uiNoLift = ko.pureComputed(function () { return !self.uiFlatHop() && (self.bridge() || {}).mode === "flat"; });
+        self.uiNoLiftText = "No lift on long moves: keep the bed clear of anything taller than the work.";
+        // The box shows what the server says, never the click itself: switching the lift off asks
+        // first, and the server refuses a change while LightBurn runs a job.
+        self.uiSetFlatHop = function () {
+            var on = !self.uiFlatHop();
+            if (!on && !window.confirm("With this off the head stays at burning height for every move, a few millimetres " +
+                    "above the work. Anything on the bed taller than the work (clamps, weights, a tape roll, the edge of " +
+                    "a fixture) will be hit. Keep the bed clear.")) return false;
+            self.laserMessage("");
+            command("flat_hop", {on: on, confirm: !on}).done(function (out) {
+                self.uiFlatHop(out.flat_hop !== false);
+                self.refresh();
+            }).fail(fail(self.laserMessage));
+            return false;
+        };
         // For a screen reader: the laser's state in one line that changes only when the state does.
         // The chips are worked out again every second while armed (the clock), so they are not a
         // live region; this hidden line beside them is. No time in it, on purpose.

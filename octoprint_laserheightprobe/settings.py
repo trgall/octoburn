@@ -130,6 +130,12 @@ DEFAULTS = dict(
     flat_focus_height=0.0,
     bridge_arm_minutes=30,
     bridge_seg_mm=5.0,
+    # Flat mode: a beam-off travel of 30 mm or more goes up 80 mm, across and down, because at focus
+    # height the laser module is a few millimetres above the work and drags across anything taller
+    # beside it (2026-11-22: LightBurn's finish move crossed a 50 mm tape roll). About 12 s a move.
+    # False: the head stays at focus height for every travel (it still lifts over a marked obstacle).
+    # Set by its box on the Burn pane only (the command flat_hop): switching it off asks first.
+    flat_hop=True,
     # The pointer (LightBurn's Fire button and laser-on framing, without an arm): a beam
     # pointer is capped at this S (Luban frames at S10 of 255); it switches off after this long.
     pointer_s_max=10,
@@ -241,6 +247,7 @@ INTERNAL = dict(
     calib_time="the focus calibration's reference touch",
     flat_focus_height="the material thickness box on the Burn tab (the last one used)",
     auto_mode_paused="Off was pressed on the Burn tab (kept across a restart)",
+    flat_hop="the \"Lift the head on long moves\" box on the Burn tab, beside Arm the laser (switching it off asks first)",
     frame_y_max="read from the printer (M211) the first time; shown on the settings page, and changed only by its "
                 "Confirm the machine's new travel button (frame_accept)",
     frame_z_max="read from the printer (M211) the first time; changed only by Confirm the machine's new travel",
@@ -333,7 +340,7 @@ INTEGERS = ("samples", "max_samples", "probe_feed", "z_feed", "xy_feed", "here_s
             "closeup_max_tiles", "closeup_jpeg_quality", "closeup_repeat_minutes")
 BOOLEANS = ("home_first", "focus_after_frame", "auto_mode", "auto_home", "auto_mode_paused", "lightburn_invert", "tap_test", "bridge_enabled", "verify_pin", "closeup_fresh_overview",
             "purifier_enabled", "purifier_enclosure_fan", "burn_closeup_after",
-            "mesh_restore_save", "block_harmful_gcode", "surface_mode_enabled")
+            "mesh_restore_save", "block_harmful_gcode", "surface_mode_enabled", "flat_hop")
 
 def merged_gap(module_gap, map_focus_gap):
     """The one module gap that replaces the two settings that asked for the same distance: the

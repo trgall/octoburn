@@ -7,6 +7,7 @@
   </div>
   <div class="text-warning" data-bind="visible: uiArmed() && uiStatusUnknown()"><i class="fas fa-question-circle"></i> Status unknown: OctoPrint is not answering.</div>
   <div data-bind="visible: !uiArmed(), css: uiState().tone"><i data-bind="css: uiState().icon"></i> <span data-bind="text: uiState().text"></span></div>
+  <div class="text-warning" data-bind="visible: uiNoLift"><i class="fas fa-exclamation-triangle"></i> <span data-bind="text: uiNoLiftText"></span></div>
   <div data-bind="css: {'text-error': doorOpen}"><i class="fas" data-bind="css: doorOpen() ? 'fa-door-open' : 'fa-door-closed'"></i> Door <span data-bind="text: uiDoorText"></span></div>
   <div class="text-error" data-bind="visible: uiAlarm"><i class="fas fa-bell"></i> <strong>Alarm:</strong> <span data-bind="text: uiAlarm"></span>
     To clear it: Stop in LightBurn, reconnect LightBurn, or set the mode again.</div>

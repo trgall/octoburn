@@ -388,6 +388,30 @@ class Bridge(object):
             self.cond.notify_all()
         self._resync()
 
+    def set_hop(self, on):
+        """Flat mode's lift on long travels (FlatEmitter.hop), switched on or off for the moves that
+        follow, without setting the mode again: the arm, the focus and the last position all stay.
+        Only between jobs, so that no job is travelled two ways: refused (BridgeError) while
+        anything is queued, moving, held or locked, while an alarm is latched, and while a job's
+        marker is open. Returns whether a flat mode took it (no mode, rotary and surface: nothing
+        here to change)."""
+        with self.cond:
+            if self.error:
+                raise BridgeError(ERR_LOCKED, "the bridge holds an alarm: clear it first (Stop in LightBurn, a "
+                                              "reconnect, or set the mode again), then change the lift on long moves")
+            if self.locked:
+                raise BridgeError(ERR_LOCKED, "OctoBurn is %s: change the lift on long moves when it has finished"
+                                  % self.locked)
+            if self.job is not None or self.state() != "Idle":
+                raise BridgeError(ERR_LOCKED, "LightBurn is running a job or a jog: change the lift on long moves "
+                                              "when it is idle")
+            c = self.context
+            if c is None or c.mode != "flat":
+                return False
+            c.set_hop(on)
+            self.emitter.hop = c.hop
+            return True
+
     def _need_context(self, line=""):
         if self.context is None:
             raise BridgeError(ERR_LOCKED, "pick rotary or flat in OctoPrint first (OctoBurn tab, "
@@ -1017,25 +1041,37 @@ class RotaryContext(_Context):
 
 
 class FlatContext(_Context):
-    """Flat: LightBurn X, Y on the bed (plus the beam offset), one focus Z."""
+    """Flat: LightBurn X, Y on the bed (plus the beam offset), one focus Z.
+
+    hop: long beam-off travels go up, across and down (FlatEmitter.hop). False is the owner's
+    choice on the Burn pane, and the description says so for as long as it holds."""
 
     mode = "flat"
+    NO_HOP = ", no lift on long moves (keep the bed clear of anything taller than the work)"
 
     def __init__(self, focus_z, offset_x=0.0, offset_y=0.0, bounds=(0.0, 0.0, 320.0, 350.0),
-                 seg_max=5.0, backlash_x=0.0, obstacles=None, z_max=None, **kw):
+                 seg_max=5.0, backlash_x=0.0, obstacles=None, z_max=None, hop=True, **kw):
         _Context.__init__(self, **kw)
         self.focus_z, self.ox, self.oy, self.bounds = focus_z, offset_x, offset_y, bounds
         self.z_max = z_max                    # the machine's Z limit (M211), None when not known: a hop's ceiling
         self.seg_max = seg_max
         self.backlash_x = backlash_x
         self.obstacles = list(obstacles or [])
+        self.hop = True
+        self.set_hop(hop)
+
+    def set_hop(self, on):
+        """The lift on long travels for the emitters made from here on, and the description's note
+        while it is off (taken out again when it is switched back on)."""
+        self.hop = bool(on)
+        self.describe = str(self.describe or "").replace(self.NO_HOP, "") + ("" if self.hop else self.NO_HOP)
 
     def reader(self):
         return Reader(("X", "Y"))
 
     def emitter(self):
         return FlatEmitter(self.focus_z, self.ox, self.oy, self.bounds, seg_max=self.seg_max,
-                           backlash_x=self.backlash_x, obstacles=self.obstacles, z_max=self.z_max)
+                           backlash_x=self.backlash_x, obstacles=self.obstacles, z_max=self.z_max, hop=self.hop)
 
     def jog_move(self, u0, v0, words, relative, feed):
         if words.get("A", 0.0):
