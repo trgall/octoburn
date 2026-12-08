@@ -425,9 +425,10 @@ pane, that you print from OctoPrint's file list.
    LightBurn's X and Y (to see the place, draw a small box there in LightBurn and press Frame).
    Line 1 is the line furthest from the front of the machine; the others follow towards the
    front, 3 mm apart.
-3. Power and speed start at 30 % and 1200 mm/min, which marks brown card with a 10W. If every
-   line comes out wide and burnt, or the card is cut apart, lower the power and burn again on a
-   fresh place. If nothing shows, raise it.
+3. Power and speed start at 30 % and 1200 mm/min, the setting at which a 10W cut plain white
+   paper. Brown card takes a mark more readily than white paper, so expect to come down from
+   there: if every line comes out wide and burnt, or the card is cut apart, lower the power and
+   burn again on a fresh place. If nothing shows, raise it. Other modules need their own values.
 4. Press **Show the ladder**. The table lists every line: how far from the expected focus it is
    burned, the head's height, where it lands and how long it is. A ladder that cannot be made
    safely is refused here, with the reason.
@@ -454,7 +455,7 @@ the material time to start burning and is not counted. Look at where the lines e
 
 The thinnest, sharpest line is the best focus. A line burned too high is wide, scorched along its
 edges, and starts late: its first millimetres are missing. Towards the focus the lines get
-narrower and darker and start on time.
+narrower and start on time.
 
 The 10W is forgiving: over about 0.4 mm either side of its best focus the lines look the same by
 eye. When several neighbours look equally thin, take the middle one.
