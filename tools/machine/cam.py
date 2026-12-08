@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Camera-only capture for the Snapmaker 10W head camera through OctoPrint + the touchscreen.
 
-Safety: sends only G90 / G0 moves (never any laser, G92 or homing command); refuses any pose
-outside the limits below; refuses to run if a work offset is active or a job is running.
+Safety: sends only G90 / G0 moves (never any laser, G92 or homing command) and the reports M400,
+M114 and M211; refuses any pose outside the limits below, which are lowered to the machine's own
+travel (M211) before anything moves; refuses to run if a work offset is active or a job is running.
 Usage: cam.py OUTDIR  x,y,z [x,y,z ...]      (machine coordinates, mm)
 """
-import json, os, sys, time, urllib.request
+import json, os, re, sys, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 OCTO = "http://" + os.environ.get("OCTOPRINT_HOST", "localhost:5000")
@@ -15,6 +16,12 @@ with open(os.path.expanduser(os.environ.get("OCTOPRINT_KEY_FILE", "~/.octoprint-
 Z_MIN, Z_MAX = 100.0, 332.0          # machine Z; the owner: the air shield may hit the slate below ~50
 X_MIN, X_MAX = -15.0, 320.0
 Y_MIN, Y_MAX = 5.0, 345.0
+# Y_MAX and Z_MAX above are caps, right for a machine whose travel ends at Y347 Z334. The touchscreen's
+# Quick Swap Kit setting takes 15 mm off both ends (Y332 Z319), so main() lowers them to END_MARGIN
+# under what the machine itself reports (M211), or to the UNREAD values when it does not answer.
+END_MARGIN = 2.0
+Y_MAX_UNREAD, Z_MAX_UNREAD = 330.0, 315.0
+M211_MAX = re.compile(r"Max:\s*X\s*(-?[\d.]+)\s*Y\s*(-?[\d.]+)\s*Z\s*(-?[\d.]+)")
 QUALITY = 8
 
 
@@ -43,6 +50,49 @@ def to_work(x, y, z):
     return x + OFFSET[0], y + OFFSET[1], z + OFFSET[2]
 
 
+def machine_max(timeout=20.0):
+    """The ends of the machine's travel, (x, y, z) from M211's "Max:" (a report: nothing moves and
+    nothing changes), or None when no such reply is seen. Read like m114.read(): through the socket."""
+    import m114, websocket
+    try:
+        login = m114._post("/api/login", {"passive": True})
+        ws = websocket.create_connection("ws://%s/sockjs/websocket" % m114.OCTO, timeout=timeout)
+    except Exception:
+        return None
+    try:
+        ws.send(json.dumps({"auth": "%s:%s" % (login["name"], login["session"])}))
+        time.sleep(0.5)
+        m114._post("/api/printer/command", {"commands": ["M211"]})
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            msg = json.loads(ws.recv())
+            for line in (msg.get("current") or {}).get("logs") or []:
+                m = M211_MAX.search(line)
+                if m:
+                    return tuple(float(v) for v in m.groups())
+    except Exception:
+        return None
+    finally:
+        ws.close()
+    return None
+
+
+FITTED = False                # True once fit_limits() has run: move() runs it before the first move
+
+
+def fit_limits():
+    """Lowers Y_MAX and Z_MAX to the machine's own travel. They are never raised above the caps."""
+    global Y_MAX, Z_MAX, FITTED
+    FITTED = True
+    top = machine_max()
+    if top is None:
+        Y_MAX, Z_MAX = min(Y_MAX, Y_MAX_UNREAD), min(Z_MAX, Z_MAX_UNREAD)
+        print("M211 not read: limits lowered to Y %.0f Z %.0f (right for a travel that ends at Y332 Z319)"
+              % (Y_MAX, Z_MAX), flush=True)
+    else:
+        Y_MAX, Z_MAX = min(Y_MAX, top[1] - END_MARGIN), min(Z_MAX, top[2] - END_MARGIN)
+
+
 def check_idle():
     st = octo("/api/plugin/laserheightprobe")
     if st.get("running"):
@@ -61,6 +111,8 @@ def gcode(*lines):
 
 
 def move(x, y, z):
+    if not FITTED:                         # a script that imports this module and calls move() itself
+        fit_limits()
     if not (X_MIN <= x <= X_MAX and Y_MIN <= y <= Y_MAX and Z_MIN <= z <= Z_MAX):
         raise SystemExit("ABORT: pose %s outside limits" % ((x, y, z),))
     cx, cy, cz = position()
@@ -105,8 +157,13 @@ def main():
     for p in poses:
         if not (X_MIN <= p[0] <= X_MAX and Y_MIN <= p[1] <= Y_MAX and Z_MIN <= p[2] <= Z_MAX):
             raise SystemExit("ABORT: pose %s outside limits (nothing moved)" % (p,))
-    os.makedirs(out, exist_ok=True)
     check_idle()
+    fit_limits()
+    for p in poses:
+        if not (Y_MIN <= p[1] <= Y_MAX and Z_MIN <= p[2] <= Z_MAX):
+            raise SystemExit("ABORT: pose %s outside this machine's travel (Y up to %.1f, Z up to %.1f; nothing moved)"
+                             % (p, Y_MAX, Z_MAX))
+    os.makedirs(out, exist_ok=True)
     meta_path = os.path.join(out, "poses.json")
     meta = []
     if os.path.exists(meta_path):

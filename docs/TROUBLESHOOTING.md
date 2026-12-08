@@ -17,6 +17,7 @@ Contents:
 - [LightBurn cannot connect](#lightburn-cannot-connect)
 - [A mode cannot be set](#a-mode-cannot-be-set)
 - [The touchscreen's work origin](#the-touchscreens-work-origin)
+- [The quick-swap kit setting moves the machine's coordinates](#the-quick-swap-kit-setting-moves-the-machines-coordinates)
 - [The laser cannot be armed](#the-laser-cannot-be-armed)
 - [LightBurn's job is refused](#lightburns-job-is-refused)
 - [The Alarm bar](#the-alarm-bar)
@@ -101,6 +102,7 @@ message appears under the mode buttons.
 | "... (1 mm under the bare bed's focus Z...; the top is the Z limit)" | A focus below the bed, or above the Z travel | Check the material thickness you typed, the bed height and **What is on the bed** |
 | "a red-dot map of an object is loaded, so the bed's focus is not known here: press Back to the bed map, or focus from Probe here or the red dot" | An object's height map is loaded in the printer | Surface pane: **Back to the bed map**, or **Restore print mesh** |
 | "cannot read the soft endstop limits (M211)" / "the printer is busy with a job" / "a probe job is running" | The printer did not answer in time, or something else is running | Wait for it (or stop it) and try again |
+| "the machine's travel now ends at Y... Z...; the bed height and calibrations were set when it ended at Y... Z... ..." | The machine's travel changed since the heights were set, usually because the touchscreen's "Quick Swap Kit" setting was changed | See [the quick-swap kit setting](#the-quick-swap-kit-setting-moves-the-machines-coordinates) |
 
 After you change any setting under **LightBurn bridge** (beam offset, X backlash, segment
 length), set the mode again: press **Off**, then the mode button. The mode keeps the values it was
@@ -114,6 +116,104 @@ its own Home. To clear it, send `G28` from OctoPrint's Terminal tab (**the head 
 X and Y to the home corner), and do not home from the touchscreen afterwards. With "Home by itself
 after connecting, and to clear a work origin" ticked in the settings, OctoBurn sends that `G28`
 once by itself. If the origin survives it, remove it at the touchscreen.
+
+## The quick-swap kit setting moves the machine's coordinates
+
+The touchscreen has a setting called "Quick Swap Kit". When it is on, the printer takes 15 mm off
+the end of its Y travel and off the top of its Z travel. The printer homes to those ends and
+counts every other point back from them. So switching the setting on or off renumbers every point
+of the machine by 15 mm in machine Y and in machine Z. X does not change.
+
+OctoBurn stores machine Y and Z values: the bed height, the beam offset Y, where the overview
+photo is taken from, the camera calibration, the red-dot calibration, stored bed meshes and
+height maps. After the setting is changed, every one of them is 15 mm off. **If the setting was
+switched off after they were set, the head would go 15 mm too low, into the work or the bed.**
+The usual way into this: the kit is fitted, the machine is calibrated, and only later is the
+setting switched on at the touchscreen.
+
+**Set the touchscreen's "Quick Swap Kit" setting to match what is fitted before you calibrate
+anything, and then leave it alone.**
+
+### How to see how it is set
+
+Send these from OctoPrint's Terminal tab. Both only report: nothing moves.
+
+| Send | With the setting off | With the setting on |
+|---|---|---|
+| `M211` | `Max: X326 Y347 Z334` (an A350 with a laser) | `Max: X326 Y332 Z319` |
+| `M1005` | no line that starts `kits:` | a line `kits: quick_change_kit` |
+
+The bracing kit is named on the same `kits:` line, as `reinforcement_kit`.
+
+OctoBurn reads both when OctoPrint connects and when you press **Detect**, and reads the travel
+again whenever a mode is set, before each camera or red-dot routine and before each arm. The
+touchscreen's setting takes effect at once, without a restart, and leaves the machine unhomed. A
+mode that was set before the change still holds the old numbers until one of those readings: after
+changing the setting, home from OctoPrint (`G28`) and press **Detect** before LightBurn moves the
+head. The settings page shows what the stored heights belong to: "Machine
+travel when the heights were set: Y... Z..." (group "The bed and the laser module").
+
+### What OctoBurn does when the travel has changed
+
+OctoBurn records the machine's travel (Y max and Z max) the first time it reads it. When the
+machine later reports a travel that differs by more than 0.5 mm, OctoBurn changes no height
+itself. It stops using them:
+
+| What you see | Cause | What to do |
+|---|---|---|
+| A notice "**The machine's coordinates have moved**", and one line on the tab: "The machine's travel now ends at Y... Z...; the bed height and calibrations were set when it ended at Y... Z... (was the quick-swap kit setting changed on the touchscreen?). Heights stored before the change are ... mm off. Re-set them, then confirm the new travel in OctoBurn's settings (The bed and the laser module, Confirm the machine's new travel)." | The travel is not the one the heights were set in | If the setting was changed by mistake, change it back, home from OctoPrint (`G28`) and press **Detect**: the line goes. If the new setting is the right one, [set the heights again](#what-to-set-again-and-in-what-order) |
+| A mode that was set is withdrawn, and the laser is disarmed | The same | The same |
+| The same message when you press a button: Flat mode, surface mode, a close-up, **Find sheet markers**, a red-dot reading or calibration, the calibration photos, **Overview**, **Put back** | Every routine that uses a stored height is refused until the travel is confirmed | The same |
+| "... when the machine's travel ended at Y... Z..., and it now ends at Y... Z... (was the quick-swap kit setting changed on the touchscreen?): its heights are ... mm off. ..." | One stored thing (a camera calibration, a red-dot calibration, a stored mesh) was made in another travel than the machine's. Each made from now on carries the travel it was made in | Make that one again: calibrate again, or level the bed and store the new mesh. A stored mesh from another travel is not put back, and not picked by itself for a print |
+
+### What to set again, and in what order
+
+First decide how the touchscreen's setting is to stay, set it, home from OctoPrint (`G28`) and
+press **Detect**. Then, with nothing on the bed that the head could reach:
+
+1. **Bed height** (Settings > OctoBurn > The bed and the laser module). Find it again as in
+   [first-time setup, step 3](FIRST_SETUP.md#step-3-tell-octoburn-where-the-laser-is-in-focus-on-the-bare-bed).
+   It should come out 15 mm lower than before if the setting was switched on, and 15 mm higher if
+   it was switched off. If it does not, stop and find out why before anything else.
+2. **Beam offset**, the Y value (Settings > OctoBurn > LightBurn bridge):
+   [first-time setup, step 4](FIRST_SETUP.md#step-4-check-where-lightburns-0-0-is). X stays.
+3. **Overview photo from**, the Y and Z values (Settings > OctoBurn > Head camera and close-ups
+   (10W); for API users `headcam_y` and `headcam_z`).
+4. Press **Confirm the machine's new travel** on the settings page (group "The bed and the laser
+   module") and answer OK. It is refused while a job or a routine runs or the laser is armed.
+   This tells OctoBurn that the three values above are now in the machine's new numbers, so
+   Flat mode and the calibration photos work again. It changes no height. The camera calibration,
+   the red-dot calibration, stored meshes and height maps made with the old travel are marked
+   with it, and each stays refused until the next three steps have made it again.
+5. **The camera calibration**, from the board photos on: [CALIBRATION.md](CALIBRATION.md).
+6. **The red dot**: [first-time setup, step 10](FIRST_SETUP.md#step-10-calibrate-the-red-dot).
+7. **Stored bed meshes and height maps** cannot be moved. Level the bed again and store the new
+   mesh ([PRINTING.md](PRINTING.md#store-a-mesh-before-you-fit-the-laser)), delete the old ones,
+   and make height maps again.
+
+Then set the mode again and do a dry run high above the bed before the first burn.
+
+For API users: step 4 is the command `frame_accept` with `confirm: true`. The status carries the
+state as `frame` (what is recorded, what the machine reports, whether they differ, and the
+message).
+
+### The question "Quick-swap kit fitted", and its warning
+
+OctoBurn cannot sense whether the kit is on the machine. It asks once: **Quick-swap kit fitted**
+(not answered, yes or no) on the settings page, group "The bed and the laser module", and as a
+step of the **Setup** pane's Minimum level: "Is the quick-swap kit fitted? The touchscreen must
+say the same."
+
+| What you see | Cause | What to do |
+|---|---|---|
+| "The quick-swap kit is fitted (your answer in OctoBurn's settings), but the touchscreen's Quick Swap Kit setting is off: switch 'Quick Swap Kit' on at the touchscreen BEFORE calibrating anything. The machine's Y and Z numbers move by 15 mm when you do, so heights set before must be set again." | Your answer and the touchscreen disagree | Switch the setting on at the touchscreen now, before any calibration. If heights were already set, [set them again](#what-to-set-again-and-in-what-order) |
+| "The quick-swap kit is not fitted (your answer in OctoBurn's settings), but the touchscreen's Quick Swap Kit setting is on: ..." | The same, the other way round | Switch the setting off at the touchscreen, or correct the answer if the kit is fitted |
+| "The kit looks fitted but the touchscreen setting is off: the levelled print mesh reads Z... on average, far above the 9 a bed without the kit reads. Answer "Quick-swap kit fitted" in OctoBurn's settings (The bed and the laser module)." | The question is not answered, the touchscreen's setting is off, and a levelled print mesh reads like a bed on the kit (about 23 mm; without the kit about 9) | Answer the question. If the kit is fitted, switch the setting on at the touchscreen before you calibrate |
+| "... is not started: ... To go on anyway, send kit_mismatch_ok: true (the heights it stores are in the machine's numbers as they are now)" | The answer and the touchscreen disagree, and you started something that stores machine heights: the camera's board photos, the red-dot calibration, saving a named mesh, or setting the bed height from a probe result | Make the answer and the touchscreen agree first. Whatever is calibrated before that has to be done again after the setting is changed |
+
+A disagreement does not stop a burn by itself. For API users, a request that carries
+`kit_mismatch_ok: true` starts the calibration anyway. The status carries the state as `kit` (the
+touchscreen's setting as read, your answer, whether they disagree, and why).
 
 ## The laser cannot be armed
 

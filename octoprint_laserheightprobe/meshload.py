@@ -1,7 +1,9 @@
 # coding=utf-8
 """Write a mesh into the Snapmaker's bed mesh: a laser height map, or a stored 3D printing mesh.
 
-The firmware has one mesh, of absolute heights (about 23 mm on an A350 with the quick swap kit).
+The firmware has one mesh, of absolute heights: on an A350 with the quick swap kit fitted about
+23 mm when the touchscreen's kit setting is off and about 8 mm when it is on (the setting takes
+15 mm off every machine Y and Z); about 9 mm without the kit.
 What happens to it at a head swap (firmware SM2-4.7.2, snapmaker/src/module/module_base.cpp:311-330):
 as soon as the controller finds a laser or CNC head it overwrites every node with 50.0 and SAVES
 that to flash. So with a laser fitted there is no print mesh in the printer to protect: what load()

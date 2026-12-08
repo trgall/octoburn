@@ -483,10 +483,12 @@ class FlatEmitter(object):
     """
 
     def __init__(self, focus_z, offset_x=0.0, offset_y=0.0, bounds=(0.0, 0.0, 320.0, 350.0),
-                 travel_feed=TRAVEL_FEED, seg_max=None, backlash_x=0.0, obstacles=None):
+                 travel_feed=TRAVEL_FEED, seg_max=None, backlash_x=0.0, obstacles=None, z_max=None):
         if focus_z is None:
             raise TranslateError("no focus height: probe the work first")
         self.z = float(focus_z)
+        # the ceiling of a travel's Z hop: the machine's own Z limit (M211) when the caller has it
+        self.z_top = Z_MAX if z_max is None else float(z_max)
         self.ox, self.oy = float(offset_x), float(offset_y)
         self.bounds = bounds
         self.travel_feed, self.seg_max = travel_feed, seg_max
@@ -605,7 +607,7 @@ class FlatEmitter(object):
             # a long travel (between distant shapes, LightBurn's finish move to its park) goes up,
             # across and down: at focus height the module drags across anything taller beside
             # the work (2026-11-22: the finish move to X0 Y300 crossed a 50 mm tape roll)
-            hop = min(self.z + FLAT_HOP, Z_MAX)
+            hop = min(self.z + FLAT_HOP, self.z_top)
             out += ["G0 Z%.3f F1200" % hop, "G0 X%.3f Y%.3f F%d" % (x, y, self.travel_feed),
                     "G0 Z%.3f F600" % self.z]
             self.prev = (x, y)

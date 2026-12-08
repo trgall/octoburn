@@ -337,10 +337,13 @@ def test_calibration_photos_over_what_is_fitted_must_fit_under_the_z_limit(modul
         p._api_closeup_calib_capture(dict(stage="board"))
     with pytest.raises(ValueError, match="head goes down to Z88.5"):
         p._api_closeup_calib_capture(dict(stage="board", board="large"))
-    # the large board is photographed from Z330 on the bare platform: 8.5 mm higher is past this machine's limit
-    with pytest.raises(ValueError, match="photographed from up to Z338, but the machine's Z limit is Z330"):
+    # the large board's photo heights must fit between the board and the machine's Z limit: with 150 mm on the
+    # bed only four of them do (8.5 mm only lowers the top one, test_calib_ruler_plugin)
+    p._settings.values.update(platform_height=150.0, closeup_max_height=0.0)
+    with pytest.raises(ValueError, match=r"at least 5 heights, and only 4 fit between Z230 and the machine's Z limit "
+                                         r"\(Z330\) with 150 mm on the bed: use the A4 board"):
         p._api_closeup_calib_capture(dict(stage="board", board="large", clear=True))
-    p._settings.values["platform_height"] = 50.0             # the A4 board's top photo, Z290, would be Z340
+    p._settings.values.update(platform_height=50.0, closeup_max_height=60.0)   # the A4 board's top photo, Z290, would be Z340
     with pytest.raises(ValueError, match="with 50 mm on the bed .* up to Z340, above the machine's Z limit"):
         p._api_closeup_calib_capture(dict(stage="board", clear=True))
     assert not any(c.startswith(("G0", "G1")) for c in rig.machine.sent)
@@ -397,6 +400,7 @@ def test_a_camera_calibrated_over_what_is_fitted_is_right_there_and_on_the_bare_
     assert solved["report"]["holdout_rms_mm"] <= 0.05 and abs(model["f"] - truth.f) / truth.f < 0.005
     # its bed is the top of what was fitted, and the camera sits where it really is over it
     assert model["bed_ref"] == pytest.approx(13.6 + FITTED) and model["e"] == pytest.approx(truth.e - FITTED, abs=0.3)
+    assert model["frame"] == [350.0, 330.0]                               # and it says which machine travel it was made in
     fitted = module.camera_model.CameraModel.from_dict(model)
     config = p._checked_loose()
     assert p._d_bed(p._bed_z(config), FITTED, fitted) == pytest.approx(0.0)

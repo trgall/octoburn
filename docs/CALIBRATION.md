@@ -64,6 +64,10 @@ machine, and the X backlash setting must be the same when the crosses are burned
 - The touchscreen's address is set and **Overview** on the Camera pane gives a photo.
 - The 10W is fitted, and the rotary is unplugged and off the bed.
 - The printer has been homed from OctoPrint since it connected, and no work origin is active.
+- The touchscreen's "Quick Swap Kit" setting matches what is fitted, and **Quick-swap kit fitted**
+  in OctoBurn's settings says the same. The setting moves every machine Y and Z by 15 mm, so a
+  calibration made before it is changed cannot be used afterwards
+  ([why](TROUBLESHOOTING.md#the-quick-swap-kit-setting-moves-the-machines-coordinates)).
 - **What is on the bed** (Burn pane) says what really is there. Best calibrate on the bare
   platform; with something fitted, every photo is raised by its height.
 - The room light is even. In a dark room, or with the head's shadow across the board, the board is
@@ -77,8 +81,8 @@ to the list.
 | Board | Paper | Head heights | Photos and time (the card's estimate) | Choose it when |
 |---|---|---|---|---|
 | **A4 board, 195 x 270 mm** | one A4 or Letter page | Z40 to Z290 | 56, about 25 minutes | You want close-ups from low down, or have an ordinary printer. The simplest start |
-| **Large board, 260 x 340 mm** | one Tabloid (11 x 17 in) or A3 page | Z80 to Z330 | 63, about 10 minutes | You can print that big, and want photos from high up to be right too |
-| **Two Letter sheets side by side** | two Letter pages of card (260 x 200 and 260 x 120 mm of squares) | Z80 to Z330 | 63, about 10 minutes | You cannot print big. Card lies flatter than thin paper |
+| **Large board, 260 x 340 mm** | one Tabloid (11 x 17 in) or A3 page | Z80 to the top of the travel (Z330, or 4 mm under the machine's Z limit when that is lower) | 63, about 10 minutes | You can print that big, and want photos from high up to be right too |
+| **Two Letter sheets side by side** | two Letter pages of card (260 x 200 and 260 x 120 mm of squares) | Z80 to the top of the travel, as for the large board | 63, about 10 minutes | You cannot print big. Card lies flatter than thin paper |
 
 Things to know before you choose:
 
@@ -89,9 +93,12 @@ Things to know before you choose:
 - **The camera may not find the board in the lowest photos.** The large squares are not found
   below Z80. On one machine the A4 board was not found below Z60, so that calibration started
   at Z60.
-- **The large board and the two sheets need the full Z travel of an A350** (photos from Z330).
-  Otherwise: "the large board is photographed from up to Z330, but the machine's Z limit is Z...:
-  use the A4 board".
+- **The large board and the two sheets are photographed up to the top of the Z travel.** On a
+  machine whose Z limit is Z334 the highest photos are taken from Z330. With a lower limit they
+  are taken 4 mm under it (Z315 for a limit of Z319, which is an A350 with the touchscreen's
+  "Quick Swap Kit" setting on), and a height closer than 10 mm to another is left out. Only when
+  fewer than five heights fit is the board refused: "the large board needs photos from at least 5
+  heights, and only ... fit between Z80 and the machine's Z limit (Z...): use the A4 board".
 - **With an air-assist nozzle** (a small **Module gap**), the A4 board's lowest photos can come too
   close and are refused ("the 10W's hood would come within ... mm of the bed"). Use the large
   board or the two sheets.
@@ -126,7 +133,9 @@ down to Z...**. Then **Photograph the board (about 25 min)**, or for the other b
 
 **What moves:** the head starts high and works down. At each height it visits a grid of positions
 over the board and takes one photo at each. For the large board and the two sheets that is nine
-positions at each of seven heights, Z330 down to Z80. For the A4 board, nine positions at each of
+positions at each of seven heights, from the top of the travel (Z330, or 4 mm under the machine's
+Z limit when that is lower) down to Z80; a lower limit can leave out a height, and its nine
+photos. For the A4 board, nine positions at each of
 five low heights (Z80 down to Z40) plus 11 photos from Z120 to Z290. With a small module gap
 (an air-assist nozzle) the lowest heights would bring the module closer than **Hood clearance**
 to the board, so they are taken from the lowest height that keeps it, and the message under the
@@ -291,6 +300,9 @@ shows more detail.
   machine every cross read 0.7 mm out because the bed plate had moved on the frame, and the camera
   was fine.
 - When you want photos from heights the calibration in use does not cover.
+- After the touchscreen's "Quick Swap Kit" setting was changed. A calibration made from now on
+  carries the machine travel it was made in, and is refused when the machine's differs
+  ([the quick-swap kit setting](TROUBLESHOOTING.md#the-quick-swap-kit-setting-moves-the-machines-coordinates)).
 
 Homing does not call for it: on one machine homing repeated to 0.04 mm.
 
@@ -320,7 +332,9 @@ box, and in the Activity log at the foot of the tab.
 | "tick \"The bed holds nothing but the board (or the crosses' paper)\" first ..." | The box of step 2 is not ticked | Tick it (it clears itself after each start) |
 | "the enclosure door is open, and the calibration photos moves the head by itself: shut the door first" | Door open | Shut it |
 | "the enclosure door could not be read (M1010: ...), and the calibration photos moves the head by itself: ..." | The printer did not answer about the door | Press **Detect**, then try again |
-| "the large board is photographed from up to Z330, but the machine's Z limit is Z...: use the A4 board" | Not enough Z travel | Use the A4 board |
+| "the large board needs photos from at least 5 heights, and only ... fit between Z80 and the machine's Z limit (Z...): use the A4 board" | Not enough Z travel. With a Z limit below Z334 the highest photos are taken 4 mm under the limit, so this only appears when fewer than five photo heights fit | Use the A4 board |
+| "The machine's travel now ends at Y... Z...; the bed height and calibrations were set when it ended at Y... Z... ..." | The machine's travel changed since the heights were set, usually because the touchscreen's "Quick Swap Kit" setting was changed | [The quick-swap kit setting](TROUBLESHOOTING.md#the-quick-swap-kit-setting-moves-the-machines-coordinates) |
+| A warning that the quick-swap kit answer and the touchscreen's setting disagree, and the board photos are refused | **Quick-swap kit fitted** in the settings says one thing and the touchscreen's "Quick Swap Kit" setting the other | The same section. Make the two agree before you calibrate |
 | "with ... mm on the bed the board would be photographed from up to Z..., above the machine's Z limit ...: calibrate on the bare laser platform" | **What is on the bed** raises every photo | Take it off and set the bare platform |
 | "a calibration photo needs the head at X... Y..., outside the machine's limits: put the board nearer the middle" | The board is off-centre | Move it to the middle of the bed |
 | "the 10W's hood would come within ... mm of the bed" | The lowest photos come too close for the **Module gap** set | With a nozzle, use the large board or the two sheets. Check the bed height, focus offset and Module gap |

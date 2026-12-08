@@ -30,7 +30,7 @@ from .closeup_libs import CloseupError, np as _np
 
 WIDTH, HEIGHT = 1024, 1280
 FIELDS = ("width", "height", "f", "aspect", "cx", "cy", "k1", "k2", "rvec", "t", "e", "bed_ref", "o_burn",
-          "z_range", "residuals", "created", "surface_ref", "skew", "bed_plane")
+          "z_range", "residuals", "created", "surface_ref", "skew", "bed_plane", "frame")
 # What no camera can be (problems()): a focal length that would make the photo's longer side less
 # than about 19 degrees or more than about 118 degrees wide (this one: 820 px on 1280, 76 degrees),
 # and pixels more than twice as tall as wide or the other way round (this one: 0.94).
@@ -52,7 +52,8 @@ def rodrigues(rvec):
 class CameraModel(object):
     def __init__(self, f=814.0, aspect=1.0, cx=WIDTH / 2.0, cy=HEIGHT / 2.0, k1=0.0, k2=0.0, rvec=(0.0, 0.0, 0.0),
                  t=(0.0, 0.0), e=5.0, width=WIDTH, height=HEIGHT, bed_ref=None, o_burn=None,
-                 z_range=None, residuals=None, created=None, surface_ref=None, skew=0.0, bed_plane=None):
+                 z_range=None, residuals=None, created=None, surface_ref=None, skew=0.0, bed_plane=None,
+                 frame=None):
         self.f, self.cx, self.cy, self.k1, self.k2 = float(f), float(cx), float(cy), float(k1), float(k2)
         self.aspect = float(aspect)              # fy / fx: the photos' pixels are not square
         self.skew = float(skew)
@@ -73,6 +74,10 @@ class CameraModel(object):
         # It is the bed's, kept here like bed_ref and surface_ref because the camera was fitted
         # against it; project() and to_plane() never apply it themselves (bed_surface() does).
         self.bed_plane = None if bed_plane is None else tuple(float(v) for v in bed_plane)
+        # the machine's frame the calibration photos were taken in: where its Y and Z travel ended
+        # (M211's Max Y and Z; frame.py). e, bed_ref and z_range are machine heights, so they hold
+        # only in that frame. None: a calibration from before this was kept.
+        self.frame = None if frame is None else tuple(float(v) for v in frame)
 
     def problems(self):
         """Why these numbers cannot be a camera at all: sentences, none when they can. Not a
@@ -100,7 +105,7 @@ class CameraModel(object):
         import math
         values = dict(f=self.f, aspect=self.aspect, cx=self.cx, cy=self.cy, k1=self.k1, k2=self.k2, e=self.e,
                       skew=self.skew)
-        for name in ("rvec", "t", "z_range", "bed_plane", "o_burn"):
+        for name in ("rvec", "t", "z_range", "bed_plane", "o_burn", "frame"):
             values.update(("%s[%d]" % (name, i), v) for i, v in enumerate(getattr(self, name) or ()))
         for name in ("bed_ref", "surface_ref"):
             if getattr(self, name) is not None:

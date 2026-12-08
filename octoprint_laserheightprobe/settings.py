@@ -88,6 +88,16 @@ DEFAULTS = dict(
     # mode's focus, the close-up, marker and red-dot heights, and the hood's clearance all rise
     # by it. It only ever raises a height (never below 0).
     platform_height=0.0,
+    # The machine's frame (frame.py): where its Y and Z travel ended (M211's Max Y and Z) when the
+    # heights above and the calibrations were set. Recorded by itself the first time the travel is
+    # read; after that only the owner's confirmation (frame_accept) changes it. The touchscreen's
+    # Quick Swap Kit setting moves both by 15 mm, and every stored machine Y and Z with them: a
+    # machine that reports another travel is refused until the heights are set again.
+    frame_y_max=None,
+    frame_z_max=None,
+    # Is the quick-swap kit physically fitted? "yes", "no" or "" (not answered). There is no sensor
+    # for it; the touchscreen's own setting is read from M1005 and must say the same.
+    quick_swap_fitted="",
     # Height map: how far the firmware mesh may miss a probed height before the plugin warns.
     map_tolerance=0.5,
     # LightBurn bridge: OctoPrint answers as a GRBL laser on this TCP port, to these addresses
@@ -227,6 +237,9 @@ INTERNAL = dict(
     calib_time="the focus calibration's reference touch",
     flat_focus_height="the material thickness box on the Burn tab (the last one used)",
     auto_mode_paused="Off was pressed on the Burn tab (kept across a restart)",
+    frame_y_max="read from the printer (M211) the first time; shown on the settings page, and changed only by its "
+                "Confirm the machine's new travel button (frame_accept)",
+    frame_z_max="read from the printer (M211) the first time; changed only by Confirm the machine's new travel",
 )
 
 # (low, high) for each number. The settings page's min and max are these (the same test), and the
@@ -339,6 +352,7 @@ def merged_gap(module_gap, map_focus_gap):
 CLOSEUP_BASES = ("headcam", "usb")          # where the close-up image's base comes from
 MESH_GUARDS = ("off", "warn", "hold")       # a print starting on a bed mesh that cannot be right
 MESH_AUTOS = ("off", "ask", "load")         # the stored mesh for the print's bed temperature
+KIT_ANSWERS = ("", "yes", "no")             # quick_swap_fitted: not answered, fitted, not fitted
 
 # A loose sanity box only. Positions are G-code coordinates, which a work origin can shift,
 # so the real check is the M114 read-back after each move (probe.Prober._verify).
@@ -691,6 +705,12 @@ def routine_config(raw, require_heights=True):
         if choice not in choices:
             raise SettingsError("%s is %r. It must be one of: %s" % (key, raw.get(key), ", ".join(choices)))
         config[key] = choice
+
+    fitted = str(raw.get("quick_swap_fitted") or "").strip().lower()
+    if fitted not in KIT_ANSWERS:
+        raise SettingsError("quick_swap_fitted is %r. It must be yes, no or empty (not answered)"
+                            % (raw.get("quick_swap_fitted"),))
+    config["quick_swap_fitted"] = fitted
 
     if None not in (config["safe_z"], config["z_floor"]) and not config["safe_z"] > config["z_floor"]:
         raise SettingsError("safe_z (%g) must be above z_floor (%g)"

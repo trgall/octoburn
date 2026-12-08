@@ -72,7 +72,9 @@ def moves_z(sent):
 @pytest.mark.slow
 def test_the_large_board_through_the_plugin_gives_the_print_scale_and_the_bed_slope(module, tmp_path, monkeypatch):
     monkeypatch.setattr(cplan, "BOARD_LARGE_LEVELS", ((110.0, 30.0), (330.0, 60.0)))
+    monkeypatch.setattr(cplan, "LARGE_MIN_LEVELS", 2)         # two heights are enough for this test
     p, rig, screen = ready(module, tmp_path, model=False)
+    rig.machine.z_max = 334.0                                 # an A350 with the kit setting off: the top photos are from Z330
     truth = true_model()
     raster, rgeom = large_board_scene()
     p._headcam_get = SlopedScreen(rig.machine, truth, raster, rgeom).get
@@ -135,13 +137,32 @@ def test_the_large_board_through_the_plugin_gives_the_print_scale_and_the_bed_sl
     assert lift(100.0, 100.0) == 0.0
 
 
-def test_the_large_board_is_refused_when_the_head_cannot_reach_its_highest_photo(module, tmp_path, monkeypatch):
-    monkeypatch.setattr(cplan, "BOARD_LARGE_LEVELS", ((110.0, 30.0), (334.0, 60.0)))     # the fake's travel ends at Z330
+def test_the_large_board_is_refused_when_fewer_than_five_photo_heights_fit_under_the_z_limit(module, tmp_path):
     p, rig, screen = ready(module, tmp_path, model=False)
+    rig.machine.z_max = 200.0                                 # a short Z travel: Z80, Z110, Z150 and Z196 fit
     rig.machine.sent.clear()
-    with pytest.raises(ValueError, match="Z limit is Z330"):
+    with pytest.raises(ValueError, match=r"needs photos from at least 5 heights, and only 4 fit between Z80 and the "
+                                         r"machine's Z limit \(Z200\): use the A4 board"):
         p._api_closeup_calib_capture(dict(stage="board", board="large", clear=True))
     assert not any(c.startswith(("G0", "G1")) for c in rig.machine.sent)
+
+
+def test_the_large_boards_highest_photos_follow_the_machines_z_limit(module, tmp_path):
+    # the touchscreen's Quick Swap Kit setting on: the travel ends at Z319 on an A350, not Z334
+    assert cplan.large_levels(None) == cplan.BOARD_LARGE_LEVELS and cplan.large_levels(330.0) == cplan.BOARD_LARGE_LEVELS
+    assert [z for z, _ in cplan.large_levels(315.0)] == [80.0, 110.0, 150.0, 195.0, 240.0, 285.0, 315.0]
+    assert [z for z, _ in cplan.large_levels(290.0)] == [80.0, 110.0, 150.0, 195.0, 240.0, 285.0]    # 290 is too near 285
+    assert [z for z, _ in cplan.large_levels(100.0)] == [80.0, 100.0]
+    p, rig, screen = ready(module, tmp_path, model=False)
+    rig.machine.z_max = 319.0
+    rig.machine.z = 290.0
+    out = p._api_closeup_calib_capture(dict(stage="board", board="large", clear=True))
+    p._stop_job("test: the plan is what is checked here")
+    wait(p, 60)
+    assert out["highest_z"] == 315.0 and out["lowest_z"] == 80.0 and out["photos"] == 63
+    info = json.load(open(os.path.join(str(tmp_path), "closeup", "calib", out["session"], "poses.json")))
+    assert sorted(set(pose["z"] for pose in info["poses"])) == [80.0, 110.0, 150.0, 195.0, 240.0, 285.0, 315.0]
+    assert info["frame"] == [350.0, 319.0]                    # and the session says which travel its photos were taken in
 
 
 def test_the_large_board_needs_the_bed_declared_clear_and_a_known_board(module, tmp_path):
@@ -344,7 +365,9 @@ def two_sheet_scene(gap=3.0, along=2.0, turn=0.7):
 @pytest.mark.slow
 def test_two_sheets_through_the_plugin_are_read_sheet_by_sheet_and_each_measured(module, tmp_path, monkeypatch):
     monkeypatch.setattr(cplan, "BOARD_LARGE_LEVELS", ((110.0, 30.0), (330.0, 60.0)))
+    monkeypatch.setattr(cplan, "LARGE_MIN_LEVELS", 2)         # two heights are enough for this test
     p, rig, screen = ready(module, tmp_path, model=False)
+    rig.machine.z_max = 334.0                                 # an A350 with the kit setting off: the top photos are from Z330
     truth = true_model()
     raster, rgeom = two_sheet_scene()
     p._headcam_get = SlopedScreen(rig.machine, truth, raster, rgeom).get

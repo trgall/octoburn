@@ -341,7 +341,7 @@ def test_a_model_saved_before_the_bed_slope_existed_loads_unchanged():
     model = cm.CameraModel.from_dict(OLD_MODEL)
     assert model.bed_plane is None and model.bed_surface() is None
     again = model.to_dict()
-    assert again.pop("bed_plane") is None and again == OLD_MODEL
+    assert again.pop("bed_plane") is None and again.pop("frame") is None and again == OLD_MODEL
     head, px = (200.0, 150.0, 150.0), [[100.0, 200.0], [900.0, 1100.0]]
     fresh = cm.CameraModel(**dict((k, v) for k, v in OLD_MODEL.items() if v is not None))
     assert np.array_equal(model.to_plane(head, px, 0.1), fresh.to_plane(head, px, 0.1))

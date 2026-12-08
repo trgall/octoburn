@@ -117,7 +117,9 @@ sent.
 ## What you need
 
 - A Snapmaker 2.0, written for the A350, with the Quick Swap kit, and OctoPrint connected to
-  it over USB.
+  it over USB. Set the touchscreen's "Quick Swap Kit" setting to match what is fitted before you
+  calibrate anything: it moves every machine Y and Z by 15 mm (see
+  [The machine's travel and the quick-swap kit setting](#the-machines-travel-and-the-quick-swap-kit-setting)).
 - Optional, for measuring heights by touch: the probe head (see [Without the probe](#without-the-probe)
   for what works without it). It is a BLTouch or clone on a printed Quick Swap plate, with an ESP32-C3
   SuperMini running [`hardware/firmware/laserprobe.yaml`](hardware/firmware/). The latch is in
@@ -457,9 +459,10 @@ up to about 0.4 mm, so the work offset check is made over the bed.
 the controller starts with a laser or CNC head fitted, it overwrites every node with 50.0 and saves
 that. With the print head back on, the touchscreen asks for a new levelling, but a print started
 from OctoPrint runs anyway, because the first `G28` switches levelling on with that flat mesh: on
-an A350 with the quick-swap kit, whose bed is at about 23 mm, the nozzle would work about 27 mm
-above the bed (worked out from the numbers, not tried). A machine never levelled since a settings
-reset has 9.0 everywhere.
+an A350 with the quick-swap kit, whose bed is at about 23 mm with the touchscreen's kit setting
+off and about 8 mm with it on, the nozzle would work about 27 mm or 42 mm above the bed (worked
+out from the numbers, not tried). A machine never levelled since a settings reset has 9.0
+everywhere.
 
 The **Printing** page of the tab (a page of its own with a laser fitted, shown by itself with the
 print head) deals with that. Nothing in its bed mesh cards moves the head or heats anything (the
@@ -515,10 +518,10 @@ default), from a job or the terminal, each with a message saying why:
 
 | Line | Why |
 |---|---|
-| `M420 Z<h>` with h above 0 | A fade height. Mesh values here are absolute heights (about 23 mm), so fading them moves the first layers (by an estimated 0.46 mm at Z 0.2 with a 10 mm fade). `M420 Z0` is allowed. The `Z` word is cut out and the rest of the line (`M420 S1`) is sent. |
+| `M420 Z<h>` with h above 0 | A fade height. Mesh values here are absolute heights (about 23 mm on a kit bed with the touchscreen's kit setting off, about 8 mm with it on), so fading them moves the first layers (at Z 0.2 with a 10 mm fade by an estimated 0.46 mm for a bed at 23 mm, 0.16 mm for one at 8 mm). `M420 Z0` is allowed. The `Z` word is cut out and the rest of the line (`M420 S1`) is sent. |
 | `M420 C` | Subtracts the middle node, about the bed's whole height, from every node. |
 | `G29` without `W` | Stock Marlin probing. It re-grids with other limits and throws the Snapmaker's grid away. |
-| `G1029 W` | Moves the nozzle to absolute Z 13, which is below the surface of a bed on the quick-swap kit. |
+| `G1029 W` | Moves the nozzle to absolute Z 13, which can be below the bed's surface (a bed on the quick-swap kit reads about 23 with the kit setting off). |
 | `G27` | Parks at a position outside the travel, without clamping. |
 
 `M420 S`, `M420 V` and `G1029 P`, `A`, `S`, `D` are not touched.
@@ -1500,6 +1503,8 @@ since the default changed (`auto_home`), is left as it is.
 |---|---|---|
 | Probe board address (`esp_url`) | `http://laserprobe.local` | The probe board's ESPHome web server. Empty: no probe board, and the probe's buttons say so |
 | Bed height (`flat_bed_z`) | none | The bare laser platform's Z. Set by "Use last result as bed" after a Probe here on it, or typed (see [Without the probe](#without-the-probe)). Flat mode, close-ups, sheet markers and the red dot need it |
+| Quick-swap kit fitted (`quick_swap_fitted`) | not answered | Not answered, yes or no. Compared with the touchscreen's "Quick Swap Kit" setting: see [The machine's travel and the quick-swap kit setting](#the-machines-travel-and-the-quick-swap-kit-setting) |
+| Machine travel when the heights were set (`frame_y_max`, `frame_z_max`) | none: recorded the first time the travel is read | Read-only. The machine's Y max and Z max (`M211`) that the stored heights belong to. Changed only by **Confirm the machine's new travel** |
 | Probe board timeout (`http_timeout`, Advanced) | 2 s | For each request to the probe board |
 | Wait after deploying the pin (`arm_wait_s`, Advanced) | 1.0 s | After deploying, before the latch is cleared and checked |
 | Safe Z | none: capture it (automatic job only) | Travel at this height or higher. Must clear the object with the pin out |
@@ -1540,6 +1545,44 @@ renamed over the old one, so a power cut leaves the old file. A file that cannot
 read is named in a red line at the top of the tab ("Something stored could not be read or saved") and
 in the activity log. A height map is not loaded into the printer unless the copy of the print
 mesh is on disk first.
+
+### The machine's travel and the quick-swap kit setting
+
+The touchscreen's "Quick Swap Kit" setting takes 15 mm off the machine's Y max and Z max: an A350
+with a laser answers `M211` with `Max: X326 Y347 Z334` when it is off and `Y332 Z319` when it is
+on. Home is at those ends, so switching the setting renumbers every point by 15 mm in machine Y
+and Z (X stays). Every machine Y or Z that OctoBurn stores is then 15 mm off: the bed height, the
+beam offset Y, the overview photo's pose, the camera and red-dot calibrations, stored bed meshes
+and height maps. If the setting was switched off after they were set, the head would go 15 mm
+too low. Set it to match what is fitted before you calibrate anything.
+
+**The travel is watched.** OctoBurn records the travel (Y max and Z max from `M211`) the first
+time it reads it. When the machine later reports a travel more than 0.5 mm different, every
+routine that uses a stored height is refused (flat mode, surface mode, close-ups, the marker
+search, the red-dot routines, the calibration photos, the overview photo, putting a stored mesh
+back), a set mode is withdrawn, and the tab says "The machine's travel now ends at Y... Z...; the
+bed height and calibrations were set when it ended at Y... Z... ...". OctoBurn changes no height
+itself. Set the typed heights again (the bed height, the beam offset Y, where the overview photo
+is taken from), then press **Confirm the machine's new travel** on the settings page (group "The
+bed and the laser module"), then calibrate the camera and the red dot again and level the bed
+again. The API command is `frame_accept` with `confirm: true`; it is refused while a job or a
+routine runs or the laser is armed. A camera calibration, a red-dot calibration, a stored mesh
+and a height map each carry the travel they were made in, and each is refused on its own when
+that differs from the machine's (a stored mesh from another travel is not put back and not
+picked by itself). One from before OctoBurn kept that is taken as made in the recorded travel,
+and the confirmation marks it with the old travel, so it stays refused until it is made again.
+
+**The kit question.** OctoBurn reads the touchscreen's setting from `M1005` (a line
+`kits: quick_change_kit` when it is on) and compares it with **Quick-swap kit fitted**. When the
+two disagree the tab warns and the Setup pane's step needs attention. Burning is not refused for
+that, but a calibration that stores absolute heights (the camera's board photos, the red-dot
+calibration, saving a named mesh, setting the bed height from a probe result) is, unless the API
+request carries `kit_mismatch_ok: true`.
+
+The status carries both: `frame` is `{recorded: [y, z] or null, machine: [y, z] or null,
+changed: bool, message}` and `kit` is `{flag: true/false/null, fitted: "yes"/"no"/null,
+mismatch: bool, why: text}`. What to set again, and in what order, is in
+[troubleshooting](docs/TROUBLESHOOTING.md#the-quick-swap-kit-setting-moves-the-machines-coordinates).
 
 ## Development
 

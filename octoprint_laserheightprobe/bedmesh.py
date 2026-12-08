@@ -4,7 +4,8 @@
 What the firmware does (SM2-4.7.2; github.com/Snapmaker/Snapmaker2-Controller, tag v4.7.2):
 
 - It keeps ONE mesh, up to 11 x 11 nodes. A node's value is the ABSOLUTE machine Z at which the
-  nozzle touches the bed there (about 23 mm on an A350 with the quick-swap kit, 9 without), not a
+  nozzle touches the bed there (on an A350 with the quick-swap kit fitted about 23 mm while the
+  touchscreen's Quick Swap Kit setting is off and about 8 mm with it on; 9 without the kit), not a
   small correction (Marlin/src/feature/bedlevel/abl/abl.cpp:548-553, Marlin/Configuration.h:1263).
   No temperature is stored with it.
 - When it finds a laser or CNC head it overwrites every node with 50.0 and saves that to flash
@@ -17,8 +18,8 @@ What the firmware does (SM2-4.7.2; github.com/Snapmaker/Snapmaker2-Controller, t
   as `G29 W I J Z` lines with 5 decimals (which cannot be loaded back: G29 W refuses |Z| > 10).
 - `M421 I J Z` writes one node with no range check, in RAM only.
 - Because the values are absolute, `M420 Z<h>` (fade) and `M420 C` (centre) are harmful, plain `G29`
-  throws the Snapmaker grid away, `G1029 W` moves to absolute Z 13 (below an A350 kit bed) and `G27`
-  parks outside the travel. screen() is the list of what must never be sent.
+  throws the Snapmaker grid away, `G1029 W` moves to absolute Z 13 (below a kit bed that reads 23)
+  and `G27` parks outside the travel. screen() is the list of what must never be sent.
 
 Grid convention everywhere in this module: grid[i][j], i along X (0 = left), j along Y (0 = front),
 as gcode.bilinear_grid() returns it and heightmap.commands() writes it.
@@ -34,6 +35,8 @@ import re
 import tempfile
 import threading
 import time
+
+from . import frame as machine_frame
 
 # -- what the firmware's grid looks like ---------------------------------------------------------
 
@@ -535,11 +538,13 @@ def _temperature(value):
 
 
 def make_entry(name, reading, head, temperatures=None, plate="", notes="", firmware=None, bed_temp=None,
-               now=None, auto=False):
+               now=None, auto=False, frame=None):
     """A mesh as it is stored. temperatures: dict(bed_actual, bed_target, nozzle_actual,
     nozzle_target) from OctoPrint at this moment. bed_temp: the bed temperature the mesh belongs
     to, which is what a print's bed target is matched against; when not given it is the bed's
-    target if the bed is being heated, else its actual temperature."""
+    target if the bed is being heated, else its actual temperature. frame: where the machine's Y
+    and Z travel ended when the mesh was read (frame.py): its nodes are machine Z, so they hold in
+    that frame only. None when it is not known (a mesh from pasted text, or from before it was kept)."""
     t = dict((key, _temperature((temperatures or {}).get(key)))
              for key in ("bed_actual", "bed_target", "nozzle_actual", "nozzle_target"))
     if bed_temp is None:
@@ -550,7 +555,7 @@ def make_entry(name, reading, head, temperatures=None, plate="", notes="", firmw
     return dict(name=clean_name(name), saved=now, date=time.strftime("%Y-%m-%d %H:%M", time.localtime(now)),
                 n=[len(grid), len(grid[0])], grid=json_grid(grid), levelling=reading.get("levelling"),
                 fade=reading.get("fade"), head=head, bed_temp=_temperature(bed_temp), plate=clean_text(plate, NAME_MAX),
-                notes=clean_text(notes), firmware=firmware, auto=bool(auto),
+                notes=clean_text(notes), firmware=firmware, auto=bool(auto), frame=machine_frame.as_list(frame),
                 range=[min(values), max(values)] if values else None, **t)
 
 
@@ -562,11 +567,33 @@ def entry_grid(entry):
     return [[float("nan") if z is None else z for z in column] for column in grid]
 
 
-def check_restorable(entry):
+def entry_frame(entry, recorded=None):
+    """The frame a stored mesh was read in: its own, else `recorded` (a mesh that does not say is
+    taken as read in the frame the plugin's other heights were set in)."""
+    return machine_frame.clean((entry or {}).get("frame")) or machine_frame.clean(recorded)
+
+
+def other_frame(entry, machine, recorded=None):
+    """Why this stored mesh must not go into the printer as it is now: it was read when the
+    machine's travel ended somewhere else, so every node is that far out. None when the frames
+    agree or either is not known."""
+    made = entry_frame(entry, recorded)
+    if not machine_frame.differs(made, machine):
+        return None
+    return machine_frame.file_message(
+        "the stored mesh \"%s\" was read" % (entry or {}).get("name"), made, machine,
+        "Do not put this mesh back: level the bed again at the touchscreen and save the new mesh")
+
+
+def check_restorable(entry, machine=None, recorded=None):
     """Raise MeshRefused unless this stored mesh may be written to a printer: a square grid of 2
     to 11 nodes a side, every node a finite number between 0 and 60 mm and within 0.01 mm of the
     lowest and highest node noted when the mesh was saved (so a damaged or hand-edited file is not
-    written), no more than 3 mm between two nodes, and not a placeholder."""
+    written), no more than 3 mm between two nodes, and not a placeholder. machine: the machine's
+    frame now (frame.py), when known: a mesh read in another one (other_frame) is refused."""
+    wrong = other_frame(entry, machine, recorded)
+    if wrong:
+        raise MeshRefused(wrong)
     grid = entry_grid(entry)
     if grid is None or not well_formed(grid):
         raise MeshRefused("the stored mesh \"%s\" holds no usable grid" % (entry or {}).get("name"))
@@ -662,6 +689,22 @@ class MeshStore(object):
                 data["last_used"] = entry["name"]
             self._write(data)
         return entry
+
+    def stamp(self, frame):
+        """Write `frame` into every stored mesh that does not say which frame it was read in. For
+        the moment the recorded frame changes: until then such a mesh is taken as read in the
+        recorded one, and it must stay so. Returns how many were stamped."""
+        frame = machine_frame.as_list(frame)
+        if frame is None:
+            return 0
+        with self._lock:
+            data = self._read()
+            bare = [m for m in data["meshes"] if machine_frame.clean(m.get("frame")) is None]
+            for mesh in bare:
+                mesh["frame"] = list(frame)
+            if bare:
+                self._write(data)
+        return len(bare)
 
     def delete(self, name):
         with self._lock:
@@ -783,21 +826,25 @@ def _plate(text):
     return " ".join((text or "").lower().split())
 
 
-def pick_stored(entries, last_used, bed_temp, window):
+def pick_stored(entries, last_used, bed_temp, window, machine=None, recorded=None):
     """(entry, why): the stored mesh for this bed temperature, or (None, why not).
 
     Among the levelled meshes with the same plate label as the mesh last used (saved from the
     printer or put back into it), the one whose bed temperature is nearest, if it is within the
-    window. Automatic copies are never picked."""
+    window. Automatic copies are never picked, and neither is a mesh read in another frame than
+    the machine's (machine, recorded: as for check_restorable)."""
     current = next((m for m in entries if m.get("name") == last_used), None)
     if current is None:
         return None, "no stored mesh has been saved or put back yet, so the plate is not known"
     if not _finite(bed_temp):
         return None, "the bed temperature of the print is not known"
     plate = _plate(current.get("plate"))
-    fits = []
+    fits, elsewhere = [], 0
     for mesh in entries:
         if mesh.get("auto") or _plate(mesh.get("plate")) != plate or not _finite(mesh.get("bed_temp")):
+            continue
+        if other_frame(mesh, machine, recorded):
+            elsewhere += 1                                   # every node of it is out by the frame's shift
             continue
         grid = entry_grid(mesh)
         if grid is None or classify(grid)[0] != "real":
@@ -805,21 +852,25 @@ def pick_stored(entries, last_used, bed_temp, window):
         fits.append((abs(mesh["bed_temp"] - bed_temp), -(mesh.get("saved") or 0), mesh))
     fits = [f for f in fits if f[0] <= window]
     if not fits:
-        return None, ("no stored mesh for the plate \"%s\" is within %g C of the print's bed temperature (%g C)"
-                      % (current.get("plate") or "(no label)", window, bed_temp))
+        return None, ("no stored mesh for the plate \"%s\" is within %g C of the print's bed temperature (%g C)%s"
+                      % (current.get("plate") or "(no label)", window, bed_temp,
+                         "" if not elsewhere else
+                         "; %d stored mesh%s left out, read when the machine's travel ended somewhere else (the "
+                         "quick-swap kit setting was changed): level the bed again and save the new mesh"
+                         % (elsewhere, " was" if elsewhere == 1 else "es were")))
     best = min(fits, key=lambda f: f[:2])[2]
     return best, "\"%s\" (bed %g C) is the stored mesh nearest to %g C for the plate \"%s\"" % (
         best["name"], best["bed_temp"], bed_temp, current.get("plate") or "(no label)")
 
 
-def auto_plan(mode, machine_grid, entries, last_used, bed_temp, window):
+def auto_plan(mode, machine_grid, entries, last_used, bed_temp, window, machine=None, recorded=None):
     """What to do at a print's start: dict(action, why, entry, difference).
 
     action: "none" (mode off, or no stored mesh fits), "same" (the printer already has it),
     "ask" or "load" (the printer's mesh differs from the stored one by more than SAME_MM)."""
     if mode not in ("ask", "load"):
         return dict(action="none", why="choosing a mesh by bed temperature is off", entry=None, difference=None)
-    entry, why = pick_stored(entries, last_used, bed_temp, window)
+    entry, why = pick_stored(entries, last_used, bed_temp, window, machine, recorded)
     if entry is None:
         return dict(action="none", why=why, entry=None, difference=None)
     stored = entry_grid(entry)
@@ -892,8 +943,9 @@ def screen(cmd):
                                    "limits and throws the levelled mesh away. Level at the touchscreen instead"
                                    % cmd.strip())
     if code == "G1029" and any(letter == "W" for letter, _ in words[1:]):
-        return dict(send=None, why="%s: G1029 W moves the nozzle to absolute Z 13, which is below the surface of a "
-                                   "bed on the quick-swap kit" % cmd.strip())
+        return dict(send=None, why="%s: G1029 W moves the nozzle to absolute Z 13, which can be below the bed's "
+                                   "surface (a bed on the quick-swap kit reads about 23 with the touchscreen's kit "
+                                   "setting off)" % cmd.strip())
     if code == "G27":
         return dict(send=None, why="%s: the firmware's park position is outside the machine's travel and is not "
                                    "clamped" % cmd.strip())

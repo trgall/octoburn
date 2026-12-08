@@ -20,6 +20,13 @@ HOLDOUT_Z = 45.0                       # the whole level, plus one corner of eac
 # from high photos alone drifted 0.1 mm at the photo's centre by Z80. Nothing goes below Z80.
 BOARD_LARGE_LEVELS = ((80.0, 25.0), (110.0, 30.0), (150.0, 60.0), (195.0, 60.0), (240.0, 60.0), (285.0, 60.0),
                       (330.0, 60.0))
+# The top of the Z travel is not the same on every machine (Z334 on an A350; 15 mm less with the
+# touchscreen's Quick Swap Kit setting on; less again with something fitted on the bed), so the
+# highest level follows the machine: nothing above this far under its Z limit, no two levels closer
+# than LARGE_MIN_GAP, and at least LARGE_MIN_LEVELS of them or the board is not photographed.
+LARGE_TOP_MARGIN = 4.0
+LARGE_MIN_GAP = 10.0
+LARGE_MIN_LEVELS = 5
 CROSS_Z0 = 50.0                        # the lowest cross photo
 # Stage B (burned crosses): each cross centred, then moved across the photo, and one higher.
 CROSS_POSES = ((50.0, 0.0, 0.0), (50.0, 15.0, 0.0), (50.0, 0.0, 15.0), (60.0, 0.0, 0.0))
@@ -269,17 +276,33 @@ def board_floor(floor):
     return None if floor is None else float(math.ceil(floor - 1e-9))
 
 
-def calib_poses(stage, target, model, board="a4", lift=0.0, floor=None):
+def large_levels(top=None):
+    """BOARD_LARGE_LEVELS with nothing above `top` (a head Z; None: as they are): a level above it
+    is taken from `top` instead, and a level closer than LARGE_MIN_GAP to the one below it is left
+    out. The caller refuses fewer than LARGE_MIN_LEVELS."""
+    if top is None:
+        return BOARD_LARGE_LEVELS
+    levels = []
+    for z, d in BOARD_LARGE_LEVELS:
+        at = min(z, float(top))
+        if levels and at - levels[-1][0] < LARGE_MIN_GAP - 1e-9:
+            continue
+        levels.append((at, d))
+    return tuple(levels)
+
+
+def calib_poses(stage, target, model, board="a4", lift=0.0, floor=None, top=None):
     """Head positions for calibration photos. stage "board": target is the board's middle in the
     B frame; board "a4" picks the plan, or "large" or "split" (two sheets about as big together:
     the same plan, target the middle of the pair). stage "cross": target is the list of burned
     crosses in the B frame (LB + o), and lift raises every cross photo (a camera fitted from Z80 up
     is tied from Z80 up, not from below what it was fitted at). floor (A4 board): the lowest head
     Z the module may come down to over the board; a level below it is taken from the floor
-    instead (rounded up to a whole mm), and levels that then meet are taken once."""
+    instead (rounded up to a whole mm), and levels that then meet are taken once. top (large
+    board and the two sheets): the highest head Z a photo may be taken from (large_levels)."""
     if stage == "board" and board in ("large", "split"):
         poses = []
-        for z, d in BOARD_LARGE_LEVELS:
+        for z, d in large_levels(top):
             for j, dy in enumerate((-d, 0.0, d)):
                 for i, dx in enumerate((-d, 0.0, d)):
                     held = (i == 2 and j == 2) or (i == 0 and j == 1)     # a corner and an edge of every level

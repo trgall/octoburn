@@ -17,6 +17,10 @@ Words you do not know are in the [glossary](GLOSSARY.md).
   A150 or A250 the LightBurn link reads the machine's own travel limits. The camera pages are
   another matter: they draw a 320 x 350 mm bed and take photos from up to 290 mm above it, which
   is more than the smaller machines' Z travel. The camera features have not been tried on them.
+- **The touchscreen's "Quick Swap Kit" setting set to match what is fitted**, before any
+  calibration: on with the kit, off without it. The setting moves every machine Y and Z by 15 mm,
+  so changing it later means setting every height again. See
+  [the quick-swap kit setting](TROUBLESHOOTING.md#the-quick-swap-kit-setting-moves-the-machines-coordinates).
 - **A Snapmaker laser module**: the 10W, or the 2W infrared. The camera and the red dot are parts
   of the 10W only.
 - **OctoPrint** running under **Python 3.9 or newer**. The plugin does not state a minimum

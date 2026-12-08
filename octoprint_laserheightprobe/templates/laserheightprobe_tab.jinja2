@@ -67,6 +67,12 @@
     <i class="fas fa-exclamation-triangle"></i> <strong>Something stored could not be read or saved:</strong>
     <span data-bind="text: damagedText"></span>
   </div>
+  <div class="alert alert-error lhp-alert" role="alert" data-bind="visible: frameText">
+    <i class="fas fa-ruler-vertical"></i> <strong>The machine's coordinates have moved:</strong> <span data-bind="text: frameText"></span>
+  </div>
+  <div class="alert lhp-alert" role="alert" data-bind="visible: kitText">
+    <i class="fas fa-exclamation-triangle"></i> <strong>Quick-swap kit:</strong> <span data-bind="text: kitText"></span>
+  </div>
   <div class="alert alert-error lhp-alert" role="alert" data-bind="visible: settingsError">
     <i class="fas fa-cog"></i> <strong>The settings are not safe to use:</strong> <span data-bind="text: settingsError"></span>
   </div>
@@ -863,8 +869,8 @@
         <li>Board:
           <select class="lhp-select-wide" aria-label="Calibration board" data-bind="value: closeupCalibBoard, enable: !running()">
             <option value="a4">A4 board, 195 x 270 mm (head Z40 to Z290)</option>
-            <option value="large">Large board, 260 x 340 mm (head Z80 to Z330)</option>
-            <option value="split">Two Letter sheets side by side (head Z80 to Z330)</option>
+            <option value="large">Large board, 260 x 340 mm (head Z80 and up)</option>
+            <option value="split">Two Letter sheets side by side (head Z80 and up)</option>
           </select>
           <span data-bind="visible: closeupCalibBoard() === 'a4'">Print it from its PDF, for
             <a href="plugin/laserheightprobe/closeup_board.pdf" target="_blank">A4 paper</a> or for
@@ -941,6 +947,7 @@
       <h5><i class="fas fa-border-all"></i> Bed mesh in the printer</h5>
       <p class="lhp-lead" data-bind="text: bedStateText"></p>
       <p data-bind="text: bedStateAdvice, visible: bedStateAdvice"></p>
+      <p class="lhp-small" data-bind="text: bedKitHint, visible: bedKitHint"></p>
       <div class="lhp-actions">
         <button class="btn" data-bind="click: bedRead, enable: bedCanRead"
                 title="Asks the printer for its bed mesh and which head is fitted (M420 V, M1006). Nothing moves, nothing is written."><i class="fas fa-download"></i> Read the mesh</button>

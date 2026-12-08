@@ -51,6 +51,8 @@ $(function () {
         self.error = ko.observable("");
         self.settingsError = ko.observable("");
         self.damagedText = ko.observable("");       // stored files the server could not read, from the status
+        self.frameInfo = ko.observable({});         // the status' "frame": the machine's travel against the recorded one
+        self.kitInfo = ko.observable({});           // the status' "kit": the touchscreen's kit setting against the owner's answer
         self.espUrl = ko.observable("");
         self.setupConfirmed = ko.observable(false);
         self.heightsMissing = ko.observableArray([]);
@@ -194,7 +196,7 @@ $(function () {
         self.closeupCalibRefine = ko.observable(false);    // an uneven or stretched print: place every corner from the photos
         self.closeupCalibHeights = ko.observable(true);    // with it: each corner's height too (a board that does not lie flat)
         self.closeupCalibRuler = ko.observable(true);      // the head's moves measure the print's size and the bed's slope
-        self.closeupCalibLarge = ko.pureComputed(function () { return self.closeupCalibBoard() !== "a4"; });   // photographed from Z80 to Z330
+        self.closeupCalibLarge = ko.pureComputed(function () { return self.closeupCalibBoard() !== "a4"; });   // photographed from Z80 to the top of the travel
         self.markersMessage = ko.observable("");
         self.markersSize = ko.observable(16);              // mm: the printed markers' side
         self.markersPaper = ko.observable(0.1);            // mm: the sheet's thickness
@@ -861,6 +863,8 @@ $(function () {
         // nothing here may touch a field the user types in.
         function applyState(data) {
             self.damagedText((data.damaged || []).map(function (d) { return d.what + ": " + d.why; }).join("; "));
+            put(self.frameInfo, data.frame || {});
+            put(self.kitInfo, data.kit || {});
             self.running(!!data.running);
             self.mode(data.mode || "");
             var p = data.progress;
@@ -1842,6 +1846,49 @@ $(function () {
                 self.refresh();
             }).fail(fail(self.uiPlatformMessage));
         };
+        // -- the machine's travel (frame.py on the server) and the quick-swap kit ----------------
+        // The line on the tab and the settings page's read-only line and button. The texts come
+        // from the server and are shown with text bindings: nothing in them is ever markup.
+        function travelText(pair) {
+            return pair ? "Y" + pair[0] + " Z" + pair[1] : "";
+        }
+        self.frameText = ko.pureComputed(function () {
+            var f = self.frameInfo();
+            return f.changed ? (f.message || "The machine's travel is not the recorded one.") : "";
+        });
+        self.kitText = ko.pureComputed(function () {
+            var k = self.kitInfo();
+            return k.mismatch ? (k.why || "The touchscreen's Quick Swap Kit setting and your answer disagree.") : "";
+        });
+        self.frameRecordedText = ko.pureComputed(function () {
+            var f = self.frameInfo();
+            return f.recorded ? travelText(f.recorded) + "." : "not read yet (it is recorded the first time the printer is asked).";
+        });
+        self.frameMachineText = ko.pureComputed(function () {
+            var f = self.frameInfo();
+            return f.machine ? "The machine reports " + travelText(f.machine) + " now." :
+                "The machine's travel has not been read since the printer connected (press Detect).";
+        });
+        self.frameAcceptMessage = ko.observable("");
+        self.frameCanAccept = ko.pureComputed(function () {
+            return !!self.frameInfo().machine && !self.running();
+        });
+        self.frameAccept = function () {
+            var f = self.frameInfo();
+            if (!window.confirm("Confirm that the machine's travel now ends at " + travelText(f.machine) +
+                    (f.recorded ? " (the heights were set when it ended at " + travelText(f.recorded) + ")" : "") +
+                    "?\n\nOnly answer OK when the bed height, the beam offset's Y and the overview pose have been set " +
+                    "again with the machine as it is now. This changes no height: OctoBurn will use those three as they " +
+                    "are stored. The camera calibration, the red dot, stored meshes and height maps made with the old " +
+                    "travel stay refused until each is made again.")) return;
+            self.frameAcceptMessage("");
+            command("frame_accept", {confirm: true}).done(function (out) {
+                if (out && out.frame) self.frameInfo(out.frame);
+                self.frameAcceptMessage("Confirmed: the machine's travel is recorded as " + travelText((out.frame || {}).recorded) + ".");
+                self.refresh();
+            }).fail(fail(self.frameAcceptMessage));
+        };
+
         function platformNote() {
             var p = self.uiPlatform();
             return p ? " \u00b7 bed +" + p + " mm" : "";
@@ -2413,6 +2460,11 @@ $(function () {
             var m = self.bedMachine();
             if (m) return m.line;
             return self.bedLight().summary || "The printer's bed mesh has not been read.";
+        });
+        // what the mesh's height says about the quick-swap kit (a hint from the server, never a decision)
+        self.bedKitHint = ko.pureComputed(function () {
+            var m = self.bedMachine();
+            return m && m.kit_hint ? m.kit_hint + "." : "";
         });
         self.bedStateAdvice = ko.pureComputed(function () {
             var m = self.bedMachine();
@@ -3079,6 +3131,9 @@ $(function () {
     OCTOPRINT_VIEWMODELS.push({
         construct: LaserHeightProbeViewModel,
         dependencies: ["loginStateViewModel", "accessViewModel", "printerStateViewModel", "settingsViewModel"],
-        elements: ["#laserheightprobe_tab", "#laserheightprobe_control", "#laserheightprobe_state"]
+        // #laserheightprobe_frame: the machine-travel line and button on the settings page (the page itself is
+        // bound by OctoPrint's settings view model; that one block is fenced off with allowBindings: false)
+        elements: ["#laserheightprobe_tab", "#laserheightprobe_control", "#laserheightprobe_state",
+                   "#laserheightprobe_frame"]
     });
 });
