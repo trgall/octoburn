@@ -164,16 +164,16 @@ def check(found):
 
 def clean(record):
     """A stored slope (or a candidate) as it must be to be used, or None: not a dict, slopes that
-    are not numbers or steeper than the limit, a centre or an anchor that is not two numbers."""
+    are not numbers or steeper than the limit, a centre (the middle of the readings; a typed slope
+    has none) or an anchor (a place given with a measurement) that is there and is not two numbers."""
     if not isinstance(record, dict):
         return None
     ax, ay = record.get("ax"), record.get("ay")
     if not (_finite(ax) and _finite(ay)) or max(abs(per_100(ax)), abs(per_100(ay))) > SLOPE_LIMIT + 1e-9:
         return None
-    if point(record.get("centre")) is None and point(record.get("anchor")) is None:
-        return None
-    if record.get("anchor") is not None and point(record.get("anchor")) is None:
-        return None
+    for key in ("centre", "anchor"):
+        if record.get(key) is not None and point(record.get(key)) is None:
+            return None
     return record
 
 

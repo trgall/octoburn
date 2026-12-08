@@ -309,6 +309,7 @@ def test_the_grid_starts_at_the_near_row_and_turns_at_each_end():
 def test_a_stored_slope_that_is_not_numbers_within_the_limit_is_not_used():
     good = dict(ax=-0.0025, ay=0.0025, centre=[160.0, 180.0], anchor=None)
     assert bedplane.clean(good) is good and bedplane.clean(dict(good, centre=None, anchor=[1.0, 2.0])) is not None
+    assert bedplane.clean(dict(ax=0.001, ay=0.0)) is not None           # a typed slope: its place is kept beside it
     for bad in (None, [], dict(good, ax="0"), dict(good, ay=float("nan")), dict(good, ax=0.02), dict(good, ax=True),
                 dict(good, centre=[1.0]), dict(good, anchor=["a", 2.0])):
         assert bedplane.clean(bad) is None, bad

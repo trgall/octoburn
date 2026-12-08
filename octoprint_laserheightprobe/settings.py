@@ -136,6 +136,12 @@ DEFAULTS = dict(
     # False: the head stays at focus height for every travel (it still lifts over a marked obstacle).
     # Set by its box on the Burn pane only (the command flat_hop): switching it off asks first.
     flat_hop=True,
+    # Flat mode: the head follows one stored bed slope (the bed is rarely parallel to the head's
+    # travel: about 0.25 mm per 100 mm on one A350, and the 10W's focus is good over +-0.4 mm), so
+    # the head's Z changes by tenths of a millimetre during a job. Off: one focus height over the
+    # whole bed, as before. Set by its box on the Calibrate tab only (the command bed_plane_follow),
+    # which asks first and needs a stored slope (bed_plane.json in the plugin's data folder).
+    bed_plane_follow=False,
     # The pointer (LightBurn's Fire button and laser-on framing, without an arm): a beam
     # pointer is capped at this S (Luban frames at S10 of 255); it switches off after this long.
     pointer_s_max=10,
@@ -248,6 +254,8 @@ INTERNAL = dict(
     flat_focus_height="the material thickness box on the Burn tab (the last one used)",
     auto_mode_paused="Off was pressed on the Burn tab (kept across a restart)",
     flat_hop="the \"Lift the head on long moves\" box on the Burn tab, beside Arm the laser (switching it off asks first)",
+    bed_plane_follow="the \"Follow the bed slope\" box on the Calibrate tab's Bed slope card (it asks first, and needs "
+                     "a stored slope)",
     frame_y_max="read from the printer (M211) the first time; shown on the settings page, and changed only by its "
                 "Confirm the machine's new travel button (frame_accept)",
     frame_z_max="read from the printer (M211) the first time; changed only by Confirm the machine's new travel",
@@ -340,7 +348,7 @@ INTEGERS = ("samples", "max_samples", "probe_feed", "z_feed", "xy_feed", "here_s
             "closeup_max_tiles", "closeup_jpeg_quality", "closeup_repeat_minutes")
 BOOLEANS = ("home_first", "focus_after_frame", "auto_mode", "auto_home", "auto_mode_paused", "lightburn_invert", "tap_test", "bridge_enabled", "verify_pin", "closeup_fresh_overview",
             "purifier_enabled", "purifier_enclosure_fan", "burn_closeup_after",
-            "mesh_restore_save", "block_harmful_gcode", "surface_mode_enabled", "flat_hop")
+            "mesh_restore_save", "block_harmful_gcode", "surface_mode_enabled", "flat_hop", "bed_plane_follow")
 
 def merged_gap(module_gap, map_focus_gap):
     """The one module gap that replaces the two settings that asked for the same distance: the
