@@ -211,6 +211,8 @@ class AirController(object):
     # The enclosure's exhaust fan blows into the purifier's hose (Chris, 2026-11-21): it pushes
     # while the purifier pulls, costs no filter, and its noise does not matter, so it runs flat
     # out whenever the purifier does. M1010 S4 P<0-100> (firmware M1010.cpp, a CAN command, no wait).
+    # That is one enclosure's ducting: where the enclosure fan blows into the room instead, it
+    # pushes the smoke out, and purifier_enclosure_fan (on by default) should be switched off.
     ENCLOSURE_PCT = {1: 100, 2: 100, 3: 100}
 
     def _gear_lines(self, gear):

@@ -43,6 +43,8 @@ DEFAULT_MODULES = "10W = , 0, 0\n2W IR ="
 DEFAULTS = dict(
     # The probe board's address. Empty: there is no probe board (it is a home-made part), so the
     # probe's buttons say so instead of failing, and the bed height is typed in (flat_bed_z).
+    # The default is NOT empty: an install without the board must clear the field, or the tab keeps
+    # asking a host that is not there (each question retried, seconds at a time).
     esp_url="http://laserprobe.local",
     http_timeout=2.0,
     safe_z=None,
@@ -117,13 +119,15 @@ DEFAULTS = dict(
     # The LightBurn bridge's surface mode (the head's Z follows the height map): new and not yet
     # tried on a machine, so it is refused until this is switched on.
     surface_mode_enabled=False,
-    focus_after_frame=False,
+    focus_after_frame=False,    # after each LightBurn Frame in flat mode, focus there with the red dot (the head moves unasked)
     auto_mode=True,             # set flat or rotary mode by itself, from whether the rotary is plugged in
     auto_home=False,            # home by itself after a connect and to clear a work origin (the head moves unasked)
     # Off was pressed on the Burn pane: no automatic mode and no automatic home until the user picks a
     # mode. Kept here, not in memory, so an OctoPrint restart does not set Flat mode again by itself.
     auto_mode_paused=False,
-    flat_focus_height=0.0,      # the automatic flat mode's material thickness (the last one used)    # after each LightBurn Frame in flat mode, focus there with the red dot     # mm short the head stops moving +X (split-line burns 2026-11-22)
+    # The automatic flat mode's material thickness: the last one typed on the Burn tab, kept across
+    # restarts, so the mode set by itself after a home focuses at yesterday's thickness until changed.
+    flat_focus_height=0.0,
     bridge_arm_minutes=30,
     bridge_seg_mm=5.0,
     # Flat mode: a beam-off travel of 30 mm or more goes up 80 mm, across and down, because at focus

@@ -105,6 +105,11 @@ BEAM_ON_DYNAMIC = "M4 S0 ; beam on at zero, dynamic: the firmware scales power w
 class Limits(object):
     """The machine's motion limits (mm, s). Defaults: the A350 with a laser (M503, 2026-12-07)."""
 
+    # Surface mode uses these as they stand (the plugin passes none of its own, and does not read
+    # them from the printer): a burn asked faster than v_xy (6000 mm/min), or needing more of Z
+    # than v_z and a_z give, is slowed with its power scaled by the same factor. On a machine
+    # whose M203 / M201 are lower the firmware slows a move itself, without scaling the power.
+
     def __init__(self, v_xy=100.0, a_xy=1000.0, v_z=40.0, a_z=100.0, steps=(160.0, 160.0, 400.0),
                  junction_deviation=0.02, lookahead=16, min_steps=6):
         self.v_xy, self.a_xy, self.v_z, self.a_z = float(v_xy), float(a_xy), float(v_z), float(a_z)

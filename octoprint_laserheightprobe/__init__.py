@@ -63,10 +63,16 @@ B_FRAME_FILE = "b_frame.json"
 MESH_Z_TOLERANCE = 0.1          # mm: the work offset check's Z slack while a height map is loaded (the A350 model matches to 0.002)
 _COUNT_B_RE = re.compile(r"Count .*\bB:\s*(-?\d+)")
 # The head height for turning the rotary by hand from the UI: above the chuck jaws and every object
-# measured so far (the XY-near-the-chuck rule, 2026-11-19).
+# measured so far (the XY-near-the-chuck rule, 2026-11-19). The Turn button raises the head to this
+# (or 10 mm above the highest measured crown, if that is higher) before B moves, and never lowers
+# it. A machine Z, fixed: not raised by what is fitted on the bed.
 ROTARY_TURN_Z = 160.0
 ROTARY_FILE = "rotary.json"
-FRAME_FROM_HOUSING_MM = 3.0               # housing check vs a 10W-frame measurement: the 10W frame within this
+# A rotary housing check that finds the housing within this (mm, in X) of a measurement made with
+# X homed by the 10W shows X is still in the 10W's frame: a home made with the probe on the head
+# puts X about 12 mm off (2026-11-22), so 3 mm tells the two apart. The "homed with the 10W" note
+# is then restored by itself (it is lost when OctoPrint restarts).
+FRAME_FROM_HOUSING_MM = 3.0
 ROTARY_PARTIAL_FILE = "rotary_partial.json"     # a run that stopped part way, kept to resume from
 PIN_FILE = "beam_offset_pin.json"     # the pin-on-the-dot record, kept across a restart
 MAP_FILE = "height_map.json"
@@ -111,6 +117,11 @@ CALIB_CLEAR_BOX = "The bed holds nothing but the board (or the crosses' paper)"
 # flat mode's lift on long moves (the setting flat_hop): its box beside Arm the laser, and the warning while it is off
 LIFT_BOX = "Lift the head on long moves"
 NO_LIFT = "No lift on long moves: keep the bed clear of anything taller than the work"
+# The red dot's reading heights below are MACHINE Z (plus what is fitted on the bed), not heights
+# above the work. What clears under the module with the head at Z is Z - the bed's focus Z +
+# module_gap, so "60 mm objects", "~35 mm" and _dot_read's "~89 mm at Z100" hold for the machine
+# they were measured on and change with a machine's bed focus Z and its module gap (a nozzle that
+# leaves 2 mm takes 8 mm off each). The plugin does not check an object's height against them.
 DOT_Z_HIGH = 170.0                      # the first red-dot reading: high enough for 60 mm objects
 DOT_STANDOFF = 100.0                    # the second: this far above the first reading's surface
 DOT_AGREE_MM = 0.5                      # the two readings must agree this well
@@ -131,10 +142,16 @@ DOT_MAP_MAX_POINTS = 120
 SURFACE_LIFT_MAX = 50.0                 # mm a surface-mode dry run may be raised by (#87)
 MAP_PREVIOUS_FILE = "height_map_previous.json"   # the map a red-dot map replaced
 OBSTACLES_FILE = "obstacles.json"               # tall objects on the bed, LightBurn boxes + top height
+# An obstacle counts (flat burns refuse to pass the module over it) when its top is above the burn
+# surface + module_gap - this margin. With the 10 mm gap of a bare hood that is 8 mm above the
+# work; with a 2 mm gap it is 0, so anything standing above the burn surface counts and every
+# red-dot mapped object is added as an obstacle (_dot_map).
 OBSTACLE_CLEARANCE_MARGIN = 2.0                 # mm: an object this close to the module's underside counts
 BED_MAP_FILE = "height_map_bed.json"             # the last probed (whole-bed) map, kept for "Back to the bed map"
 # the light's ray before any calibration (measured 2026-11-21): where it is level with the head,
-# and its direction, head-relative in the bed frame
+# and its direction, head-relative in the bed frame. One module's (31.4 degrees off vertical;
+# another 10W measured 28.7): it only aims the calibration's first photos, and the red-dot
+# calibration replaces it, refusing a module further off than DOT_CALIB_SPREAD allows.
 DOT_RAY = ((19.4, -0.4, 0.0), (-0.5209, 0.0141, -0.8535))
 AIR_TEST_MAX_S = 10.0                  # the Test button: a few seconds of fan, no more (the filter)
 # 3D printing: the bed mesh (bedmesh.py)
@@ -805,6 +822,8 @@ class LaserHeightProbePlugin(
         if self._air is not None:
             self._air.on_sent(cmd)
         if cmd and cmd.lstrip().upper().startswith("G28"):
+            # counted when the line is sent, not when the home has finished, and for any G28 (a
+            # "G28 Z" alone too): the routines that need a home and the automatic mode go by this
             self._homed = True                    # any home (ours, a job's, LightBurn's)
             self._homed_at = time.time()
             self._auto_offset = None              # the work offset the automatic mode met: the mode check looks again
@@ -1348,7 +1367,7 @@ class LaserHeightProbePlugin(
         return dict(out, frame=frame)
 
     UI_OPTIONS = ("focus_after_frame", "auto_mode")
-    AUTO_MODE_RETRY_S = 60.0
+    AUTO_MODE_RETRY_S = 60.0         # a refused automatic mode is tried again this often (the Ready list says why meanwhile)
 
     @property
     def _auto_paused(self):
@@ -2260,6 +2279,12 @@ class LaserHeightProbePlugin(
                 who, ", and the laser disarmed: arm it again when LightBurn is back" if disarmed else ""))
 
     def _bridge_disarm(self, why):
+        # More than the arm: the MODE is withdrawn (set_context(None): pointer off, anything moving
+        # stopped, M5), so LightBurn can move nothing until a mode is set again. With the automatic
+        # mode on that happens by itself, never armed. Called when the plugin is about to move the
+        # head itself, away from the mode's last point (a close-up, calibration photos, a marker
+        # search, a probe job), and when what the mode was built on has gone (the printer
+        # disconnected, Off, a change of what is on the bed or of the machine's travel).
         if self._grbl is not None and self._grbl.context is not None:
             self._grbl.set_context(None)
             self._log_line("LightBurn bridge disarmed: %s." % why)
@@ -2381,6 +2406,7 @@ class LaserHeightProbePlugin(
                     raise ValueError("no Probe here result: probe the top of the work first")
                 p = points[-1]
                 age = time.time() - p["time"] if p.get("time") else None
+                # fixed: a touch older than an hour is not taken to be this job's work
                 if age is None or age > 3600:
                     raise ValueError("the last Probe here is %s: probe the top of the work again"
                                      % ("too old" if age else "from before the bridge"))
@@ -2666,6 +2692,8 @@ class LaserHeightProbePlugin(
     def _z_top(z_max):
         """The highest head Z an API request may ask for: the printer's Z soft limit, or the top of
         the settings' Z range when the printer does not report one."""
+        # Z_BOX is 400, above any Snapmaker 2.0's travel (an A350's is 334): with no M211 answer this
+        # check passes heights the machine cannot reach, and only its soft endstops hold them
         return z_max if z_max is not None else Z_BOX
 
     def _focus_range(self, config, module, z_max):
@@ -5673,6 +5701,9 @@ class LaserHeightProbePlugin(
 
     def _note_homed_head(self, wait=40.0):
         """After a home: was the 10W seated (safety state 0) or another head, typically the probe?"""
+        # 40 s from when the G28 was sent (fixed, not tied to the home's end): the detection's
+        # questions would queue behind the home. Until it has run the note is empty, and the
+        # rotary measurement refuses as if X had not been homed with the 10W.
         time.sleep(wait)
         try:
             d = self._detect() if not self._running() else (self._detected or {})

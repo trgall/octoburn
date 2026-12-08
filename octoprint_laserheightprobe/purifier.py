@@ -41,9 +41,14 @@ import re
 
 S_MAX = 255.0
 
-# Optical watts by M1006 name: what decides how much smoke a second of burning makes.
+# Optical watts by M1006 name: what decides how much smoke a second of burning makes. A laser
+# whose name is not listed counts as 0 W, so its burns add no dose towards start_j.
 WATTS = {"10W LASER": 10.0, "20W LASER": 20.0, "40W LASER": 40.0, "2W RED LASER": 2.0}
 
+# Of these only start_j, runon_min_s, runon_max_s, the two margins and alarm_pm25 are settings
+# (settings.purifier_config); the rest are fixed here. They come from one enclosure, one sensor (a
+# PMS5003ST) and a 10 W module (the notes above): the gear thresholds are watts of recent laser
+# power and are not scaled to the module fitted, and "bearable" is one person's judgement.
 DEFAULTS = dict(
     start_j=300.0,          # 10 W at full power for 30 s, or about 100 s at 30 %
     session_gap_s=30.0,     # burns closer than this are one job

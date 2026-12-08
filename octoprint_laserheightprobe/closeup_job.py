@@ -25,9 +25,15 @@ import time
 from . import gcode
 from .probe import raise_to_safe
 
+# mm: the head must read back (M114, two decimals) this close to where a tile was sent, before and
+# after its photo, or the close-up fails. The touchscreen moves the head itself when the photo
+# request names another position, and a tile taken from the wrong place would be blended in wrongly.
 POSITION_TOLERANCE = 0.05
-DESCEND_FEED = 600
-TILE_FEED = 3000
+DESCEND_FEED = 600      # mm/min for every move down towards the work (travel moves up use the Z feed setting)
+TILE_FEED = 3000        # mm/min between tiles, at the close-up height and inside the checked sweep
+# A photo request that fails (the touchscreen pulls each picture from the module over Bluetooth,
+# slowly) is made again after this long, 3 times in all (retries); then the close-up fails and the
+# head goes back up.
 RETRY_WAIT_S = 2.0
 
 

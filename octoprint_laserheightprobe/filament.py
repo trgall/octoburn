@@ -61,6 +61,9 @@ Z_MARGIN = 1.0                          # mm the lift stays below the Z soft lim
 POSITION_TOLERANCE = 0.05               # mm: M114 prints two decimals
 UNLOAD_TIP_MM = 5.0                     # pushed out first, to soften the tip before pulling
 PAUSE_WAIT_S = 180.0                    # for OctoPrint to report "paused" (the buffered moves finish first)
+# How long a filament move (retract, lift and park, unload, load, purge) and a heat-up may take
+# before they are reported as failed. Fixed, and not worked out from the lengths and feeds in the
+# settings: the slowest move those allow (300 mm at 30 mm/min) takes longer than MOVE_TIMEOUT_S.
 MOVE_TIMEOUT_S = 180.0
 HEAT_TIMEOUT_S = 900.0
 POLL_TIMEOUT_S = 15.0                   # an M119 with no answer is given up after this
