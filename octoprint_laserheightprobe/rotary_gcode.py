@@ -62,19 +62,37 @@ GUARD = "M112 ; RAW LIGHTBURN ROTARY FILE"
 # to go to -X on the top surface for a right-handed (unmirrored) result: B = -A.
 Y_SIGN = 1
 B_SIGN = -1
+# Rotary only. Tiny reversing burn moves (the inner specks of an offset fill) made the firmware stop
+# answering in the middle of a burn (2026-11-23), so they are left out and the next move is drawn
+# from the last point sent. Without the STRAIGHT_ON exception every light tone of a dithered photo
+# was lost: a raster dot is as short, but carries straight on from the move before it.
 MIN_BURN_SEG = 0.1               # mm of surface: burn moves shorter than this are skipped (merged)...
 STRAIGHT_ON = 0.995              # ...unless they carry straight on from the G1 before (cos of the turn):
                                  # a raster dot, not an offset fill's turning speck
 MAX_B_FEED = 2400.0              # deg/min (Luban's MAX_B_SPEED; the firmware's cap is 45 deg/s)
+# mm/min for every beam-off G0 the translator writes: LightBurn's own travels (its G0 carries no
+# F, and its rapid speed setting is not used), the first approach and the Z hop's crossing. The Z
+# moves it adds are literals in the emitters: up at F1200, down at F600 (slower towards the work).
 TRAVEL_FEED = 3000.0
 # Where the head goes before it crosses when nobody knows where it is (a file run): above the
-# rotary chuck with room to spare (the flask top is about Z143 in the probe's frame).
+# rotary chuck with room to spare (the flask top is about Z143 in the probe's frame). The bridge
+# reads the head's Z (M114) after a connect, a mode change, a stop and any move of the plugin's
+# own, and then the first move only rises to focus height if it is below it; this height is used
+# when that read failed (flat jobs use the same height).
 SAFE_HIGH = 200.0
+# The flat Z hop. LightBurn sends no Z, yet between shapes 30 mm or more apart (and for its finish
+# move to the park position) the head goes up 80 mm, across and down again, because at focus
+# height the module's underside is only its gap above the work (settings module_gap: 10 mm for the
+# bare 10W hood, less with an air-assist nozzle) and drags across anything taller that lies beside
+# it. 2026-11-22: LightBurn's finish move to X0 Y300 crossed a 50 mm tape roll. Shorter travels
+# stay at focus height, or every short travel inside a fill would cost a hop; the obstacle list
+# (guard()) is what covers those. The hop stops at the machine's Z limit (z_top), so near the top
+# of the travel it clears less than 80 mm. Each hop adds about 12 s (80 mm up at F1200, down at F600).
 FLAT_HOP_MIN = 30.0      # mm: a flat travel this long or longer goes up first (Z hop)
 FLAT_HOP = 80.0          # mm above focus for it: clears a tape roll or a lid beside the work
-Z_MAX = 330.0
+Z_MAX = 330.0            # the Z ceiling (the hop's) when the machine's own Z limit (M211) is not known (an A350's is 334)
 MODULE_REACH = (74.0, 37.0, 40.0, 37.0)   # the 10W's outline round the beam: -X, -Y, +X, +Y (its CAD)
-OBSTACLE_MARGIN = 5.0
+OBSTACLE_MARGIN = 5.0    # mm added round MODULE_REACH for the obstacle check (fixed)
 _WORD = re.compile(r"([A-Za-z])\s*(-?\d*\.?\d+)")
 _PAREN = re.compile(r"\([^)]*\)")                  # "( )" comments
 # LightBurn names each layer's surface speed in a comment: "; Cut @ 1200 mm/min, 20% power"
@@ -328,6 +346,8 @@ class RotaryEmitter(object):
         self.y_origin, self.y_sign, self.b_sign = y_origin, y_sign, b_sign
         self.d = float(diameter or 2 * surface.r)
         self.deg_per_mm = 360.0 / (math.pi * self.d)
+        # rotary travel height: 10 mm above the highest focus anywhere on the body at any angle, so
+        # the first approach and the end of a job clear a bent or eccentric object (fixed)
         self.travel_z = travel_z if travel_z is not None else surface.highest_focus() + 10.0
         self.margin, self.max_b_feed, self.travel_feed = margin, max_b_feed, travel_feed
         self.prev = None                          # machine dict(y, b, z) of the last move sent
@@ -381,6 +401,8 @@ class RotaryEmitter(object):
         if mv["fire"] and check:
             self.check_burn(y)
         if not mv["fire"]:
+            # a beam-off move past the measured body (LightBurn's finish move to X0) is held at the
+            # body's end, not refused: nothing beyond it was measured, and the head is at focus height
             y = min(max(y, self.s.y_lo - self.margin), self.s.y_hi + self.margin)
         mx, mz = self.s.axis_x(y, b), self.s.focus(y, b)
         out = []

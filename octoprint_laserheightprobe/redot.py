@@ -29,6 +29,9 @@ from __future__ import absolute_import, division
 
 from .closeup_libs import CloseupError, cv as _cv, np as _np
 
+# Where and how the dot is looked for. Fixed, from one 10W unit in room light on paper and wood
+# (2026-11-21, the notes above): a module whose light is aimed so the dot falls outside these
+# photo rows, or a dim, glossy or glaring surface, reads "no red dot" and the reading is refused.
 BAND_Y = (560, 720)          # the rows the dot can occupy (it sits at 640-650)
 LINE_TOL_PX = 8.0            # how far off its known row line a dot may be
 MIN_RISE = 20.0              # grey levels the light must add at the dot

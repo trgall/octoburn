@@ -43,8 +43,15 @@ def _pose(target, dx, dy, z, model, **extra):
     return pose
 
 
-BED_W, BED_H = 320.0, 350.0
+BED_W, BED_H = 320.0, 350.0   # mm: LightBurn's work area on an A350 (fixed: not read from the machine's travel)
 MIN_BOX = 2.0
+# Every camera routine (close-up, calibration photos, marker search, bed-camera photo, the settle
+# move, a low red-dot reading) goes up to at least this machine Z before it moves sideways outside
+# the area it has checked, and ends here: the head is not brought back down to where it was. 200
+# was chosen to clear the rotary's chuck and an object in it (about Z145), though these routines
+# now refuse with the rotary fitted; it also clears anything a close-up allows on the bare bed.
+# The settings keep headcam_z and bedcam_park_z at or above it. Fixed, and not raised by what is
+# fitted on the bed: a platform too tall for it is refused (_closeup_setup).
 TRAVEL_FLOOR = 200.0          # head Z for any XY move outside the module sweep (rotary clearance)
 XY_FEED_MM_S = 3000 / 60.0
 Z_FEED_MM_S = 1500 / 60.0
@@ -53,7 +60,9 @@ COMPOSE_S = 20.0              # the test machine, 2026-11-21: 15-30 s for 1-3 ti
 
 
 # The head's shadow on a close-up photo (room light, 2026-11-21, Z50): its left edge was at photo
-# column 660 with the head at X144.4 and 846 at X242.6, moving with the head.
+# column 660 with the head at X144.4 and 846 at X242.6, moving with the head. One machine in one
+# room: every close-up is planned with it (narrower tiles, so more of them than the box suggests).
+# The Head shadow band setting moves the least share of a photo it takes; nothing switches it off.
 SHADOW_COL = (660.0, 144.4, (846.0 - 660.0) / (242.6 - 144.4))
 SHADOW_SPARE = 0.05
 # The 10W module's outline round its beam, in mm (-X, -Y, +X, +Y), from Snapmaker's

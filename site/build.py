@@ -19,6 +19,7 @@ PAGES = (
     ("docs/CALIBRATION.md", "calibration.html", "Calibration"),
     ("docs/PRINTING.md", "printing.html", "3D printing"),
     ("docs/TROUBLESHOOTING.md", "troubleshooting.html", "Troubleshooting"),
+    ("docs/WHY_IT_DOES_THAT.md", "why.html", "Why it does that"),
     ("docs/GLOSSARY.md", "glossary.html", "Glossary"),
     ("docs/SURFACE_FOLLOWING.md", "surface-following.html", "Surface following"),
     ("docs/firmware/README.md", "firmware.html", "Firmware"),

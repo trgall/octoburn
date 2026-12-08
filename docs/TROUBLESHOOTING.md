@@ -9,6 +9,7 @@ refused something. To report a problem, quote it and the "OctoBurn fork build ..
 
 Other pages: [install](INSTALL.md), [first-time setup](FIRST_SETUP.md), [calibration](CALIBRATION.md),
 [3D printing](PRINTING.md), [glossary](GLOSSARY.md), [user guide](USER_GUIDE.md).
+When OctoBurn did something by itself and you want the reason: [why does it do that?](WHY_IT_DOES_THAT.md)
 
 Contents:
 

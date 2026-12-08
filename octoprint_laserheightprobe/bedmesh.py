@@ -51,6 +51,9 @@ EQUAL_MM = 0.0005                          # nodes this close are the same numbe
 SAME_MM = 0.002                            # two meshes this close everywhere are the same mesh
 READBACK_MM = 0.0015                       # a node written with 3 decimals reads back this close
 NODE_MIN, NODE_MAX = 0.0, 60.0             # mm: a nozzle touch height outside this is not a bed
+# The highest node less the lowest, over the whole mesh (not neighbours): above this the mesh is
+# "suspect" and, with the guard on Hold, the print is cancelled. A bed that really spans more
+# needs "Print anyway" every time (fixed).
 RANGE_MAX = 3.0                            # mm: more than this between two nodes is not a levelled bed
 RESTORE_MARGIN = 0.01                      # mm a stored node may lie outside the range noted when it was saved
 TILT_NOTHING = 0.05                        # mm across the bed below which a tilt is not worth naming

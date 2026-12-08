@@ -35,6 +35,7 @@ Pages of their own:
 - [3D printing](PRINTING.md): the bed mesh and filament run-out, with what has and has not been
   tried on a machine.
 - [Troubleshooting](TROUBLESHOOTING.md): messages, their causes and what to do.
+- [Why does it do that?](WHY_IT_DOES_THAT.md): what OctoBurn does by itself (hops, close-ups, disarms, cancelled prints), why, and what can be changed.
 - [Glossary](GLOSSARY.md): every word the tab and these pages use.
 
 ## 1. The idea
