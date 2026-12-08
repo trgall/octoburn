@@ -12,7 +12,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cam
 
 Z_STOP = 60.0
-X_MIN, X_MAX, Y_MIN, Y_MAX = 0.0, 320.0, 10.0, 340.0
+# Y_MAX: a machine with the touchscreen's Quick Swap Kit setting on ends at Y332 (Y347 with it off),
+# so 330 is inside both. Read M211 for the real limits.
+X_MIN, X_MAX, Y_MIN, Y_MAX = 0.0, 320.0, 10.0, 330.0
 OFFSET_TOLERANCE = 0.02       # mm: more work - machine than this is a work origin
 
 
