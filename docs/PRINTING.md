@@ -40,8 +40,11 @@ power cycle does not bring it back: the placeholder is what was saved.
 
 Back on the print head, the touchscreen asks for a new levelling. A print started from OctoPrint
 is not asked anything. Its own `G28` switches levelling on with the flat placeholder. On an A350
-with the quick-swap kit, whose bed is at about 23 mm, the nozzle would then print about 27 mm
-above the bed. That figure is worked out from the numbers. It has not been tried.
+with the quick-swap kit the bed is at about 23 mm when the touchscreen's "Quick Swap Kit" setting
+is off, and at about 8 mm when it is on
+([why](TROUBLESHOOTING.md#the-quick-swap-kit-setting-moves-the-machines-coordinates)). The nozzle
+would then print about 27 mm or 42 mm above the bed. Those figures are worked out from the
+numbers. They have not been tried.
 
 ![A stored 5 x 5 mesh drawn as a map with the tilt removed, and its summary in words](img/ui_printing_mesh.png)
 
@@ -61,6 +64,12 @@ is written.
   stored mesh back.
 - A **mesh that cannot be right**: a height outside 0 to 60 mm, or neighbours more than 3 mm
   apart. Level the bed again.
+
+The card may add "The kit looks fitted but the touchscreen setting is off: ...". It says so when
+you have not yet answered **Quick-swap kit fitted** in the settings, the touchscreen's "Quick
+Swap Kit" setting is off, and the levelled mesh reads far above the 9 mm of a machine without the
+kit (about 23 mm). Put that right before you calibrate anything:
+[the quick-swap kit setting](TROUBLESHOOTING.md#the-quick-swap-kit-setting-moves-the-machines-coordinates).
 
 ### The map
 
@@ -129,6 +138,10 @@ difference 0.000 mm, levelling ON." and whether it was saved to the printer's fl
   card says "Put back needs the 3D print head".
 - If the printer held a levelled mesh that is stored nowhere, OctoBurn keeps a copy of it first,
   named "replaced" with the date and time.
+- A stored mesh belongs to the machine travel it was levelled in. If the touchscreen's "Quick
+  Swap Kit" setting was changed since, every machine Z has moved by 15 mm: the mesh is not put
+  back and not picked for a print's bed temperature. Level again and store the new mesh. See
+  [the quick-swap kit setting](TROUBLESHOOTING.md#the-quick-swap-kit-setting-moves-the-machines-coordinates).
 
 **Compare** shows one mesh minus another: a stored one against the one chosen under **Compare
 with**, which can be the printer's (press **Read the mesh** first). It says how much of the
@@ -179,17 +192,17 @@ In OctoPrint's **Settings**, **OctoBurn**, under **3D printing: the bed mesh**:
 ### G-code that is stopped, and why
 
 Start G-code written for other printers often contains bed-levelling commands. On the Snapmaker
-2.0 some of them do damage, because its mesh holds absolute heights (about 23 mm), not small
-corrections. With the print head fitted, or while OctoBurn does not yet know which head is fitted,
+2.0 some of them do damage, because its mesh holds absolute heights (about 23 mm on a kit bed
+with the touchscreen's kit setting off, about 8 mm with it on), not small corrections. With the print head fitted, or while OctoBurn does not yet know which head is fitted,
 these lines are not sent, whether they come from a job or from the terminal. A notice says which
 line was stopped and why.
 
 | Line | What it would do |
 |---|---|
-| `M420 Z` with a number above 0 | Set a fade height. The first layers move: by an estimated 0.46 mm at a 0.2 mm layer with a 10 mm fade |
+| `M420 Z` with a number above 0 | Set a fade height. The first layers move: at a 0.2 mm layer with a 10 mm fade by an estimated 0.46 mm for a bed at 23 mm, 0.16 mm for one at 8 mm |
 | `M420 C` | Subtract the middle of the mesh, which is about the bed's whole height, from every point |
 | `G29` without `W` | Ordinary bed probing. On this firmware it throws the Snapmaker's levelled mesh away |
-| `G1029 W` | Move the nozzle to Z 13, which is below the surface of a bed on the quick-swap kit |
+| `G1029 W` | Move the nozzle to absolute Z 13, which can be below the bed's surface (a bed on the quick-swap kit reads about 23 with the kit setting off) |
 | `G27` | Park at a position outside the machine's travel |
 
 From an `M420` line only the `Z` or `C` word is cut out: the rest, such as `M420 S1`, is sent.

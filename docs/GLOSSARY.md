@@ -36,6 +36,13 @@ LightBurn's 0, 0 is in machine coordinates. They differ from machine to machine.
 refuses a LightBurn move that would go outside them, because the printer would otherwise shorten
 the move without saying so.
 
+**Machine travel, Quick Swap Kit setting.** The machine's travel is where its Y and Z end (the
+soft limits' Y max and Z max). The printer homes to those ends, so they fix what every machine Y
+and Z means. The touchscreen's "Quick Swap Kit" setting takes 15 mm off both, so every bed
+height, calibration and mesh stored before the change is 15 mm off. OctoBurn remembers the travel
+the heights were set in and refuses to use them when it changes: see
+[troubleshooting](TROUBLESHOOTING.md#the-quick-swap-kit-setting-moves-the-machines-coordinates).
+
 **Backlash (X backlash).** Slack in an axis: the head stops a little short when it arrives from one
 side. The setting adds that distance back for flat jobs. The default is 0 (no correction). Measure
 your machine before setting it.
@@ -103,8 +110,9 @@ under it, then go up by a known distance.
 
 **Mesh, bed mesh.** A small grid of heights that the printer keeps for the bed. With "levelling" on,
 the printer adjusts every move to the height under the head, so the head follows the surface. On
-the Snapmaker each value is the machine Z at which the nozzle touches the bed there (about 23 mm
-on an A350 with the quick-swap kit), and the printer keeps only one mesh.
+the Snapmaker each value is the machine Z at which the nozzle touches the bed there (on an A350
+with the quick-swap kit about 23 mm when the touchscreen's kit setting is off and about 8 mm when
+it is on; about 9 mm without the kit), and the printer keeps only one mesh.
 
 **Print mesh.** The bed mesh made by levelling the bed for 3D printing.
 

@@ -15,6 +15,12 @@ device that connects. All of that is in [INSTALL.md](INSTALL.md). Words you do n
 [troubleshooting](TROUBLESHOOTING.md). The foot of the OctoBurn tab shows which build you have
 ("OctoBurn fork build ...").
 
+**Before any calibration, set the touchscreen's "Quick Swap Kit" setting to match what is
+fitted**, and answer **Quick-swap kit fitted** in OctoBurn's settings the same way. The setting
+moves every machine Y and Z by 15 mm, so changing it later means setting the heights of this
+page again: see
+[the quick-swap kit setting](TROUBLESHOOTING.md#the-quick-swap-kit-setting-moves-the-machines-coordinates).
+
 > **Safety, every time.** The Snapmaker lasers are Class 4: the beam and its reflections can blind
 > and start fires.
 > - Stay with the machine. OctoBurn's checks catch mistakes while you are there. They do not make
@@ -164,7 +170,9 @@ First guess of the focus height = touch height + gap.
    than it really can: close-ups, the marker search and the obstacle guard all keep clear by it.
 
 **You should see** on the Burn pane, under the focus choices, a line like
-"Focus Z 37.70 = bed Z37.70 + 10W offset 0.00". The offset is the fitted module's: each module
+"Focus Z 37.70 = bed Z37.70 + 10W offset 0.00". The numbers are an example: yours depend on the
+machine, and on the touchscreen's "Quick Swap Kit" setting, which moves every machine Z by
+15 mm. The offset is the fitted module's: each module
 keeps its own (Calibrate pane, **Focus offset**, with that module fitted), and with no offset for
 the fitted module the Burn pane says so instead of borrowing another module's.
 
