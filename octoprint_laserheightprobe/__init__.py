@@ -108,6 +108,9 @@ DOT_MODEL_FILE = "dot_model.json"       # the red autofocus dot's calibration (r
 SESSION_NAME = re.compile(r"[0-9][0-9_-]{0,31}")
 # The tick box on the Calibrate tab's camera card that the calibration photos and the red dot need.
 CALIB_CLEAR_BOX = "The bed holds nothing but the board (or the crosses' paper)"
+# flat mode's lift on long moves (the setting flat_hop): its box beside Arm the laser, and the warning while it is off
+LIFT_BOX = "Lift the head on long moves"
+NO_LIFT = "No lift on long moves: keep the bed clear of anything taller than the work"
 DOT_Z_HIGH = 170.0                      # the first red-dot reading: high enough for 60 mm objects
 DOT_STANDOFF = 100.0                    # the second: this far above the first reading's surface
 DOT_AGREE_MM = 0.5                      # the two readings must agree this well
@@ -427,6 +430,7 @@ class LaserHeightProbePlugin(
         "focus_frame": "PROBE",
         "set_option": "PROBE",
         "set_platform": "PROBE",
+        "flat_hop": "PROBE",
         "frame_accept": "PROBE",
         "obstacle_add": "PROBE",
         "dot_rotary_check": "PROBE",
@@ -557,7 +561,10 @@ class LaserHeightProbePlugin(
         # the Setup page's ticks are set by its own tick boxes only: a settings dialog opened before a tick
         # would otherwise save its older copy over it
         # likewise the recorded machine travel: set by the first reading and by frame_accept only
-        data = dict((k, v) for k, v in (data or {}).items() if k not in ("setup_ticks", "frame_y_max", "frame_z_max"))
+        # and flat mode's lift on long moves: set by its box on the Burn pane only (flat_hop), which asks
+        # before it is switched off, refuses during a job and tells the mode that is set
+        data = dict((k, v) for k, v in (data or {}).items()
+                    if k not in ("setup_ticks", "frame_y_max", "frame_z_max", "flat_hop"))
         merged = self._config()
         merged.update(dict((k, v) for k, v in data.items() if k in DEFAULTS))
         try:
@@ -1258,6 +1265,8 @@ class LaserHeightProbePlugin(
         elif mode == "flat":
             add("mode", "warn" if getattr(ctx, "dry_run", False) else "ok",
                 "Flat mode, %s." % ("a dry run (nothing burns)" if getattr(ctx, "dry_run", False) else "focus Z%.2f" % ctx.focus_z))
+            if not getattr(ctx, "hop", True):
+                add("lift", "warn", "%s. Marked obstacles are still lifted over." % NO_LIFT)
             hm = self._map or {}
             if self._mesh_loaded() and hm.get("source") == "red dot":
                 add("surface", "info", "An object map is loaded: the head follows the object's shape.", "map_bed")
@@ -1631,6 +1640,41 @@ class LaserHeightProbePlugin(
         self._store(dict(platform_height=height))
         self._platform_changed(before, height)
         return dict(ok=True, platform_height=height, flat_focus=self._flat_focus_status())
+
+    def _flat_hop_now(self):
+        """Does flat mode lift the head on long moves? What the flat mode that is set does; with no
+        flat mode set, what the setting says the next one will do."""
+        ctx = getattr(self._grbl, "context", None) if self._grbl is not None else None
+        if getattr(ctx, "mode", None) == "flat":
+            return bool(getattr(ctx, "hop", True))
+        return bool(self._settings.get_boolean(["flat_hop"]))
+
+    def _api_flat_hop(self, data):
+        """Flat mode's lift on long moves, from its box on the Burn pane. on: true (the default: a
+        beam-off travel of 30 mm or more goes up 80 mm, across and down) or false (the head stays
+        at focus height for every travel; it still lifts over a marked obstacle, and the first move
+        after a mode change or a stop still goes up first). Switching it off needs confirm: true.
+        Saved as the flat_hop setting and handed to the flat mode that is set, in place: the mode,
+        its focus and the arm stay as they are, and nothing moves. Refused while a job or a jog is
+        running or the bridge holds an alarm, so that no job is travelled two ways."""
+        on = checks.boolean((data or {}).get("on"), "the lift on long moves")
+        if not on and (data or {}).get("confirm") is not True:
+            raise ValueError("not switched off: without the lift the head stays at burning height for every move, a "
+                             "few millimetres above the work, and hits anything on the bed that is taller than the "
+                             "work, so it has to be confirmed: untick \"%s\" on the Burn tab and answer OK" % LIFT_BOX)
+        if self._running():
+            raise ValueError("a job is running: change the lift on long moves when it has finished")
+        if self._grbl is not None:
+            try:
+                self._grbl.set_hop(on)
+            except grbl_bridge.BridgeError as exception:
+                raise ValueError(exception.message)
+        before = bool(self._settings.get_boolean(["flat_hop"]))
+        self._store(dict(flat_hop=on))
+        if before != on:
+            self._log_line("Flat mode lifts the head on long moves again (80 mm up, across, down)." if on else
+                           "Flat mode: %s. Marked obstacles are still lifted over." % NO_LIFT)
+        return dict(ok=True, flat_hop=self._flat_hop_now(), describe=self._bridge_status().get("describe"))
 
     def _flat_bed_focus(self, config):
         """(focus Z, where it came from) for the bare bed, for flat mode's "height above the bed".
@@ -2354,7 +2398,8 @@ class LaserHeightProbePlugin(
             context = grbl_bridge.FlatContext(focus_z, ox, oy, bounds=bounds, seg_max=seg, z_max=z_max,
                                               backlash_x=config["bridge_backlash_x"], obstacles=guarded,
                                               laser_until=laser_until, describe=describe,
-                                              module=module["name"])
+                                              module=module["name"], hop=config["flat_hop"])
+            describe = context.describe                      # with its note when the lift on long moves is off
         elif mode == "surface":
             context = self._surface_context(config, module, laser_until, seg, data)
             describe = context.describe
@@ -5771,6 +5816,7 @@ class LaserHeightProbePlugin(
                 key="status", level="bad", text="The checklist could not be made: a stored file is damaged (see the "
                                                 "message at the top of the tab).", fix=None)]),
             focus_after_frame=bool(self._settings.get_boolean(["focus_after_frame"])),
+            flat_hop=self._flat_hop_now(),                   # false: no lift on long moves (the page warns while it is)
             auto_mode=dict(enabled=bool(self._settings.get_boolean(["auto_mode"])),
                            paused=bool(getattr(self, "_auto_paused", False)), why=getattr(self, "_auto_why", None),
                            flat_height=float(self._settings.get(["flat_focus_height"]) or 0.0)),

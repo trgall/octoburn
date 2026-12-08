@@ -480,13 +480,19 @@ class FlatEmitter(object):
     "G0 X2 Y0 / G92 X0 Y0" is offset_x 2, without leaving a G92 behind). Every move must stay
     inside the bounds (LightBurn coordinates): the soft endstops would clamp it silently and
     distort the burn.
+
+    hop: a beam-off travel of FLAT_HOP_MIN or more goes up FLAT_HOP, across and down (the default).
+    False: it stays at focus height like a short one, a single G0, unless the module would sweep
+    over a guarded obstacle on the way: over those it still lifts. The first move after a connect,
+    a mode change or a stop goes up before it goes across either way.
     """
 
     def __init__(self, focus_z, offset_x=0.0, offset_y=0.0, bounds=(0.0, 0.0, 320.0, 350.0),
-                 travel_feed=TRAVEL_FEED, seg_max=None, backlash_x=0.0, obstacles=None, z_max=None):
+                 travel_feed=TRAVEL_FEED, seg_max=None, backlash_x=0.0, obstacles=None, z_max=None, hop=True):
         if focus_z is None:
             raise TranslateError("no focus height: probe the work first")
         self.z = float(focus_z)
+        self.hop = bool(hop)
         # the ceiling of a travel's Z hop: the machine's own Z limit (M211) when the caller has it
         self.z_top = Z_MAX if z_max is None else float(z_max)
         self.ox, self.oy = float(offset_x), float(offset_y)
@@ -540,20 +546,28 @@ class FlatEmitter(object):
             raise TranslateError("a move to X%.2f Y%.2f is outside the work area X%g..%g Y%g..%g"
                                  % (mv["u"], mv["v"], x0, x1, y0, y1))
 
-    def guard(self, u0, v0, u1, v1):
-        """Refuse a move at focus height whose module outline sweeps over an obstacle."""
+    def _over(self, u0, v0, u1, v1):
+        """The first obstacle the module's outline sweeps over on the way u0, v0 -> u1, v1, or None."""
         if not self.obstacles:
-            return
+            return None
         rx0, ry0, rx1, ry1 = MODULE_REACH
         m = OBSTACLE_MARGIN
         sweep = (min(u0, u1) - rx0 - m, min(v0, v1) - ry0 - m, max(u0, u1) + rx1 + m, max(v0, v1) + ry1 + m)
         for ob in self.obstacles:
             x0, y0, x1, y1 = ob["box"]
             if sweep[0] < x1 and x0 < sweep[2] and sweep[1] < y1 and y0 < sweep[3]:
-                raise TranslateError("the laser module would come down over %s (LightBurn X%.0f..%.0f Y%.0f..%.0f, "
-                                     "%.0f mm tall) for the move to X%.1f Y%.1f: move the design, or take the "
-                                     "object away and clear it from the obstacle list"
-                                     % (ob.get("name") or "an obstacle", x0, x1, y0, y1, ob.get("top", 0.0), u1, v1))
+                return ob
+        return None
+
+    def guard(self, u0, v0, u1, v1):
+        """Refuse a move at focus height whose module outline sweeps over an obstacle."""
+        ob = self._over(u0, v0, u1, v1)
+        if ob is not None:
+            x0, y0, x1, y1 = ob["box"]
+            raise TranslateError("the laser module would come down over %s (LightBurn X%.0f..%.0f Y%.0f..%.0f, "
+                                 "%.0f mm tall) for the move to X%.1f Y%.1f: move the design, or take the "
+                                 "object away and clear it from the obstacle list"
+                                 % (ob.get("name") or "an obstacle", x0, x1, y0, y1, ob.get("top", 0.0), u1, v1))
 
     def _comp(self, x):
         return x + (self.bx if self.xdir == 1 else 0.0)
@@ -566,8 +580,11 @@ class FlatEmitter(object):
         pu, pv = self.prev_uv if self.prev_uv is not None else (u, v)
         long_travel = (self.prev_uv is not None and mv["g"] == 0 and not mv["fire"]
                        and math.hypot(u - pu, v - pv) >= FLAT_HOP_MIN)
-        # every move ends at focus height: a long travel only there, the rest all the way
-        if long_travel:
+        # with the lift switched off a long travel stays at focus height like a short one, unless the
+        # module would sweep over a guarded obstacle on the way: over those it still goes up
+        lift = long_travel and (self.hop or self._over(pu, pv, u, v) is not None)
+        # every move ends at focus height: a lifted travel only there, the rest all the way
+        if lift:
             self.guard(u, v, u, v)
         else:
             self.guard(pu, pv, u, v)
@@ -603,7 +620,7 @@ class FlatEmitter(object):
             out.append("M3 S0 ; beam on at zero: power is inline on each G1 (M3 waits for the planner)")
             self.armed = True
         px, py = self.prev
-        if (mv["g"] == 0 and not mv["fire"] and math.hypot(x - px, y - py) >= FLAT_HOP_MIN):
+        if mv["g"] == 0 and not mv["fire"] and (math.hypot(x - px, y - py) >= FLAT_HOP_MIN if self.hop else lift):
             # a long travel (between distant shapes, LightBurn's finish move to its park) goes up,
             # across and down: at focus height the module drags across anything taller beside
             # the work (2026-11-22: the finish move to X0 Y300 crossed a 50 mm tape roll)
