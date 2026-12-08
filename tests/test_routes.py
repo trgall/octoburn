@@ -63,6 +63,7 @@ def files(tmp_path):
 def view_routes(p, burn_id):
     return {"/closeup_preview.jpg": (p.closeup_preview,), "/closeup_board.png": (p.closeup_board,),
             "/closeup_board.pdf": (p.closeup_board_pdf,), "/closeup_crosses.svg": (p.closeup_crosses,),
+            "/focus_ladder.gcode": (p.focus_ladder_gcode,), "/focus_ladder.json": (p.focus_ladder_table,),
             "/closeup_calib/<session>/<int:n>.jpg": (p.closeup_calib_photo, "20261207-101010", 3),
             "/markers/<session>/seen.json": (p.markers_seen, "20261207-111111"),
             "/burns/<burn_id>.jpg": (p.burn_image, burn_id)}
@@ -81,7 +82,7 @@ def test_every_route_is_listed_with_the_permission_it_asks_for(module):
     rules = set(re.findall(r'BlueprintPlugin\.route\("([^"]+)"', source))
     rules |= set(re.findall(r'\(r"(/[\w.]+)", HeadcamStream', source))
     listed = module.LaserHeightProbePlugin.ROUTE_PERMISSIONS
-    assert rules == set(listed) and len(rules) == 11
+    assert rules == set(listed) and len(rules) == 13
     assert set(rule for rule, needed in listed.items() if needed is None) == OPEN
     assert set(needed for needed in listed.values() if needed) == {"VIEW"}
     # each route that checks a permission does so before anything else in its body
@@ -98,13 +99,17 @@ def test_the_routes_left_open_are_the_ones_security_md_names():
         text = handle.read()
     for name in ("headcam.jpg", "closeup.jpg", "headcam.mjpg", "closeup.mjpg"):
         assert name in text, name
-    for name in ("closeup_preview.jpg", "closeup_calib", "burns/", "closeup_board"):
+    for name in ("closeup_preview.jpg", "closeup_calib", "burns/", "closeup_board", "focus_ladder.gcode",
+                 "focus_ladder.json"):
         assert name in text, name                              # said to need the VIEW permission
 
 
 def test_every_route_that_is_not_lightburns_camera_refuses_without_the_view_permission(module, tmp_path, monkeypatch):
     p, rig = plugin(module, tmp_path, monkeypatch)
     files(tmp_path)
+    # what the focus ladder is made from: the bed, the module's focus offset and the travel as a detection read it
+    p._settings.values.update(laser_modules="10W = 5.75, 0, 0", flat_bed_z=31.95)
+    p._limits_seen = ((0.0, 0.0), (320.0, 350.0), 330.0)
     routes = view_routes(p, burn(p))
     assert set(routes) | OPEN == set(p.ROUTE_PERMISSIONS)
     for rule, call in routes.items():
