@@ -43,7 +43,13 @@ Contents:
   work (the **Module gap**: 10 mm for the bare 10W, less with an air-assist nozzle). It drags
   across anything taller that lies beside the work. On 22 November 2026 LightBurn's finish move
   crossed a 50 mm roll of tape.
-- **Change it:** fixed. The obstacle list (Camera pane) is what protects the short moves.
+- **Change it:** the numbers are fixed, but the lift can be switched off: untick **Lift the head
+  on long moves** under **Arm the laser** on the Burn pane, and answer the question. The head then
+  stays at burning height for every move, so anything on the bed taller than the work (clamps,
+  weights, a tape roll, the edge of a fixture) will be hit: keep the bed clear. The tab keeps a
+  warning up for as long as it is off. It cannot be changed while LightBurn runs a job. With it
+  off the head still goes up over an obstacle you marked (Camera pane), and before the first move
+  (the next entry). The obstacle list is also what protects the short moves.
 
 ### The head goes up before the first move
 

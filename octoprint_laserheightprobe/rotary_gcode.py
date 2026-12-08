@@ -88,6 +88,8 @@ SAFE_HIGH = 200.0
 # stay at focus height, or every short travel inside a fill would cost a hop; the obstacle list
 # (guard()) is what covers those. The hop stops at the machine's Z limit (z_top), so near the top
 # of the travel it clears less than 80 mm. Each hop adds about 12 s (80 mm up at F1200, down at F600).
+# The owner may switch the hop off (FlatEmitter's hop, the setting flat_hop, a box on the Burn pane
+# that asks first): then only a travel across a guarded obstacle still goes up.
 FLAT_HOP_MIN = 30.0      # mm: a flat travel this long or longer goes up first (Z hop)
 FLAT_HOP = 80.0          # mm above focus for it: clears a tape roll or a lid beside the work
 Z_MAX = 330.0            # the Z ceiling (the hop's) when the machine's own Z limit (M211) is not known (an A350's is 334)

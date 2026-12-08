@@ -359,3 +359,8 @@ def test_the_documents_say_what_the_lift_is_and_how_to_switch_it_off():
         assert said in guide, said
     trouble = _read(ROOT, "docs", "TROUBLESHOOTING.md")
     assert "The head goes up between shapes" in trouble and "Lift the head on long moves" in trouble
+    # the page of what OctoBurn does by itself no longer calls the lift fixed
+    why = _read(ROOT, "docs", "WHY_IT_DOES_THAT.md")
+    entry = why[why.index("### The head goes up between shapes"):why.index("### The head goes up before the first move")]
+    entry = re.sub(r"\s+", " ", entry)
+    assert "**Change it:** fixed" not in entry and "Lift the head on long moves" in entry and "keep the bed clear" in entry
