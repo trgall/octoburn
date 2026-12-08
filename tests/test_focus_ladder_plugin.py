@@ -316,7 +316,7 @@ def test_use_this_focus_withdraws_a_set_mode_so_the_next_one_uses_the_new_focus(
     assert p._grbl.context.focus_z == pytest.approx(37.7)
     p._api_focus_ladder_use(dict(USE))
     assert p._grbl.context is None
-    assert any("LightBurn bridge disarmed: the focus offset changed" in line for line in p._log)
+    assert any("LightBurn bridge disarmed and the mode withdrawn: the focus offset changed" in line for line in p._log)
     p._api_bridge_mode(dict(mode="flat", height=0))
     assert p._grbl.context.focus_z == pytest.approx(37.2)
     p._api_focus_ladder_back(dict(confirm=True))               # and going back withdraws it again

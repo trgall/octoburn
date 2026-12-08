@@ -136,7 +136,9 @@ Contents:
 - **What:** the head rises and moves to the overview spot before the routine starts.
 - **When:** a height map is loaded in the printer and the head stands outside the map's area.
 - **Why:** outside the map the printer and OctoBurn work the height out differently.
-- **Change it:** fixed. Nothing in the Activity log says it happened.
+- **Change it:** fixed. The Activity log says so before the move: "A height map is loaded in the
+  printer and the head ... is outside its area: moving the head up to Z... and over the bed ...
+  first."
 
 ### Other moves you may not expect
 
@@ -159,16 +161,17 @@ Contents:
   refused, it tries again every minute, and the Ready list says why.
 - **The focus it uses:** the bed, plus **What is on the bed**, plus the material thickness you
   last typed on the Burn pane. That thickness is kept across restarts, so yesterday's 10 mm comes
-  back. Check it before you burn.
+  back. The Activity log line names it ("the material thickness last used, 10 mm, is used again").
+  Check it before you burn.
 - **Change it:** **Set the mode by itself** (What OctoBurn does by itself), on as delivered.
   Pressing **Off** on the Burn pane also stops it, and that survives a restart, until you pick a
   mode again.
 
 ### The mode disappeared
 
-The Activity log says "LightBurn bridge disarmed: ..." with the cause. That line means more than
-the laser: the **mode** is withdrawn, and LightBurn can move nothing until a mode is set again.
-With **Set the mode by itself** on, it comes back by itself, not armed.
+The Activity log says "LightBurn bridge disarmed and the mode withdrawn: ..." with the cause. It
+is more than the laser: the **mode** is withdrawn, and LightBurn can move nothing until a mode is
+set again. With **Set the mode by itself** on, it comes back by itself, not armed.
 
 | Cause | Why |
 |---|---|
@@ -256,7 +259,9 @@ Arming is refused while the door is open and while the module reports that it is
 
 ### LightBurn's speed and power override sliders do nothing
 
-They are not supported, and nothing says so. The job keeps the speed and power it was sent with.
+They are not supported. The job keeps the speed and power it was sent with. The first time a
+slider is moved after LightBurn connects, its Console shows "Speed and power overrides are
+ignored: ..." once.
 
 ## The job stopped with an alarm
 
@@ -292,7 +297,7 @@ lists the messages.
 | LightBurn connects and is dropped at once | Only the addresses in **Allowed addresses** may connect. As delivered that is this computer only | The link has no password | **Allowed addresses** (LightBurn bridge) |
 | A second LightBurn is refused. The same one connecting again stops its old session | One connection at a time. A new one from the same address waits up to 20 seconds for the old one to end | The old one may be a computer that went to sleep | Fixed |
 | A Z jog is refused | Z comes from the focus height, never from LightBurn | A wrong Z drives the module into the work | Fixed |
-| "the OctoPrint plugin is ...: wait for it to finish" | LightBurn's moves are refused while OctoBurn moves the head itself, and for about 80 seconds after LightBurn's camera macro while the image is rebuilt | Two masters for one head. Rebuilding the image loads the computer, and a burn must not stall | Fixed |
+| "the OctoPrint plugin is ...: wait for it to finish" | LightBurn's moves are refused while OctoBurn moves the head itself, and for about 80 seconds after LightBurn's camera macro while the image is rebuilt (the Activity log says when that starts and when it is over) | Two masters for one head. Rebuilding the image loads the computer, and a burn must not stall | Fixed |
 | A mode is refused: "the printer has a work origin set" | Any work origin above 0.02 mm (0.1 mm in Z with a height map loaded) | Every stored position would be off by it. The touchscreen puts its own origin back after its Home | Fixed. **Home by itself** clears it |
 | "the last Probe here is too old" | A touch older than one hour is not used for the focus | It is probably another piece of work | Fixed |
 | A focus height is refused as too low | More than 1 mm under the bed's own focus | Nothing is burned below the bed | Fixed |
@@ -328,7 +333,7 @@ lists the messages.
 | No reading from below Z 90 | The lowest height the red dot's calibration covers | | Fixed |
 | A red-dot map replaces the stored height map | The old one is kept as the previous map. If a map was loaded in the printer, the new one is loaded in its place | The stored and the loaded map must be the same | Fixed |
 | Points of a red-dot map are missing | A point that fails is left out. A map is made if at least half of them worked | | Fixed. A warning in the map says how many |
-| An obstacle appears on the list after a red-dot map | An object taller than the **Module gap** less a margin is added by itself, with 10 mm added all round. The margin is 2 mm, or half the gap when that is less: taller than 8 mm with a gap of 10, taller than 1 mm with a gap of 2 | The module cannot pass over it at focus height | Fixed. **Clear obstacles** removes it |
+| An obstacle appears on the list after a red-dot map | An object taller than the **Module gap** less a margin is added by itself, with 10 mm added all round. The margin is 2 mm, or half the gap when that is less: taller than 8 mm with a gap of 10, taller than 1 mm with a gap of 2 | The module cannot pass over it at focus height | Fixed. **Clear obstacles** removes it, and the Activity log says so when it adds one |
 
 **These heights are machine heights, not heights above the work.** A red-dot map reads every point
 from Z 100 and crosses the bed at that height. How much clears under the module there depends on

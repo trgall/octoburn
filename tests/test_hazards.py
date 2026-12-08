@@ -486,3 +486,119 @@ def test_a_mesh_guard_that_cannot_even_start_cancels_the_print_in_hold_mode_once
     p, machine = broken_guard(module, tmp_path / "warn", monkeypatch, where="_bed_take_hold", mesh_guard="warn")
     start_print(p)
     assert p._printer.cancelled == 0 and bed_notes(p)[-1]["title"] == "Bed mesh warning"
+
+
+# -- say what happened: log lines and messages ---------------------------------------------------------
+
+def test_the_log_says_the_mode_is_withdrawn_wherever_the_bridge_is_disarmed(module, tmp_path):
+    p, rig = flat(module, tmp_path)
+    p._api_bridge_mode(dict(mode="flat", height=0))
+    assert p._grbl.context is not None
+    p._bridge_disarm("a close-up started")
+    assert p._grbl.context is None
+    assert p._log[-1].endswith("LightBurn bridge disarmed and the mode withdrawn: a close-up started.")
+    lines = len(p._log)
+    p._bridge_disarm("a close-up started")                                 # no mode: nothing withdrawn, nothing said
+    assert len(p._log) == lines
+
+
+def test_the_settle_move_before_a_close_up_with_a_map_loaded_is_logged(module, tmp_path):
+    p, rig = flat(module, tmp_path)
+    p._mesh_loaded = lambda: True
+    p._head_over_map = lambda: False
+    p._work_offset = lambda: (0.0, 0.0, 0.0)
+    config = p._checked_loose()
+    ctx = dict(current=(12.0, 340.0, 150.0))
+    rig.machine.sent[:] = []
+    assert p._closeup_settle(config, ctx) is True
+    up = max(config["headcam_z"], 200.0)
+    assert any(line.endswith("A height map is loaded in the printer and the head (X12.0 Y340.0) is outside its area: "
+                             "moving the head up to Z%.1f and over the bed to X%.1f Y%.1f first."
+                             % (up, config["headcam_x"], config["headcam_y"])) for line in p._log)
+    assert "G0 Z%.1f F1500" % up in rig.machine.sent                       # the move itself is as before
+    lines = len(p._log)
+    p._head_over_map = lambda: True                                        # over the map already: no move, no line
+    assert p._closeup_settle(config, ctx) is False and len(p._log) == lines
+
+
+def test_the_lock_out_after_lightburns_camera_macro_is_logged_at_its_start_and_its_end(module, tmp_path):
+    p, rig = flat(module, tmp_path)
+    during = []
+
+    def recompose(tiles, own_lock=False):
+        during.append((p._grbl.locked is not None, list(p._log)))
+    p._closeup_tiles = [dict()]
+    p._closeup_recompose = recompose
+    p._recompose_quietly()
+    locked, log_then = during[0]
+    assert locked and "LightBurn's moves are refused until that is done" in log_then[-1]
+    assert p._log[-1].endswith("The close-up image is rebuilt: LightBurn's moves are accepted again.")
+    assert p._grbl.locked is None
+
+    def broken(tiles, own_lock=False):
+        raise ValueError("no camera model")
+    p._closeup_recompose = broken
+    p._recompose_quietly()
+    assert p._log[-1].endswith("The close-up image was not rebuilt (no camera model): LightBurn's moves are accepted again.")
+    assert p._grbl.locked is None
+
+
+def test_a_red_dot_map_that_adds_an_obstacle_by_itself_says_so_and_names_clear_obstacles(module, tmp_path):
+    from test_closeup_plugin import _dot_map_plugin
+    p = _dot_map_plugin(module, tmp_path)
+    said = []
+    p._log_line = said.append
+    p._dot_read = lambda config, ctx, model, dm, target, z, h: dict(
+        h=16.0 + 0.25 * (target[1] - 150.0), dot_b=list(target), px=[600.0, 641.0], head=[0, 0, z])
+    p._api_dot_map(dict(x0=136, y0=152, x1=168, y1=232, step=16))
+    assert len(p._obstacles()) == 1
+    line = [text for text in said if "added that obstacle by itself" in text]
+    assert len(line) == 1 and "press Clear obstacles (Camera tab)" in line[0] and "Module gap 10 mm" in line[0]
+    assert said.index(line[0]) == [i for i, text in enumerate(said) if text.startswith("Obstacle:")][0] + 1
+
+
+def test_the_automatic_flat_mode_says_which_material_thickness_it_used_again(module, tmp_path):
+    p, rig = flat(module, tmp_path, flat_focus_height=3.0)
+    p._homed = True
+    p._api_detect({})
+    assert p._auto_mode_step() is not None
+    assert p._grbl.context.focus_z == pytest.approx(22.2 + 3.0)
+    line = [text for text in p._log if "Mode set automatically" in text][-1]
+    assert "(no rotary; the material thickness last used, 3 mm, is used again: check it before you burn): flat: focus " \
+        "Z25.200" in line
+
+
+def session(written):
+    from lhp_pkg import grbl_bridge as gb
+
+    class Backend(object):
+        def status_report(self):
+            return "<Idle|MPos:0.000,0.000,0.000|FS:0,0>"
+
+        def jog_cancel(self):
+            pass
+    return gb, gb.GrblSession(Backend(), written.append)
+
+
+def test_lightburn_is_told_once_per_connection_that_its_override_sliders_are_ignored():
+    written = []
+    gb, s = session(written)
+    s.receive(b"?")
+    assert len(written) == 1
+    s.receive(b"\x91")                                                     # feed override +10 %
+    assert written[1:] == ["[MSG:%s]\r\n" % gb.OVERRIDES_IGNORED] and "ignored" in gb.OVERRIDES_IGNORED
+    s.receive(b"\x92\x99\x9a\x9b\x95\x96\x97\x90\x9d")                     # more of them: feed, power, rapid
+    assert len(written) == 2
+    written2 = []
+    gb, again = session(written2)                                          # the next connection is told again
+    again.receive(b"\x9a")
+    assert written2 == ["[MSG:%s]\r\n" % gb.OVERRIDES_IGNORED]
+
+
+def test_other_real_time_bytes_bring_no_override_message():
+    written = []
+    gb, s = session(written)
+    s.receive(b"\x85\x84\x9e\xa0\xa1\x80\xff")                             # jog cancel, door, spindle stop, coolant
+    assert written == []
+    s.receive(b"G0 X1\x91 Y1")                                             # an override in the middle of a line
+    assert s.buf == b"G0 X1 Y1" and len(written) == 1                      # leaves the line whole

@@ -1498,8 +1498,9 @@ class LaserHeightProbePlugin(
             self._auto_retry_at = time.time() + self.AUTO_MODE_RETRY_S
             return None
         self._auto_why = None
-        self._log_line("Mode set automatically (%s): %s" % ("the rotary is plugged in" if d.get("rotary") else "no rotary",
-                                                            out.get("describe")))
+        how = "the rotary is plugged in" if d.get("rotary") else (
+            "no rotary; the material thickness last used, %g mm, is used again: check it before you burn" % data["height"])
+        self._log_line("Mode set automatically (%s): %s" % (how, out.get("describe")))
         return out
 
     AUTO_HOME_WAIT_S = 8.0           # after the detection: its replies must not queue behind the home
@@ -1933,6 +1934,9 @@ class LaserHeightProbePlugin(
             fp, grow = built["footprint"], 10.0
             self._add_obstacle([fp[0] - o[0] - grow, fp[1] - o[1] - grow, fp[2] - o[0] + grow, fp[3] - o[1] + grow],
                                tallest, "the red-dot mapped object", "red dot", map_created=built.get("created"))
+            self._log_line("The red-dot map added that obstacle by itself: the mapped object is %.1f mm tall, more than "
+                           "the laser module clears at the bed's focus (Module gap %g mm). When the object is off the "
+                           "bed, press Clear obstacles (Camera tab)." % (tallest, config["module_gap"]))
         self._map = built
         self._write_json(MAP_FILE, built)
         if self._mesh_loaded():
@@ -2328,7 +2332,7 @@ class LaserHeightProbePlugin(
         # disconnected, Off, a change of what is on the bed or of the machine's travel).
         if self._grbl is not None and self._grbl.context is not None:
             self._grbl.set_context(None)
-            self._log_line("LightBurn bridge disarmed: %s." % why)
+            self._log_line("LightBurn bridge disarmed and the mode withdrawn: %s." % why)
 
     def _work_offset(self):
         """(dx, dy, dz) of any G92 / work origin beyond the home offsets (M206), or raise."""
@@ -3796,10 +3800,14 @@ class LaserHeightProbePlugin(
         if self._mesh_loaded() and not self._head_over_map():
             where = ctx["current"]
             x, y, z = config["headcam_x"], config["headcam_y"], config["headcam_z"]
+            up = max(z, where[2], closeup_plan.TRAVEL_FLOOR)
+            self._log_line("A height map is loaded in the printer and the head (X%.1f Y%.1f) is outside its area: "
+                           "moving the head up to Z%.1f and over the bed to X%.1f Y%.1f first."
+                           % (where[0], where[1], up, x, y))
             if self._grbl is not None:
                 self._grbl.lock_out("moving the head over the bed")
             try:
-                self._bridge.run(["M5", "G90", "G0 Z%.1f F1500" % max(z, where[2], closeup_plan.TRAVEL_FLOOR),
+                self._bridge.run(["M5", "G90", "G0 Z%.1f F1500" % up,
                                   "G0 X%.1f Y%.1f F4000" % (x, y)], 120.0)
             finally:
                 if self._grbl is not None:
@@ -4139,21 +4147,25 @@ class LaserHeightProbePlugin(
         """After LightBurn's Head photo: the close-up image again on the new overview. LightBurn
         is locked out meanwhile (about 80 s on the test machine): the compose loads the CPU, and a burn
         streamed through the bridge must not stall."""
-        locked = False
+        locked, how = False, "is rebuilt"
         try:
             if self._grbl is not None:
                 if self._grbl.state() != "Idle":
                     return
                 self._grbl.lock_out("rebuilding the close-up image on the new overview")
                 locked = True
+                self._log_line("LightBurn's camera macro took a new overview: the close-up image is being rebuilt on "
+                               "it, and LightBurn's moves are refused until that is done (about a minute and a half).")
             if not self._closeup_tiles:
                 self._closeup_load_last()
             self._closeup_recompose(self._closeup_tiles, own_lock=locked)
         except Exception as exception:                       # noqa: BLE001
             self._logger.info("close-up image not rebuilt after the overview: %s", exception)
+            how = "was not rebuilt (%s)" % exception
         finally:
             if locked:
                 self._grbl.lock_release()
+                self._log_line("The close-up image %s: LightBurn's moves are accepted again." % how)
 
     def _api_closeup_clear(self, data):
         """Back to the overview alone."""
