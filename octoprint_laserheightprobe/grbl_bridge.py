@@ -584,6 +584,13 @@ class Bridge(object):
         # flat device or from one whose marker says mode=surface
         device = "flat" if mode == "surface" else mode
         job = self.job or {}
+        if need and self.job is None:
+            # no marker at all: said in the order a user meets it. LightBurn's Frame with its Fire
+            # button latched sends powered moves with no Start GCode (seen 2026-12-07), which is far
+            # more often the cause than a device without the marker
+            return ("a burn move arrived outside a job (no Start GCode marker). If you pressed Frame in "
+                    "LightBurn, its Fire button is on: switch Fire off and frame again. Otherwise send the job "
+                    "from the LightBurn device \"%s\"" % device_name(module, device))
         if need and (not job.get("head") or not job.get("mode")):
             return ("this job does not say which laser and mode it is for: send it from the LightBurn "
                     "device \"%s\"" % device_name(module, device))
