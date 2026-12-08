@@ -62,8 +62,8 @@ is written.
 - A **placeholder**: "... placeholder, not a levelled bed (...)". It is not drawn. With a laser
   fitted that is expected. Back on the print head, level the bed at the touchscreen, or put a
   stored mesh back.
-- A **mesh that cannot be right**: a height outside 0 to 60 mm, or neighbours more than 3 mm
-  apart. Level the bed again.
+- A **mesh that cannot be right**: a height outside 0 to 60 mm, or more than 3 mm between the
+  lowest and the highest point of the whole mesh. Level the bed again.
 
 The card may add "The kit looks fitted but the touchscreen setting is off: ...". It says so when
 you have not yet answered **Quick-swap kit fitted** in the settings, the touchscreen's "Quick
@@ -160,7 +160,7 @@ line of the job is sent.
 | The mesh is | Why it matters |
 |---|---|
 | A placeholder (one number everywhere) | The nozzle would print in the air, or into the bed |
-| Absurd (a height outside 0 to 60 mm, or more than 3 mm between neighbours) | Not a bed |
+| Absurd (a height outside 0 to 60 mm, or more than 3 mm between the lowest and the highest point of the whole mesh) | Not a bed |
 | Levelled, but a fade height is set | On this firmware a fade shifts the first layers |
 | Levelling still off after the job's own homing | The print would ignore the mesh |
 

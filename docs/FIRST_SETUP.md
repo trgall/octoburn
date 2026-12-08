@@ -293,7 +293,7 @@ for example a 20 mm square, on the device you made in [INSTALL.md](INSTALL.md#in
 - The line is wide or faint: the focus is off. Do step 3d.
 - The burn is in the wrong place: do step 4.
 - After a flat burn the head moves by itself and takes a photo: the close-up of the burned area
-  (10W, camera set up), shown under **Recent burns**. It disarms the laser. Switch it off in the
+  (10W, camera set up), shown under **Recent burns**. It takes the mode away and disarms the laser. Switch it off in the
   settings: **Take a close-up of the burned area after each LightBurn burn**.
 
 **You now have the Minimum level.** For everyday use, read the user guide's

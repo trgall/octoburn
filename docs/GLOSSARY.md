@@ -79,7 +79,7 @@ is unsafe. It replaced the older "Laser focus gap".
 platform under the work: the 3D print bed, a spoil board, a jig. 0 for the bare platform. Set on
 the Burn pane's Focus card ("Something ... mm tall fitted") or on the settings page. It raises the
 focus and every working height: close-ups, the marker search, the red dot and the module's
-clearance. Changing it disarms the laser. Not used with the rotary plugged in.
+clearance. Changing it takes the mode away and disarms the laser. Not used with the rotary plugged in.
 
 **Material thickness.** The "mm thick" box next to "On the bed, or on material" on the Burn pane:
 the piece you burn this time. The focus is raised by this much above the bed (or above what is on

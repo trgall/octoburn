@@ -2383,9 +2383,13 @@ class LaserHeightProbePlugin(
         config = self._checked_loose()
         self._mesh_guard()                                 # a home since the map was loaded can fade it out
         shift = self._work_offset()
-        # With the height map loaded the firmware's correction at the head can differ from the
-        # map's by up to ~0.16 mm (seen 2026-11-20: its grid sits slightly elsewhere); a real Z
-        # work offset (LightBurn's G92 Z0) is millimetres.
+        # With the height map loaded the step count holds the firmware's lift at the head, which
+        # _work_offset subtracts as heightmap.evaluate models it. On 2026-11-20 the two differed
+        # by up to ~0.16 mm, because the model was plain bilinear and the A350 lays its grid
+        # slightly elsewhere (27 mm a point, not 28); since the firmware's own interpolation is
+        # modelled (2026-11-21) they match to 0.002 mm. So MESH_Z_TOLERANCE (0.1) is slack over
+        # that match, not room for the old 0.16, which it would refuse. A real Z work offset
+        # (LightBurn's G92 Z0) is millimetres.
         z_tolerance = MESH_Z_TOLERANCE if (self._mesh and self._mesh.get("loaded_at")) else 0.02
         if max(abs(shift[0]), abs(shift[1])) > 0.02 or abs(shift[2]) > z_tolerance:
             raise WorkOffsetError(_work_origin(shift), shift)

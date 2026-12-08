@@ -359,8 +359,11 @@ For each point the plugin:
 2. Deploys the pin, waits 1 s, clears the latch, and checks that the probe output is LOW and
    nothing has latched. If not, it resets the probe and stops: the pin did not come out, or it
    is touching something.
-3. Steps down 0.5 mm at a time until the probe trips. Then it rises 0.6 mm above that trigger,
-   deploys again, and steps down 0.1 mm at a time. Then 0.15 mm above, 0.02 mm at a time.
+3. Steps down 0.5 mm at a time until the probe trips. Then it rises 1.5 mm above that trigger,
+   deploys again, and comes down to a trigger in 0.1 mm steps. Then it rises 1.0 mm above that
+   one and comes down in 0.02 mm steps. (These are the **Stages** setting as delivered:
+   `0.5; 0.1, 1.5; 0.02, 1.0`.) After each rise a stage first steps at the coarser stage's size,
+   down to just above where that stage last did not trip, and only then takes its own steps.
 4. Repeats the fine stage until two measurements agree within 0.05 mm (up to four tries). A
    stray touch is outvoted and reported as rejected. If two different pairs agree equally, it
    takes another measurement.
@@ -419,7 +422,8 @@ follows the surface without LightBurn knowing.
    is fixed to the machine and LightBurn's start G-code moves the G-code origin.
 2. Press **Make height map from these results**. Nothing moves. The map is zero at the
    **lowest** point; focus LightBurn there. The plugin shows the fit: the printer's mesh is
-   11 x 11 points, 28 mm apart, over a fixed area (machine X 52 to 332, Y 43 to 328), so a
+   11 x 11 points over a fixed area (machine X 52 to 322, Y 43 to 313: the firmware is told
+   28 mm between points and lays them 27 mm apart), so a
    plane fits exactly and tight curves less well. It warns when the worst miss is over the
    tolerance, when the mesh dips below the lowest point just outside the probed area, and when
    the height range is bigger than the Module gap (the setting: how far the laser module's lowest point is above its focus). A lost mesh would then leave the head
@@ -1222,7 +1226,9 @@ When a flat LightBurn job through the bridge has moved with the beam on at a pow
 the bridge has then been idle for 10 s, the 10W photographs the burned area
 by itself: the job's burned bounds plus 5 mm round them (clipped to the bed), at the burned
 surface's height above the bed (the job's focus Z less the bare bed's focus, never below 0). It
-is an ordinary close-up, with all its checks, and like any close-up it disarms the laser.
+is an ordinary close-up, with all its checks, and like any close-up it takes the mode away as
+well as disarming the laser: LightBurn can move nothing until a mode is set again (with **Set the
+mode by itself** on, the mode comes back by itself, not armed).
 A dry run, LightBurn's Frame and the pointer burn nothing, so they never trigger it.
 
 The **Recent burns** card at the bottom of the Burn tab lists the last 8 jobs: a thumbnail of the
