@@ -190,8 +190,9 @@
       <span class="help-block">The 10W's own beam as a pointer, for LightBurn's Fire button and laser-on framing: capped this low, and switched off by itself after this long. Allowed: power 1 to 25, time 1 to 30 minutes.</span>
     </div>
   </div>
-  <details class="lhp-settings-advanced">
-    <summary>Advanced: how burn moves are sent</summary>
+  <details class="lhp-settings-advanced" data-defaults='{"bridge_seg_mm": 5.0}'>
+    <summary>Advanced<span class="lhp-advanced-changed"></span></summary>
+    <p class="help-block lhp-settings-note">How burn moves are sent. The default suits almost everyone.</p>
   <div class="control-group">
     <label class="control-label" for="lhp-set-bridge_seg_mm">Segment length</label>
     <div class="controls">
@@ -236,16 +237,6 @@
 
   <h4>Rotary</h4>
   <div class="control-group">
-    <label class="control-label" for="lhp-set-rotary_max_b_feed">Fastest rotary turn</label>
-    <div class="controls">
-      <div class="input-append">
-        <input type="number" id="lhp-set-rotary_max_b_feed" min="300" max="2400" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.rotary_max_b_feed">
-        <span class="add-on">deg/min</span>
-      </div>
-      <span class="help-block">The fastest the rotary may turn in a burn or a travel. Faster moves are slowed to it with their power scaled down to match. The firmware allows more, but one machine stopped answering on fast turns (2000 deg/min and up), never on slower ones. Allowed: 300 to 2400 deg/min.</span>
-    </div>
-  </div>
-  <div class="control-group">
     <label class="control-label" for="lhp-set-rotary_head_y_limit">Rotary body, head Y</label>
     <div class="controls">
       <div class="input-append">
@@ -255,8 +246,6 @@
       <span class="help-block">The nearest the head may go to the rotary's body while measuring: it never passes this Y. Objects can sit over the chuck, so this is the body's own limit, not the object's. Allowed: 100 to 330 mm.</span>
     </div>
   </div>
-  <details class="lhp-settings-advanced">
-    <summary>Advanced: the housing reference (measured by a run with a known diameter)</summary>
   <div class="control-group">
     <label class="control-label" for="lhp-set-rotary_ref_offset">Housing above the axis</label>
     <div class="controls">
@@ -285,6 +274,19 @@
         <span class="add-on">mm</span>
       </div>
       <span class="help-block">Where that run touched the housing: the next run looks for the housing there, and warns if it finds it far away (the probe sits differently on the head). Allowed: 0 to 400 mm. Empty: not set.</span>
+    </div>
+  </div>
+  <details class="lhp-settings-advanced" data-defaults='{"rotary_max_b_feed": 1500.0}'>
+    <summary>Advanced<span class="lhp-advanced-changed"></span></summary>
+    <p class="help-block lhp-settings-note">A speed limit. The default suits almost everyone.</p>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-rotary_max_b_feed">Fastest rotary turn</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-rotary_max_b_feed" min="300" max="2400" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.rotary_max_b_feed">
+        <span class="add-on">deg/min</span>
+      </div>
+      <span class="help-block">The fastest the rotary may turn in a burn or a travel. Faster moves are slowed to it with their power scaled down to match. The firmware allows more, but one machine stopped answering on fast turns (2000 deg/min and up), never on slower ones. Allowed: 300 to 2400 deg/min.</span>
     </div>
   </div>
   </details>
@@ -322,8 +324,9 @@
       <span class="help-block">Off only if the machine is already homed and nothing moved it by hand.</span>
     </div>
   </div>
-  <details class="lhp-settings-advanced">
-    <summary>Advanced: timing and the pin check</summary>
+  <details class="lhp-settings-advanced" data-defaults='{"http_timeout": 2.0, "arm_wait_s": 1.0, "verify_pin": true}'>
+    <summary>Advanced<span class="lhp-advanced-changed"></span></summary>
+    <p class="help-block lhp-settings-note">Timing and the pin check. The defaults suit almost everyone.</p>
   <div class="control-group">
     <label class="control-label" for="lhp-set-http_timeout">Probe board timeout</label>
     <div class="controls">
@@ -377,6 +380,19 @@
     </div>
   </div>
   <div class="control-group">
+    <div class="controls">
+      <label class="checkbox">
+        <input type="checkbox" id="lhp-set-surface_mode_enabled" data-bind="checked: settings.plugins.laserheightprobe.surface_mode_enabled">
+        Surface mode: the LightBurn bridge follows the height map
+      </label>
+      <span class="help-block text-warning">New and not yet tried on a machine. Start with a dry run, high above the object.</span>
+      <span class="help-block">With it on, "Follow this map" (Surface tab) sets the bridge's surface mode: the head's Z follows the height map on every move, with the printer's own levelling off. Burns over ground the map does not cover, or where the laser module (Module gap under its whole outline) would come within 0.5 mm of the surface, are refused with an alarm. Off: the mode is refused.</span>
+    </div>
+  </div>
+  <details class="lhp-settings-advanced" data-defaults='{"max_descent": 80.0, "here_max_descent": 10.0, "here_square_size": 3.0, "here_square_n": 3, "map_tolerance": 0.5}'>
+    <summary>Advanced<span class="lhp-advanced-changed"></span></summary>
+    <p class="help-block lhp-settings-note">Limits and starting values for probing. The defaults suit almost everyone.</p>
+  <div class="control-group">
     <label class="control-label" for="lhp-set-max_descent">Max descent</label>
     <div class="controls">
       <div class="input-append">
@@ -414,18 +430,12 @@
       <span class="help-block">The plugin warns when the printer's 28 mm mesh misses a probed height by more than this. Use roughly how far your laser can be out of focus before the burn changes. Allowed: 0.02 to 5 mm.</span>
     </div>
   </div>
-  <div class="control-group">
-    <div class="controls">
-      <label class="checkbox">
-        <input type="checkbox" id="lhp-set-surface_mode_enabled" data-bind="checked: settings.plugins.laserheightprobe.surface_mode_enabled">
-        Surface mode: the LightBurn bridge follows the height map
-      </label>
-      <span class="help-block text-warning">New and not yet tried on a machine. Start with a dry run, high above the object.</span>
-      <span class="help-block">With it on, "Follow this map" (Surface tab) sets the bridge's surface mode: the head's Z follows the height map on every move, with the printer's own levelling off. Burns over ground the map does not cover, or where the laser module (Module gap under its whole outline) would come within 0.5 mm of the surface, are refused with an alarm. Off: the mode is refused.</span>
-    </div>
-  </div>
+  </details>
 
   <h4>Probe: how each point is measured</h4>
+  <details class="lhp-settings-advanced" data-defaults='{"samples": 2, "tolerance": 0.05, "max_samples": 4, "probe_feed": 300, "z_feed": 600, "xy_feed": 3000, "stages": "0.5; 0.1, 1.5; 0.02, 1.0"}'>
+    <summary>Advanced<span class="lhp-advanced-changed"></span></summary>
+    <p class="help-block lhp-settings-note">Tuning values for each touch. The defaults suit almost everyone.</p>
   <div class="control-group">
     <label class="control-label" for="lhp-set-samples">Samples</label>
     <div class="controls">
@@ -480,8 +490,6 @@
       <span class="help-block">Travel at Safe Z. Allowed: 100 to 12000 mm/min.</span>
     </div>
   </div>
-  <details class="lhp-settings-advanced">
-    <summary>Advanced: the stages of a touch</summary>
   <div class="control-group">
     <label class="control-label" for="lhp-set-stages">Stages</label>
     <div class="controls">
@@ -505,13 +513,6 @@
       <div class="input-prepend input-append"><span class="add-on">X</span><input type="number" id="lhp-set-headcam_x" min="0" max="330" step="any" class="input-mini" aria-label="Overview photo from, X" data-bind="value: settings.plugins.laserheightprobe.headcam_x"><span class="add-on">Y</span><input type="number" id="lhp-set-headcam_y" min="0" max="350" step="any" class="input-mini" aria-label="Overview photo from, Y" data-bind="value: settings.plugins.laserheightprobe.headcam_y"><span class="add-on">Z</span><input type="number" id="lhp-set-headcam_z" min="200" max="310" step="any" class="input-mini" aria-label="Overview photo from, Z" data-bind="value: settings.plugins.laserheightprobe.headcam_z"><span class="add-on">mm</span></div>
       <span class="help-block">Where the head takes the whole-bed photo the close-up box is drawn on. The head moves up to Z first.</span>
       <span class="help-block">Allowed: X 0 to 330, Y 0 to 350, Z 200 to 310 mm.</span>
-    </div>
-  </div>
-  <div class="control-group">
-    <label class="control-label" for="lhp-set-headcam_quality">Photo quality</label>
-    <div class="controls">
-      <input type="number" id="lhp-set-headcam_quality" min="0" max="255" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.headcam_quality">
-      <span class="help-block">The touchscreen's photoQuality (smaller is finer): 8 takes about 4 s a photo and is as sharp for the close-up as 1 (12 s). Above 20 photos start to look blocky. Allowed: 0 to 255.</span>
     </div>
   </div>
   <div class="control-group">
@@ -558,8 +559,6 @@
       <span class="help-block">Allowed: X 0 to 330, Y 0 to 350, Z 200 to 310 mm.</span>
     </div>
   </div>
-  <details class="lhp-settings-advanced">
-    <summary>Advanced: how close-ups are planned and put together</summary>
   <div class="control-group">
     <label class="control-label" for="lhp-set-closeup_max_height">Tallest object</label>
     <div class="controls">
@@ -588,6 +587,16 @@
         <span class="add-on">mm</span>
       </div>
       <span class="help-block">Added all round the 10W's outline (from Snapmaker's CAD: 74 mm to the camera side of the beam, 40 to the other, 37 front and back) for the dashed area on the Camera tab. An air-assist nozzle or hose that sticks out further needs a bigger margin. Allowed: 0 to 50 mm.</span>
+    </div>
+  </div>
+  <details class="lhp-settings-advanced" data-defaults='{"headcam_quality": 8, "closeup_max_tiles": 25, "closeup_overlap": 0.25, "closeup_shadow_frac": 0.4, "closeup_approach_mm": 2.0, "closeup_capture_s": 6.0, "closeup_dpm": 15.0, "closeup_max_mp": 45.0, "closeup_feather_mm": 2.0, "closeup_jpeg_quality": 90, "closeup_stream_s": 2.0, "closeup_repeat_minutes": 30}'>
+    <summary>Advanced<span class="lhp-advanced-changed"></span></summary>
+    <p class="help-block lhp-settings-note">How close-ups are planned and put together. The defaults suit almost everyone.</p>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-headcam_quality">Photo quality</label>
+    <div class="controls">
+      <input type="number" id="lhp-set-headcam_quality" min="0" max="255" step="1" class="input-small" data-bind="value: settings.plugins.laserheightprobe.headcam_quality">
+      <span class="help-block">The touchscreen's photoQuality (smaller is finer): 8 takes about 4 s a photo and is as sharp for the close-up as 1 (12 s). Above 20 photos start to look blocky. Allowed: 0 to 255.</span>
     </div>
   </div>
   <div class="control-group">
@@ -744,6 +753,9 @@
       <span class="help-block">Optional, for example <code>sensor.formaldehyde</code>.</span>
     </div>
   </div>
+  <details class="lhp-settings-advanced" data-defaults='{"purifier_start_j": 300.0, "purifier_alarm_pm25": 300.0, "purifier_pm25_margin": 150.0, "purifier_hcho_margin": 30.0, "purifier_runon_min_s": 60.0, "purifier_runon_max_s": 1200.0, "purifier_tau_s": null}'>
+    <summary>Advanced<span class="lhp-advanced-changed"></span></summary>
+    <p class="help-block lhp-settings-note">When the purifier starts and how long it runs on. The defaults suit almost everyone.</p>
   <div class="control-group">
     <label class="control-label" for="lhp-set-purifier_start_j">Start energy</label>
     <div class="controls">
@@ -814,6 +826,7 @@
       <span class="help-block">Learnt from each run-on (how fast the smoke falls with the purifier on). Used for the timer when the sensor is quiet. Leave empty to learn it again. Allowed: 10 to 7200 s. Empty: not set.</span>
     </div>
   </div>
+  </details>
 
   <h4>3D printing: the bed mesh</h4>
   <div class="control-group">

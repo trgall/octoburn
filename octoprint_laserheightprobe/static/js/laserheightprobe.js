@@ -2244,7 +2244,9 @@ $(function () {
             if (settings && typeof settings.show === "function") settings.show("#settings_plugin_laserheightprobe");
             else $("#navbar_show_settings").click();
             var tries = 0, timer = window.setInterval(function () {
-                var el = document.getElementById(field), shown = !!el && $(el).is(":visible");
+                var el = document.getElementById(field);
+                if (el) $(el).closest("details").prop("open", true);    // a field under Advanced: open its block
+                var shown = !!el && $(el).is(":visible");
                 if (shown || ++tries > 50) {
                     window.clearInterval(timer);
                     if (shown) { el.scrollIntoView({block: "center"}); el.focus(); }
@@ -3313,12 +3315,30 @@ $(function () {
             if (current === "#tab_plugin_laserheightprobe" || controlTabActive) self.readProbe();
         };
 
+        // The settings page: beside each "Advanced" heading, how many of its fields differ from their defaults, so
+        // that a changed value in a closed block is not missed. The defaults are in each block's data-defaults (a
+        // test keeps them equal to settings.py). A setting with no default (null: learnt, or not set) is not counted.
+        self.advancedChanged = function () {
+            var values = (((self.settingsVM || {}).settings || {}).plugins || {}).laserheightprobe || {};
+            $("details.lhp-settings-advanced").each(function () {
+                var changed = 0;
+                $.each($(this).data("defaults") || {}, function (key, standard) {
+                    var now = ko.unwrap(values[key]);
+                    if (standard === null || now === undefined) return;
+                    if (typeof standard === "number" ? (now === "" || now === null || Number(now) !== standard)
+                        : String(now).trim() !== String(standard)) changed += 1;
+                });
+                $(this).find(".lhp-advanced-changed").text(changed ? " (" + changed + " changed)" : "");
+            });
+        };
+
         self.onAllBound = function () {
             self.placePanel();
             controlTabActive = !!document.querySelector("#control.active");
             window.setInterval(poll, 3000);
             window.setInterval(statusPoll, STATUS_POLL_MS);
             window.setInterval(statusClock, 1000);
+            ko.computed(self.advancedChanged);          // runs now, and again whenever one of those settings changes
         };
     }
 
