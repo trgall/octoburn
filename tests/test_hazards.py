@@ -355,3 +355,134 @@ def test_with_something_fitted_on_the_bed_the_red_dot_clearance_is_measured_from
         p._dot_clearance(fitted, 100.0, "The red-dot map")
     with pytest.raises(ValueError, match=r"That is 6\.0 mm BELOW the top of an object 70\.3 mm tall"):
         p._dot_clearance(dict(bare, max_height=70.3), 100.0, "The red-dot map")
+
+
+# -- fail closed: a print with a laser height map loaded, and the mesh guard's own failures ------------
+
+def map_loaded(module, tmp_path):
+    rig = Rig()
+    p = make_plugin(module, rig, tmp_path)
+    p._map = module.heightmap.build([dict(x=150.0, y=150.0, z=10.0), dict(x=180.0, y=150.0, z=11.0),
+                                     dict(x=150.0, y=180.0, z=10.5)], (0.0, 0.0))
+    p._api_map_load({})
+    assert p._mesh is not None
+    return p, rig
+
+
+def test_a_print_with_a_laser_map_loaded_is_cancelled_when_the_head_cannot_be_read(module, tmp_path):
+    p, rig = map_loaded(module, tmp_path)
+    real = rig.machine.execute
+    rig.machine.execute = lambda command: ["ok"] if command == "M1006" else real(command)   # no toolhead line
+    p._check_mesh_before_print()
+    assert p._printer.cancelled == 1 and p._mesh is not None
+    said = p._status()["mesh"]["warning"]
+    assert said.startswith("Print cancelled: a laser height map is still loaded in the printer, and which head is "
+                           "fitted could not be read (the printer did not say which toolhead is fitted (M1006))")
+    assert said in p._log[-1]
+    assert [m for m in p._plugin_manager.sent if m.get("type") == "failed" and m.get("mode") == "mesh"][-1]["message"] == said
+    assert p._printer.holds[-1] is False                                   # the job hold is released again
+
+
+def test_a_print_with_a_laser_map_loaded_is_cancelled_when_asking_for_the_head_fails(module, tmp_path):
+    p, rig = map_loaded(module, tmp_path)
+
+    def dead(lines, timeout=0, *a, **k):
+        raise RuntimeError("the printer did not answer in 30 s")
+    p._bridge = type("Dead", (object,), dict(run=staticmethod(dead)))()
+    p._check_mesh_before_print()
+    assert p._printer.cancelled == 1
+    assert "which head is fitted could not be read (the printer did not answer in 30 s)" in p._status()["mesh"]["warning"]
+
+
+def test_a_print_with_a_laser_map_loaded_is_cancelled_when_the_printers_mesh_cannot_be_read(module, tmp_path, monkeypatch):
+    p, rig = map_loaded(module, tmp_path)
+    rig.machine.toolhead = "3DP"
+
+    def unread(bridge, backup):
+        raise RuntimeError("no mesh in the M420 V answer")
+    monkeypatch.setattr(module.meshload, "matches", unread)
+    p._check_mesh_before_print()
+    assert p._printer.cancelled == 1 and p._mesh is not None
+    assert "the printer's mesh could not be read to see whether it is the print mesh again (no mesh in the M420 V answer)" \
+        in p._status()["mesh"]["warning"]
+
+
+def test_a_laser_job_with_its_map_loaded_still_goes_ahead(module, tmp_path):
+    p, rig = map_loaded(module, tmp_path)
+    p._check_mesh_before_print()
+    assert not getattr(p._printer, "cancelled", 0) and p._status()["mesh"]["warning"] is None
+
+
+def broken_guard(module, tmp_path, monkeypatch, where="_bed_judge", **settings):
+    """A print head on a levelled bed, and a guard whose own code raises."""
+    from test_bedmesh_plugin import make
+    p, machine = make(module, tmp_path, **settings)
+
+    def fault(self, *args, **kwargs):
+        raise KeyError("grid")
+    if where:
+        monkeypatch.setattr(type(p), where, fault)
+    return p, machine
+
+
+def bed_notes(p):
+    return [m for m in p._plugin_manager.sent if m.get("type") == "bed_mesh"]
+
+
+def test_the_mesh_guard_failing_in_hold_mode_cancels_the_print_and_says_so(module, tmp_path, monkeypatch):
+    from test_bedmesh_plugin import start_print
+    p, machine = broken_guard(module, tmp_path, monkeypatch)
+    assert p._bed_modes()[0] == "hold"
+    start_print(p)
+    assert p._printer.cancelled == 1 and p._printer.held == 0
+    note = bed_notes(p)[-1]
+    assert note["level"] == "error" and note["title"] == "Print cancelled: the bed mesh could not be checked"
+    assert "The bed mesh guard failed before it could check the mesh (KeyError: 'grid')" in note["message"]
+    assert "The print was cancelled before its first move" in note["message"] and "Print anyway" in note["message"]
+    assert any("Print cancelled: the bed mesh could not be checked" in line for line in p._log)
+    assert p._status()["printing"]["guard"]["last"]["action"] == "held"
+
+
+def test_the_mesh_guard_failing_in_warn_mode_warns_and_the_print_goes_on(module, tmp_path, monkeypatch):
+    from test_bedmesh_plugin import start_print
+    p, machine = broken_guard(module, tmp_path, monkeypatch, mesh_guard="warn")
+    start_print(p)
+    assert p._printer.cancelled == 0 and p._printer.held == 0
+    note = bed_notes(p)[-1]
+    assert note["level"] == "notice" and note["title"] == "Bed mesh warning"
+    assert "The bed mesh guard failed before it could check the mesh (KeyError: 'grid')" in note["message"]
+    assert "The mesh was not checked and the print goes on" in note["message"]
+
+
+def test_print_anyway_still_lets_a_print_through_a_guard_that_fails(module, tmp_path, monkeypatch):
+    from test_bedmesh_plugin import start_print
+    p, machine = broken_guard(module, tmp_path, monkeypatch)
+    p._api_mesh_allow({})
+    start_print(p)
+    assert p._printer.cancelled == 0 and bed_notes(p)[-1]["title"] == "Bed mesh warning"
+
+
+def test_the_mesh_guard_failing_after_the_prints_home_cancels_it_in_hold_mode(module, tmp_path, monkeypatch):
+    from test_bedmesh_plugin import start_print, wait_for_guard
+    p, machine = broken_guard(module, tmp_path, monkeypatch, where=None)
+    start_print(p)                                                         # the start's check passes
+    assert p._printer.cancelled == 0
+
+    def fault(self, *args, **kwargs):
+        raise KeyError("levelling")
+    monkeypatch.setattr(type(p), "_bed_judge", fault)
+    p.gcode_sent(None, "sent", "G28", None, "G28", tags={"source:file"})   # the job's own home
+    wait_for_guard(timeout=10.0)
+    assert p._printer.cancelled == 1 and p._printer.held == 0
+    assert "The print was cancelled straight after its home" in bed_notes(p)[-1]["message"]
+
+
+def test_a_mesh_guard_that_cannot_even_start_cancels_the_print_in_hold_mode_once(module, tmp_path, monkeypatch):
+    from test_bedmesh_plugin import start_print
+    p, machine = broken_guard(module, tmp_path, monkeypatch, where="_bed_take_hold")
+    start_print(p)                                                         # the hook, then the event: said once
+    assert p._printer.cancelled == 1
+    assert len(bed_notes(p)) == 1 and bed_notes(p)[0]["title"] == "Print cancelled: the bed mesh could not be checked"
+    p, machine = broken_guard(module, tmp_path / "warn", monkeypatch, where="_bed_take_hold", mesh_guard="warn")
+    start_print(p)
+    assert p._printer.cancelled == 0 and bed_notes(p)[-1]["title"] == "Bed mesh warning"

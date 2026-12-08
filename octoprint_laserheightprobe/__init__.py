@@ -399,6 +399,8 @@ class LaserHeightProbePlugin(
         self._bed_last = None                 # what the guard last did, for the page
         self._bed_allow_until = 0.0           # "Print anyway": the next print start before this is not held
         self._bed_lock = threading.Lock()
+        self._bed_begin_lock = threading.Lock()   # the guard failing to start is said once per print
+        self._bed_begin_failed_at = 0.0
         self._bed_store_cache = None
         # the machine's frame (frame.py): the travel's ends as last read from M211, and the kit setting from M1005
         self._frame_machine = None            # (y max, z max), None until read on this connection
@@ -7106,27 +7108,53 @@ class LaserHeightProbePlugin(
 
     def _check_mesh_before_print(self):
         """A height map is still marked loaded. That is fine for a laser job, never for a print:
-        a 3D print over a height map instead of the print mesh drives the nozzle into the plate."""
+        a 3D print over a height map instead of the print mesh drives the nozzle into the plate.
+        So the print goes on only when the printer has said a laser is fitted, or its mesh has
+        been read and is the print mesh again. Whatever cannot be read or checked cancels it."""
         self._hold(True)
         try:
-            head = meshload.read_toolhead(self._bridge)
-            if head.upper() not in meshload.LASER_HEADS:
-                if meshload.matches(self._bridge, self._mesh["backup"]):
-                    self._clear_mesh("Print start: the printer has its print mesh, height map "
-                                     "unloaded.")
-                    return
-                self._printer.cancel_print()
-                self._mesh_warning = ("Print cancelled: the toolhead is %s but the printer's mesh is "
-                                      "not the print mesh the plugin copied. Power-cycle the printer "
-                                      "(it reloads the print mesh from flash) and reconnect; if the "
-                                      "mesh still differs, recalibrate it with NozzleTouch." % head)
-                self._log_line(self._mesh_warning)
-                self._plugin_manager.send_plugin_message(
-                    self._identifier, dict(type="failed", mode="mesh", message=self._mesh_warning))
-        except Exception as exception:                       # noqa: BLE001
-            self._logger.warning("could not check the toolhead at print start: %s", exception)
+            try:
+                head = meshload.read_toolhead(self._bridge)
+            except Exception as exception:                   # noqa: BLE001
+                self._mesh_print_cancel("Print cancelled: a laser height map is still loaded in the printer, and "
+                                        "which head is fitted could not be read (%s). With the print head on, the "
+                                        "nozzle would follow the laser's map into the plate. If this is a 3D print, "
+                                        "power-cycle the printer (it reloads the print mesh from flash) and reconnect; "
+                                        "for a laser job, check the connection and start it again." % exception)
+                return
+            if head.upper() in meshload.LASER_HEADS:
+                return                                       # a laser job through OctoPrint
+            try:
+                back = meshload.matches(self._bridge, self._mesh["backup"])
+            except Exception as exception:                   # noqa: BLE001
+                self._mesh_print_cancel("Print cancelled: the toolhead is %s and a laser height map is still marked as "
+                                        "loaded, and the printer's mesh could not be read to see whether it is the "
+                                        "print mesh again (%s). Power-cycle the printer (it reloads the print mesh "
+                                        "from flash), reconnect and start the print again." % (head, exception))
+                return
+            if back:
+                self._clear_mesh("Print start: the printer has its print mesh, height map "
+                                 "unloaded.")
+                return
+            self._mesh_print_cancel("Print cancelled: the toolhead is %s but the printer's mesh is "
+                                    "not the print mesh the plugin copied. Power-cycle the printer "
+                                    "(it reloads the print mesh from flash) and reconnect; if the "
+                                    "mesh still differs, recalibrate it with NozzleTouch." % head)
         finally:
             self._hold(False)
+
+    def _mesh_print_cancel(self, message):
+        """Cancel a print that started with a laser height map loaded, and say why: the warning on
+        the tab, the Activity log and a pop-up."""
+        try:
+            self._printer.cancel_print()
+        except Exception as exception:                       # noqa: BLE001
+            self._logger.exception("could not cancel the print")
+            message += " CANCELLING FAILED (%s): stop the print yourself." % exception
+        self._mesh_warning = message
+        self._log_line(message)
+        self._plugin_manager.send_plugin_message(
+            self._identifier, dict(type="failed", mode="mesh", message=message))
 
     # -- 3D printing: the bed mesh (bedmesh.py) ----------------------------------
     #
@@ -7401,7 +7429,10 @@ class LaserHeightProbePlugin(
 
     def _bed_event(self, event):
         if event == Events.PRINT_STARTED:
-            self._bed_print_begin(sync=False)             # in case the start script hook was not called
+            try:
+                self._bed_print_begin(sync=False)         # in case the start script hook was not called
+            except Exception as exception:                # noqa: BLE001
+                self._bed_begin_failed(exception)
         elif event in ("PrintDone", "PrintFailed", "PrintCancelled"):
             self._bed_job = None
         elif event in (getattr(Events, "CONNECTED", "Connected"), Events.DISCONNECTED, Events.ERROR):
@@ -7415,8 +7446,8 @@ class LaserHeightProbePlugin(
         try:
             if script_type == "gcode" and script_name == "beforePrintStarted":
                 self._bed_print_begin(sync=True)
-        except Exception:                                    # noqa: BLE001
-            self._logger.exception("the bed mesh guard could not start")
+        except Exception as exception:                       # noqa: BLE001
+            self._bed_begin_failed(exception)
         return None
 
     def _bed_take_hold(self, blocking):
@@ -7485,8 +7516,9 @@ class LaserHeightProbePlugin(
                     return
             job["levelling_off"] = reading.get("levelling") is False
             self._bed_judge(job, guard, reading, temperatures, after_home=False)
-        except Exception:                                    # noqa: BLE001
+        except Exception as exception:                       # noqa: BLE001
             self._logger.exception("the bed mesh guard failed at the start of a print")
+            self._bed_failed(job, guard, exception, temperatures, bedmesh.BEFORE_FIRST_MOVE)
         finally:
             with self._bed_lock:
                 job["checked"] = True
@@ -7511,8 +7543,9 @@ class LaserHeightProbePlugin(
                 return
             job["levelling_off"] = reading.get("levelling") is False
             self._bed_judge(job, guard, reading, temperatures, after_home=True)
-        except Exception:                                    # noqa: BLE001
+        except Exception as exception:                       # noqa: BLE001
             self._logger.exception("the bed mesh guard failed after the print's home")
+            self._bed_failed(job, guard, exception, temperatures, bedmesh.AFTER_HOME)
         finally:
             if held:
                 self._bed_release_hold()
@@ -7540,6 +7573,48 @@ class LaserHeightProbePlugin(
                                                 "Printing page first."))
         elif guard == "warn":
             self._bed_note(job, "warn", "notice", "Bed mesh warning", what + ". The print goes on.")
+
+    def _bed_failed(self, job, guard, exception, temperatures, when):
+        """The guard's own code failed (a fault in the plugin, not an answer from the printer), so
+        the mesh was not checked. Hold: the print is cancelled, as for a mesh that could not be
+        read, unless "Print anyway" was pressed for it. Otherwise the user is warned and the print
+        goes on. Nothing more for a job that is already over (cancelled, or not a print)."""
+        if job["over"]:
+            return
+        what = ("The bed mesh guard failed before it could check the mesh (%s: %s)"
+                % (type(exception).__name__, exception))
+        if guard == "hold" and not job["allowed"]:
+            self._bed_stop(job, "Print cancelled: the bed mesh could not be checked",
+                           bedmesh.stop_message(what, temperatures, when,
+                                                "Start it again, or press \"Print anyway\" on the OctoBurn tab's "
+                                                "Printing page first. If it happens again, octoprint.log has the "
+                                                "details to report."))
+        else:
+            self._bed_note(job, "warn", "notice", "Bed mesh warning",
+                           what + ". The mesh was not checked and the print goes on.")
+
+    def _bed_begin_failed(self, exception):
+        """The guard could not even start (the start script hook, or the PrintStarted event). The
+        hook must not wait, so the cancelling is left to a thread. Not for a job on a laser or CNC
+        head, which is not a print. A guard mode that cannot be read counts as hold."""
+        self._logger.exception("the bed mesh guard could not start")
+        try:
+            if bedmesh.head_kind((self._detected or {}).get("toolhead")) in ("laser", "cnc"):
+                return
+            guard, auto = self._bed_modes()
+            if guard == "off" and auto == "off":
+                return
+        except Exception:                                    # noqa: BLE001
+            guard = "hold"
+        with self._bed_begin_lock:
+            now = time.time()
+            if now - self._bed_begin_failed_at < BED_SAME_START_S:
+                return                                       # the hook and the event of one print: said once
+            self._bed_begin_failed_at = now
+        allowed = now < self._bed_allow_until or bool((self._bed_job or {}).get("allowed"))   # "Print anyway"
+        job = dict(over=False, allowed=allowed)
+        threading.Thread(target=self._bed_failed, name="laserheightprobe-bedmesh", daemon=True, args=(
+            job, guard, exception, self._bed_temperatures(), bedmesh.BEFORE_FIRST_MOVE)).start()
 
     def _bed_job_target(self, temperatures):
         """The bed temperature of the print that is starting: the first one its file sets, else

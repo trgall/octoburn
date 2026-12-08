@@ -176,6 +176,10 @@ they went off.
   within ten minutes. **Take that back** withdraws it. Use it only when you know the mesh is right
   and the check is wrong.
 
+If the mesh cannot be read, or the check itself fails inside OctoBurn, the print is cancelled as
+well ("Print cancelled: the bed mesh could not be checked"): a check that did not happen is not a
+check that passed. With **Warn only** you get a warning instead and the print goes on.
+
 With a laser or CNC head fitted the check does nothing.
 
 ### Its settings
@@ -217,6 +221,10 @@ shows a red card, **Not ready to 3D print**, with a button **Get ready to 3D pri
 printer's mesh back and switches the ThermalRunaway plugin on again. Heating is refused until it
 is done. What it puts back is what the printer held when the map was loaded: with a laser fitted
 that was the placeholder, so level or **Put back** afterwards.
+
+A print started while the map is still marked as loaded is cancelled unless the printer says a
+laser is fitted, or its mesh is read and is the print mesh again. If the printer does not answer
+either question, the print is cancelled too, and the message says what could not be read.
 
 ---
 
