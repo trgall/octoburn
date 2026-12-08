@@ -208,14 +208,14 @@ def _heats(cmd):
     return any(float(value) > 0 for _, value in _HEAT_TARGET_RE.findall(text))
 
 
-_G28_RE = re.compile(r"^\s*G28(?![\d.])(.*)$", re.I)
-
-
 def _obstacle_margin(module_gap):
     """How far under the module's lowest point an object already counts as an obstacle (mm):
     OBSTACLE_CLEARANCE_MARGIN, or half the module gap when that is less, so that the threshold
     (the gap less this) stays above the burn surface for any gap above 0."""
     return min(OBSTACLE_CLEARANCE_MARGIN, max(0.0, float(module_gap)) / 2.0)
+
+
+_G28_RE = re.compile(r"^\s*G28(?![\d.])(.*)$", re.I)
 
 
 def _g28_axes(cmd):
@@ -2387,7 +2387,7 @@ class LaserHeightProbePlugin(
         # _work_offset subtracts as heightmap.evaluate models it. On 2026-11-20 the two differed
         # by up to ~0.16 mm, because the model was plain bilinear and the A350 lays its grid
         # slightly elsewhere (27 mm a point, not 28); since the firmware's own interpolation is
-        # modelled (2026-11-21) they match to 0.002 mm. So MESH_Z_TOLERANCE (0.1) is slack over
+        # modelled (2026-11-21, the note in heightmap.py) they match to 0.002 mm. So MESH_Z_TOLERANCE (0.1) is slack over
         # that match, not room for the old 0.16, which it would refuse. A real Z work offset
         # (LightBurn's G92 Z0) is millimetres.
         z_tolerance = MESH_Z_TOLERANCE if (self._mesh and self._mesh.get("loaded_at")) else 0.02
