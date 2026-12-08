@@ -193,6 +193,18 @@ def _box(data, key="box"):
 
 
 
+_HEAT_TARGET_RE = re.compile(r"([SR])\s*(-?(?:\d+\.?\d*|\.\d+))", re.I)
+
+
+def _heats(cmd):
+    """True when a heater line (M104, M109, M140, M190) sets a target above 0: by S, or by R
+    (M109 R200 and M190 R60 wait for the temperature like S, heating up or cooling down to it).
+    The comment is left out, and a word written against the code ("M104S200") or with a space
+    before its number counts, as the firmware reads it."""
+    text = (cmd or "").split(";", 1)[0]
+    return any(float(value) > 0 for _, value in _HEAT_TARGET_RE.findall(text))
+
+
 def _g28_homes_x(cmd):
     """True when this G28 homes X: a bare G28 (all axes) or one that names X."""
     words = cmd.strip().upper().split(";")[0].split()[1:]
@@ -5503,8 +5515,7 @@ class LaserHeightProbePlugin(
                 return [(cmd, cmd_type)] + [(line, None, {AIR_TAG}) for line in extra[1:]]
         if gcode_ not in self.HEATERS:
             return None
-        m = re.search(r"\bS(\d+(?:\.\d+)?)", cmd or "")
-        if m is None or float(m.group(1)) == 0:
+        if not _heats(cmd):
             return None                                    # a heater off is always fine
         detected = self._detected or {}
         if not detected.get("laser"):
