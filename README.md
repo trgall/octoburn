@@ -1061,6 +1061,91 @@ The link guard watches every line sent and received:
 The tests replay the real stalls from the serial log (`tests/data/serial/`), and the slow queues
 that once made the guard stop a healthy burn.
 
+### Bed slope: Flat mode follows it
+
+Flat mode burns at one machine Z. A bed that is not parallel to the head's travel (one A350
+measures -0.25 mm per 100 mm in X and +0.25 in Y, 1.7 mm corner to corner) leaves the 10W's focus,
+good over about 0.4 mm either side, some 150 mm from where the focus was set. With one stored bed
+slope and **Follow the bed slope in Flat mode** ticked (the Bed slope card on the Calibrate pane;
+the setting `bed_plane_follow`, off by default), every Z the bridge writes at focus height is the
+focus plus the slope's rise from one place to the point the move ends at. A slope is linear, so the
+printer's own straight line between the two ends of a move follows it: nothing more is cut up, and
+the head's height changes by tenths of a millimetre over a job. How to measure the slope and prove
+it with a burn: [docs/CALIBRATION.md](docs/CALIBRATION.md#bed-slope-keeping-a-large-job-in-focus).
+
+- **Only the slope comes from the measurement.** The red dot's absolute reading is good to about
+  0.2 mm, its differences across one sheet are better. So the focus height stays the proven one
+  (bed height + what is on the bed + thickness + focus offset), taken as right at one place (the
+  anchor): where a focus ladder last proved it, or where the owner says (**Set this place** on the
+  card), else the middle of the readings. A Probe here focus is anchored where the pin touched.
+  A red-dot focus is not anchored at the dot: with the slope followed, the reading is turned into
+  the material's thickness above the bed at the dot's place (above the mapped bed when a probed
+  map is on disk, else above what the slope says the bed is there), clipped at 0, and the mode is
+  set as for a typed thickness. With the box unticked a red-dot focus is what it always was.
+- **The record** is one file, `bed_plane.json`, in the plugin's data folder: the stored slope
+  (slopes, the middle of the readings, the readings themselves, how many were used, what the fit
+  left over, the source, the date, and the machine travel it was made in), a measured candidate
+  that is not yet used, and the anchor. After the machine's travel changes (the quick-swap kit
+  setting) the slope is refused until it is measured again.
+- **Measuring** uses the red dot from one head height (Z100 plus what is on the bed) over a grid on
+  a flat sheet. No laser. It shares the red-dot map's motion: the door must be shut, LightBurn is
+  locked out, Stop and the door opening end it before its next move, and the height is checked
+  against the Module gap and the Tallest object first. A reading more than 0.5 mm off the others
+  is left out. Nothing is stored with fewer than 6 good readings, readings that span less than
+  100 mm either way, a slope beyond 0.5 mm per 100 mm (the sheet is probably resting on
+  something), or more than 0.3 mm rms left over. A refusal says whether the head has moved.
+- **What ties the lowest focus to the bed.** The anchor must lie inside the work area: checked
+  when it is stored and every time it is read, so a hand-edited file is refused too. No slope
+  beyond 0.5 mm per 100 mm is stored or read. And nowhere in the work area may the focus be more
+  than the Module gap less 0.5 mm lower than at the anchor: then the module's lowest point would
+  still be 0.5 mm above the work even if the stored slope were entirely wrong and the bed flat.
+  With a gap of 1.8 mm, slopes of 0.25 per 100 mm pass from mid-bed (0.9 mm down) and are refused
+  from a corner (1.7 mm down).
+- **When the mode is set** the focus is worked out for the four corners of the work area, after
+  the two checks above. The highest must stay under the Z limit; the lowest must keep the
+  module's lowest point (the Module gap under the focus) above Z0; the focus, carried along the
+  slope to where the bed's own focus is known, must not be more than 1 mm under it. Obstacles are
+  judged from the lowest. The refusal gives the numbers. The focus ladder gets the same checks
+  when it is written on the slope.
+- **A height map and the slope are never both applied.** With the box ticked, Load into the
+  printer (`map_load`) is refused; with a map loaded, the box cannot be ticked and a flat mode
+  that would follow the slope is refused.
+- **With the box ticked and no usable slope** (none stored, or one from before the travel
+  changed, or a height map loaded into the printer) Flat mode is refused and the message names
+  the fix. It is never set flat in silence, and that holds for the automatic mode too.
+- **A job keeps its slope.** The slope is fixed when the mode is set. Ticking or unticking the
+  box, and storing a slope while it is ticked, are refused while the laser is armed, while
+  LightBurn runs a job or a jog and while the bridge holds an alarm; otherwise they withdraw a
+  Flat mode that is set, and the next one is built with the new state.
+- **The focus ladder** is written on the slope while the box is ticked (each line's Z runs along
+  it), and **Use this focus** refuses a ladder made the other way. A ladder burned with the box
+  unticked moves the anchor to the line that was picked.
+
+Surface mode and rotary mode do not use it, and neither does a height map loaded into the printer.
+Twist and bow are not followed.
+
+API commands (all need the permission that moves the head):
+
+| Command | Arguments | What it does |
+|---|---|---|
+| `bed_plane_measure` | `x0`, `y0`, `x1`, `y1` (LightBurn mm, at least 100 mm each way), `clear: true`; optional `nx`, `ny` (2 to 5, default 3; at least 6 readings), `z` (the reading height, never below Z90), `anchor` `[x, y]` | Moves the head and reads the red dot. Keeps the slope as a candidate |
+| `bed_plane_use` | `confirm: true` | The candidate becomes the stored slope |
+| `bed_plane_discard` | none | Drops the candidate |
+| `bed_plane_follow` | `on` (true or false); `confirm: true` to switch it on | The box. Needs a stored slope that can be used |
+| `bed_plane_set` | `ax`, `ay` (mm per 100 mm, each from -0.5 to 0.5), `confirm: true`; `anchor` `[x, y]` (LightBurn mm, inside the work area) unless a place is already on record | Stores a slope known from elsewhere. Refused until the machine's travel has been read |
+| `bed_plane_anchor` | `x`, `y` (LightBurn mm, inside the work area), `confirm: true` | Says where the focus is right (**Set this place**). Works with no slope stored: the place is kept for the next one |
+
+`bridge_mode` takes `anchor` `[x, y]` with `focus_z`: the place where that focus is right, inside
+the work area. `dot_focus` returns `thickness` and `bed_there` while the slope is followed.
+`focus_ladder_use` takes `x`, `y` (where line 1 started) and `followed` (the ladder table's
+`followed`), and the ladder's routes add `followed`, `slope` and each row's `z_from`, `z_to` and
+`slope` while the slope is followed. The status carries `bed_plane` (`follow`, `usable`, `why`,
+`stored` and `candidate` with the slopes per 100 mm as `x` and `y`, the anchor in LightBurn mm,
+`n`, `rms`, `worst`, the readings, the date and `stale`; `anchor`, the place on record with its
+source; `limits`, with `drop`, the Module gap less 0.5 mm), and `bridge.slope` while a flat mode
+follows one. `usable` is false, with the reason in `why`, also when a mode set now would refuse
+the slope for its place or for the drop.
+
 ### LightBurn rotary jobs
 
 The reference setup has a LightBurn device **"Snapmaker 10W Rotary (translate first)"**: GRBL-M3, rotary
@@ -1583,6 +1668,7 @@ since the default changed (`auto_home`), is left as it is.
 | Surface mode (`surface_mode_enabled`) | off | The LightBurn bridge's surface mode: the head's Z follows the height map. New and not yet tried on a machine; refused while off. See [Surface mode](docs/SURFACE_FOLLOWING.md#surface-mode) |
 | What is on the bed (`platform_height`) | 0 mm | How tall the thing fitted on the bare laser platform is (print bed, spoil board, jig; 0-150). Added to flat mode's focus and to the heights the close-ups, the marker search and the red dot work at. Also on the Burn pane. Not used with the rotary plugged in |
 | Lift the head on long moves (`flat_hop`) | on | Flat mode: a move of 30 mm or more with the beam off goes up 80 mm above focus, across and down, so that the laser module clears what stands beside the work. About 12 s a move. Off: every move stays at focus height, so the bed must hold nothing taller than the work (a marked obstacle is still lifted over, and the first move after a mode change or a Stop still goes up first). Not on the settings page: it is the box beside **Arm the laser** on the Burn pane, which asks before it is switched off. See [Long moves in flat mode](#long-moves-in-flat-mode) |
+| Follow the bed slope (`bed_plane_follow`) | off | Flat mode: the head's height follows the stored bed slope, so a large job stays in focus on a bed that is not level with the head's travel. The head's Z changes by tenths of a millimetre during a job. Off: one focus height over the whole bed. Not on the settings page: it is the box on the Bed slope card (Calibrate pane), which asks first and needs a stored slope. See [Bed slope](#bed-slope-flat-mode-follows-it) |
 | Fastest rotary turn (`rotary_max_b_feed`, Advanced) | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
 | Wait for an answer (`link_ok_s`) | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |
 | Then cut the power after (`link_power_s`) | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |

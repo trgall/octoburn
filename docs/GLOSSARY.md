@@ -113,6 +113,17 @@ not through OctoBurn's arm); **Use this focus** then corrects the module's focus
 height + what is on the bed + the material thickness + the module's focus offset. The ladder's
 longest line is burned there.
 
+**Bed slope.** How much the bed rises for every 100 mm in X and in Y, measured against the head's
+travel. Few beds are level with it: a quarter of a millimetre per 100 mm is usual, which is more
+than the laser's focus forgives across a large job. The **Bed slope** card on the Calibrate pane
+measures it with the red dot (no laser) and stores it. See
+[the bed slope](CALIBRATION.md#bed-slope-keeping-a-large-job-in-focus).
+
+**Follow the bed slope** (in Flat mode). The box on the Bed slope card. Ticked, Flat mode changes
+the head's height by tenths of a millimetre as it crosses the bed, so that the laser stays in
+focus on the stored slope. The focus itself stays the one you set: the slope only says how it
+changes away from the place where it was proven.
+
 **Card method.** Snapmaker's way of setting focus by hand: lower the module until a card just drags
 under it, then go up by a known distance.
 

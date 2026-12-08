@@ -123,7 +123,8 @@ def test_the_page_only_asks_for_the_table_and_the_file_and_never_uploads_selects
 def test_use_this_focus_and_going_back_both_ask_first_and_say_what_is_kept():
     use, back = _function(_source(), "ladderUse"), _function(_source(), "ladderBack")
     assert use.index("window.confirm(") < use.index('command("focus_ladder_use"')
-    assert "was: t.focus_offset, confirm: true" in use and "module: t.module" in use
+    assert "was: t.focus_offset, x: t.x, y: t.y, followed: !!t.followed" in use and "module: t.module" in use
+    assert "confirm: true}).done(" in use
     assert "The focus in use now is kept" in use and "Go back to the previous focus" in use
     assert "A mode that is set is withdrawn" in use
     assert back.index("window.confirm(") < back.index('command("focus_ladder_back", {confirm: true})')
@@ -250,7 +251,9 @@ def test_use_this_focus_confirms_and_sends_the_line_with_the_module_and_offset_t
     asked = out["confirms"][0]
     assert asked.startswith("Use line 11 as the focus?") and "focus offset becomes +5.250 mm (it is +5.750)" in asked
     assert "focused 0.5 mm lower from now on" in asked and "\"Go back to the previous focus\" brings it back" in asked
-    assert out["commands"] == [["focus_ladder_use", dict(line=11, top=2.0, step=0.25, count=13, module="10W", was=5.75, confirm=True)]]
+    # with where the ladder lay and whether it was written on the bed slope: the bed slope's anchor is taken from them
+    assert out["commands"] == [["focus_ladder_use", dict(line=11, top=2.0, step=0.25, count=13, module="10W", was=5.75,
+                                                         x=120.0, y=196.0, followed=False, confirm=True)]]
     assert out["message"].startswith("The 10W's focus offset is +5.250 mm now (it was +5.750, which is kept).")
     assert "burn the finer ladder next" in out["message"]
     assert out["table"] is None                                 # that ladder is used up: a second press has nothing to send

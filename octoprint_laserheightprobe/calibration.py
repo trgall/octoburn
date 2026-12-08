@@ -288,10 +288,20 @@ def bed_ladder_line_offset(line, count=BED_LADDER_COUNT, top=BED_LADDER_TOP, ste
     return offsets[n - 1]
 
 
+def bed_ladder_line_middle(line, x, y, count=BED_LADDER_COUNT, top=BED_LADDER_TOP, step=BED_LADDER_STEP,
+                           pitch=BED_LADDER_PITCH):
+    """(x, y) of the middle of line number `line`'s counted length, in the coordinates of x, y
+    (where line 1's counted length starts): the place a ladder's answer was read at."""
+    off = bed_ladder_line_offset(line, count, top, step)
+    longest, whole_mm, plain = BED_LADDER_LENGTHS
+    length = longest if abs(off) < 1e-6 else (whole_mm if abs(off - round(off)) < 1e-6 else plain)
+    return (round(_num(x, "X") + length / 2.0, 3), round(_num(y, "Y") - (_whole(line) - 1) * _num(pitch, "the line pitch"), 3))
+
+
 def bed_ladder(focus_z, x, y, offset=(0.0, 0.0), count=BED_LADDER_COUNT, top=BED_LADDER_TOP, step=BED_LADDER_STEP,
                power=BED_LADDER_POWER, feed=BED_LADDER_FEED, lead_in=BED_LADDER_LEAD_IN, module_gap=FOCAL_10W,
                z_max=None, bounds=(0.0, 0.0, 320.0, 350.0), floor=BED_LADDER_FLOOR, pitch=BED_LADDER_PITCH,
-               travel_feed=3000.0, source="", notes=()):
+               travel_feed=3000.0, source="", notes=(), plane=None):
     """A focus ladder on the bed as a G-code file: dict(lines, rows, ...). Pure: nothing is sent.
 
     focus_z: the machine Z at which the module is expected to be in focus on the material.
@@ -309,7 +319,13 @@ def bed_ladder(focus_z, x, y, offset=(0.0, 0.0), count=BED_LADDER_COUNT, top=BED
     would bring the module's lowest point within 0.5 mm of the surface (bed_ladder_floor), a Z
     above the travel, a line outside the bounds, power outside 1 to 100 %, feed outside 100 to
     6000. Highest line first, so Z only goes down; M5 before every Z change; it ends with M5 and
-    a rise."""
+    a rise.
+
+    plane: None, or the bed's slope (ax, ay, x0, y0) that Flat mode follows (mm per mm, and the
+    machine X, Y at which focus_z is the focus). Each line is then burned at its offset from the
+    focus ON THE SLOPE: its Z runs from the slope's height at its start to the one at its end, and
+    the head keeps the line's offset on the way to the next line. A row's z is the Z at the middle
+    of its counted length, and its slope is how far the slope puts that above focus_z."""
     focus_z, x, y = _num(focus_z, "the expected focus Z"), _num(x, "X"), _num(y, "Y")
     ox, oy = _num(offset[0], "the beam offset in X"), _num(offset[1], "the beam offset in Y")
     power, feed = _num(power, "the power"), _num(feed, "the feed")
@@ -340,7 +356,30 @@ def bed_ladder(focus_z, x, y, offset=(0.0, 0.0), count=BED_LADDER_COUNT, top=BED
             why = "no line may be more than %g mm under the expected focus" % deepest
         raise CalibrationError("the lowest line would be burned %g mm under the expected focus: %s. Use fewer lines "
                                "or a smaller step" % (-offsets[-1], why))
-    z_high, z_low = round(focus_z + offsets[0], 3), round(focus_z + offsets[-1], 3)
+    if plane is not None:
+        ax, ay, px, py = (_num(v, "the bed slope") for v in plane)
+
+    def rise(lx, ly):
+        """How far the bed's slope puts the focus at LightBurn lx, ly above focus_z."""
+        return 0.0 if plane is None else ax * (lx + ox - px) + ay * (ly + oy - py)
+    longest, whole_mm, plain = BED_LADDER_LENGTHS
+    rows = []
+    for n, off in enumerate(offsets):
+        expected = abs(off) < 1e-6
+        length = longest if expected else (whole_mm if abs(off - round(off)) < 1e-6 else plain)
+        ly = round(y - n * pitch, 3)
+        row = dict(n=n + 1, offset=off, z=round(focus_z + off + rise(x + length / 2.0, ly), 3), y=ly, length=length,
+                   x_from=round(x - lead_in, 3), x_to=round(x + length, 3), expected=expected)
+        if plane is not None:
+            row.update(slope=round(rise(x + length / 2.0, ly), 3),
+                       z_from=round(focus_z + off + rise(row["x_from"], ly), 3),
+                       z_to=round(focus_z + off + rise(row["x_to"], ly), 3))
+        rows.append(row)
+    if plane is None:
+        z_high, z_low = round(focus_z + offsets[0], 3), round(focus_z + offsets[-1], 3)
+    else:
+        z_high = max(max(row["z_from"], row["z_to"]) for row in rows)
+        z_low = min(min(row["z_from"], row["z_to"]) for row in rows)
     travel = round(z_high + BED_LADDER_RISE, 3)
     if z_low - gap < 0.0:
         raise CalibrationError("the lowest line (Z%.3f) would put the module's lowest point, %g mm under it, below Z0: "
@@ -349,13 +388,6 @@ def bed_ladder(focus_z, x, y, offset=(0.0, 0.0), count=BED_LADDER_COUNT, top=BED
         raise CalibrationError("the ladder needs the head at Z%.3f (the top line Z%.3f and %g mm to travel above it), "
                                "above the machine's Z limit (Z%g)" % (travel, z_high, BED_LADDER_RISE, float(z_max)))
     x0, y0, x1, y1 = (_num(v, "the bounds") for v in bounds)
-    longest, whole_mm, plain = BED_LADDER_LENGTHS
-    rows = []
-    for n, off in enumerate(offsets):
-        expected = abs(off) < 1e-6
-        length = longest if expected else (whole_mm if abs(off - round(off)) < 1e-6 else plain)
-        rows.append(dict(n=n + 1, offset=off, z=round(focus_z + off, 3), y=round(y - n * pitch, 3), length=length,
-                         x_from=round(x - lead_in, 3), x_to=round(x + length, 3), expected=expected))
     left, right = round(x - lead_in, 3), round(x + longest, 3)
     front, back = rows[-1]["y"], rows[0]["y"]
     if left < x0 - 1e-9 or right > x1 + 1e-9 or front < y0 - 1e-9 or back > y1 + 1e-9:
@@ -382,20 +414,37 @@ def bed_ladder(focus_z, x, y, offset=(0.0, 0.0), count=BED_LADDER_COUNT, top=BED
            "; Reading it: count from the back. The %g mm line is the expected focus, a %g mm line is a whole"
            % (longest, whole_mm),
            "; millimetre from it, the others are %g mm. The thinnest line is the best focus." % plain]
+    if plane is not None:
+        out += ["; Following the bed slope (%+.2f / %+.2f mm per 100 mm in X / Y, focus Z%.3f at machine X%g Y%g): every"
+                % (100.0 * ax, 100.0 * ay, focus_z, px, py),
+                "; line is burned at its offset from the focus on the slope, so its Z changes a little along it."]
     out += ["; %s" % text for text in notes]
     out += ["M5", "G53 ; machine coordinates: no work origin can move this job", "G90", "G21", "M211 S1",
             "G0 Z%.3f F1200" % travel]
+    before = None
     for row in rows:
         my = row["y"] + oy
         out += ["; line %d: %+g mm from the expected focus, Z%.3f, %g mm long" % (row["n"], row["offset"], row["z"],
                                                                                row["length"]),
-                "M5",
-                "G0 X%.3f Y%.3f F%d" % (row["x_from"] + ox, my, int(travel_feed)),
-                "G0 Z%.3f F600" % row["z"],
-                "M3 S0 ; beam on at zero: the power is inline on the G1",
-                "G1 X%.3f Y%.3f S%d F%d" % (row["x_to"] + ox, my, s, int(feed)),
                 "M5"]
+        if plane is None:
+            out += ["G0 X%.3f Y%.3f F%d" % (row["x_from"] + ox, my, int(travel_feed)),
+                    "G0 Z%.3f F600" % row["z"],
+                    "M3 S0 ; beam on at zero: the power is inline on the G1",
+                    "G1 X%.3f Y%.3f S%d F%d" % (row["x_to"] + ox, my, s, int(feed))]
+        else:
+            # across at the line before's offset from the slope (the first: at the travel height), then down
+            out += ["G0 X%.3f Y%.3f F%d" % (row["x_from"] + ox, my, int(travel_feed)) if before is None else
+                    "G0 X%.3f Y%.3f Z%.3f F%d" % (row["x_from"] + ox, my,
+                                                 round(row["z_from"] - row["offset"] + before["offset"], 3),
+                                                 int(travel_feed)),
+                    "G0 Z%.3f F600" % row["z_from"],
+                    "M3 S0 ; beam on at zero: the power is inline on the G1",
+                    "G1 X%.3f Y%.3f Z%.3f S%d F%d" % (row["x_to"] + ox, my, row["z_to"], s, int(feed))]
+        out.append("M5")
+        before = row
     out += ["M5", "G0 Z%.3f F1200" % travel]
     return dict(lines=out, rows=rows, focus_z=round(focus_z, 3), z_high=z_high, z_low=z_low, travel_z=travel,
                 s=s, power=power, feed=feed, lead_in=lead_in, pitch=pitch, count=len(rows), top=offsets[0],
-                step=step, x=x, y=y, span=[left, front, right, back])
+                step=step, x=x, y=y, span=[left, front, right, back],
+                **({} if plane is None else dict(plane=[ax, ay, px, py])))

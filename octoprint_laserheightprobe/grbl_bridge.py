@@ -1055,15 +1055,20 @@ class FlatContext(_Context):
     """Flat: LightBurn X, Y on the bed (plus the beam offset), one focus Z.
 
     hop: long beam-off travels go up, across and down (FlatEmitter.hop). False is the owner's
-    choice on the Burn pane, and the description says so for as long as it holds."""
+    choice on the Burn pane, and the description says so for as long as it holds.
+
+    plane: None, or the bed's slope (ax, ay, x0, y0) that every emitter made from here follows
+    (FlatEmitter.plane): focus_z is then the focus at machine X x0, Y y0. It is fixed when the
+    mode is set and never changed afterwards: another slope means setting the mode again."""
 
     mode = "flat"
     NO_HOP = ", no lift on long moves (keep the bed clear of anything taller than the work)"
 
     def __init__(self, focus_z, offset_x=0.0, offset_y=0.0, bounds=(0.0, 0.0, 320.0, 350.0),
-                 seg_max=5.0, backlash_x=0.0, obstacles=None, z_max=None, hop=True, **kw):
+                 seg_max=5.0, backlash_x=0.0, obstacles=None, z_max=None, hop=True, plane=None, **kw):
         _Context.__init__(self, **kw)
         self.focus_z, self.ox, self.oy, self.bounds = focus_z, offset_x, offset_y, bounds
+        self.plane = None if plane is None else tuple(float(v) for v in plane)
         self.z_max = z_max                    # the machine's Z limit (M211), None when not known: a hop's ceiling
         self.seg_max = seg_max
         self.backlash_x = backlash_x
@@ -1082,7 +1087,8 @@ class FlatContext(_Context):
 
     def emitter(self):
         return FlatEmitter(self.focus_z, self.ox, self.oy, self.bounds, seg_max=self.seg_max,
-                           backlash_x=self.backlash_x, obstacles=self.obstacles, z_max=self.z_max, hop=self.hop)
+                           backlash_x=self.backlash_x, obstacles=self.obstacles, z_max=self.z_max, hop=self.hop,
+                           plane=self.plane)
 
     def jog_move(self, u0, v0, words, relative, feed):
         if words.get("A", 0.0):

@@ -498,7 +498,8 @@ class RotaryEmitter(object):
 
 
 class FlatEmitter(object):
-    """Moves (LightBurn X, Y) -> Snapmaker lines for a flat job at one focus Z, in G53.
+    """Moves (LightBurn X, Y) -> Snapmaker lines for a flat job at one focus Z (or one that follows
+    the bed's slope: plane), in G53.
 
     machine X = LightBurn X + offset_x, Y = LightBurn Y + offset_y (the old start code's
     "G0 X2 Y0 / G92 X0 Y0" is offset_x 2, without leaving a G92 behind). Every move must stay
@@ -509,13 +510,27 @@ class FlatEmitter(object):
     False: it stays at focus height like a short one, a single G0, unless the module would sweep
     over a guarded obstacle on the way: over those it still lifts. The first move after a connect,
     a mode change or a stop goes up before it goes across either way.
+
+    plane: None (one focus Z everywhere, the default), or (ax, ay, x0, y0): the bed's slope against
+    the head's travel in mm per mm, and the machine X, Y at which focus_z is the true focus. Then
+    every Z written at focus height is focus_z + ax * (X - x0) + ay * (Y - y0) for the point the
+    move ends at (X before the backlash term). A slope is linear, so the firmware's own straight
+    line between the two ends of a G0 or G1 follows it exactly: nothing more is cut up. A lift goes
+    at least as high as without a slope, and the first move crosses no lower than the highest
+    focus anywhere in the work area.
     """
 
     def __init__(self, focus_z, offset_x=0.0, offset_y=0.0, bounds=(0.0, 0.0, 320.0, 350.0),
-                 travel_feed=TRAVEL_FEED, seg_max=None, backlash_x=0.0, obstacles=None, z_max=None, hop=True):
+                 travel_feed=TRAVEL_FEED, seg_max=None, backlash_x=0.0, obstacles=None, z_max=None, hop=True,
+                 plane=None):
         if focus_z is None:
             raise TranslateError("no focus height: probe the work first")
         self.z = float(focus_z)
+        self.plane = None
+        if plane is not None:
+            self.plane = tuple(float(v) for v in plane)
+            if len(self.plane) != 4 or not all(math.isfinite(v) for v in self.plane):
+                raise TranslateError("the bed slope is not four numbers (%r): not used" % (plane,))
         self.hop = bool(hop)
         # the ceiling of a travel's Z hop: the machine's own Z limit (M211) when the caller has it
         self.z_top = Z_MAX if z_max is None else float(z_max)
@@ -560,9 +575,28 @@ class FlatEmitter(object):
         return mv["u"] + self.ox, mv["v"] + self.oy
 
     def shift(self, dx, dy):
-        """Move every following head position by dx, dy (the crosshair pointer)."""
+        """Move every following head position by dx, dy (the crosshair pointer). The slope's anchor
+        moves with it: the focus height stays the one of the LightBurn point, wherever the head
+        stands to show it."""
         self.ox += dx
         self.oy += dy
+        if self.plane is not None:
+            ax, ay, x0, y0 = self.plane
+            self.plane = (ax, ay, x0 + dx, y0 + dy)
+
+    def focus_at(self, x, y):
+        """The focus Z with the head at machine X, Y (X before the backlash term): self.z itself
+        without a slope, so that nothing is rounded twice."""
+        if self.plane is None:
+            return self.z
+        ax, ay, x0, y0 = self.plane
+        return self.z + ax * (x - x0) + ay * (y - y0)
+
+    def focus_range(self):
+        """(lowest, highest) focus Z over the work area: the slope at the four corners of the bounds."""
+        x0, y0, x1, y1 = self.bounds
+        zs = [self.focus_at(u + self.ox, v + self.oy) for u in (x0, x1) for v in (y0, y1)]
+        return min(zs), max(zs)
 
     def check(self, mv):
         x0, y0, x1, y1 = self.bounds
@@ -613,16 +647,20 @@ class FlatEmitter(object):
         else:
             self.guard(pu, pv, u, v)
         self.prev_uv = (u, v)
+        zt = self.focus_at(x, y)                    # the focus where this move ends
         if self.prev is None:
             up = max(self.z, SAFE_HIGH) if self.start_z is None else max(self.start_z, self.z)
+            if self.plane is not None:
+                # nobody knows what lies between: cross no lower than the highest focus in the work area
+                up = max(up, zt, self.focus_range()[1])
             out.append("G0 Z%.3f F1200" % up)
             if self.bx and x - 2.0 >= self.bounds[0] + self.ox - 1e-6:
                 # arrive moving +X, so the slack is known from the first mark on
                 out.append("G0 X%.3f Y%.3f F%d" % (x - 2.0, y, self.travel_feed))
                 self.xdir = 1
             out.append("G0 X%.3f Y%.3f F%d" % (self._comp(x), y, self.travel_feed))
-            if up > self.z + 1e-6:
-                out.append("G0 Z%.3f F600" % self.z)
+            if up > zt + 1e-6:
+                out.append("G0 Z%.3f F600" % zt)
             self.prev = (self._comp(x), y)
             self.raw = (x, y)
         if self.bx and self.raw is not None and abs(x - self.raw[0]) > 1e-4:
@@ -635,10 +673,13 @@ class FlatEmitter(object):
                     tx = self.prev[0] + (self.bx if new == 1 else -self.bx)
                     minutes = mv["minutes"]
                     f = self.travel_feed if not minutes else max(1.0, math.hypot(x - self.raw[0], y - self.raw[1]) / minutes)
-                    out.append("G1 X%.3f Y%.3f Z%.3f S%d F%d"
-                               % (tx, self.prev[1], self.z, int(round(mv["power"])), max(1, int(round(f)))))
+                    out.append("G1 X%.3f Y%.3f Z%.3f S%d F%d"       # the beam stays where it is: that point's focus
+                               % (tx, self.prev[1], self.focus_at(self.raw[0], self.raw[1]),
+                                  int(round(mv["power"])), max(1, int(round(f)))))
                     self.prev = (tx, self.prev[1])
+        rx, ry = self.raw if self.raw is not None else (x, y)   # where this move starts, before the backlash term
         self.raw = (x, y)
+        raw_x = x
         x = self._comp(x)
         if mv["fire"] and not self.armed:
             out.append("M3 S0 ; beam on at zero: power is inline on each G1 (M3 waits for the planner)")
@@ -648,9 +689,10 @@ class FlatEmitter(object):
             # a long travel (between distant shapes, LightBurn's finish move to its park) goes up,
             # across and down: at focus height the module drags across anything taller beside
             # the work (2026-11-22: the finish move to X0 Y300 crossed a 50 mm tape roll)
-            hop = min(self.z + FLAT_HOP, self.z_top)
+            # with a slope: above the higher of the two ends, and never lower than without one
+            hop = min(max(self.z, self.focus_at(rx, ry), zt) + FLAT_HOP, self.z_top)
             out += ["G0 Z%.3f F1200" % hop, "G0 X%.3f Y%.3f F%d" % (x, y, self.travel_feed),
-                    "G0 Z%.3f F600" % self.z]
+                    "G0 Z%.3f F600" % zt]
             self.prev = (x, y)
             return out
         n = 1
@@ -659,9 +701,10 @@ class FlatEmitter(object):
         for k in range(1, n + 1):
             t = k / float(n)
             sx, sy = px + (x - px) * t, py + (y - py) * t
+            sz = self.focus_at(rx + (raw_x - rx) * t, ry + (y - ry) * t)   # the focus where this piece ends
             d = math.hypot(sx - self.prev[0], sy - self.prev[1])
             if mv["g"] == 0:
-                out.append("G0 X%.3f Y%.3f Z%.3f F%d" % (sx, sy, self.z, self.travel_feed))
+                out.append("G0 X%.3f Y%.3f Z%.3f F%d" % (sx, sy, sz, self.travel_feed))
             elif d < 1e-9:
                 if not mv["fire"]:
                     out.append("G1 S0")
@@ -673,7 +716,7 @@ class FlatEmitter(object):
                 if mv["fire"]:
                     self.burned += d
                 out.append("G1 X%.3f Y%.3f Z%.3f S%d F%d"
-                           % (sx, sy, self.z, int(round(mv["power"])), max(1, int(round(f)))))
+                           % (sx, sy, sz, int(round(mv["power"])), max(1, int(round(f)))))
             self.prev = (sx, sy)
         return out
 
