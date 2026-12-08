@@ -103,6 +103,7 @@ message appears under the mode buttons.
 | "... (1 mm under the bare bed's focus Z...; the top is the Z limit)" | A focus below the bed, or above the Z travel | Check the material thickness you typed, the bed height and **What is on the bed** |
 | "a red-dot map of an object is loaded, so the bed's focus is not known here: press Back to the bed map, or focus from Probe here or the red dot" | An object's height map is loaded in the printer | Surface pane: **Back to the bed map**, or **Restore print mesh** |
 | "the top of the machine's Z travel is not known: the printer's answer to M211 names no Z limit, and OctoBurn has none on record" | The printer did not say where its Z travel ends, now or earlier. OctoBurn does not assume a height for it | Press **Detect** and try again. A Snapmaker 2.0 names the limit in every `M211` answer: send `M211` in the Terminal tab and look for `Max: ... Z...` |
+| "\"Follow the bed slope\" is switched on, but no bed slope is stored ..." / "... but the bed slope was measured when the machine's travel ended at ..." / "following the bed slope (...), the focus would be Z... ..." | **Follow the bed slope in Flat mode** is ticked (Calibrate pane, Bed slope) and the stored slope cannot be used, or it would take the head past a limit somewhere in the work area. Flat mode is not set flat in silence | Measure the bed slope again, or untick the box: [the bed slope](CALIBRATION.md#when-flat-mode-refuses-a-slope) |
 | "cannot read the soft endstop limits (M211)" / "the printer is busy with a job" / "a probe job is running" | The printer did not answer in time, or something else is running | Wait for it (or stop it) and try again |
 | "the machine's travel now ends at Y... Z...; the bed height and calibrations were set when it ended at Y... Z... ..." | The machine's travel changed since the heights were set, usually because the touchscreen's "Quick Swap Kit" setting was changed | See [the quick-swap kit setting](#the-quick-swap-kit-setting-moves-the-machines-coordinates) |
 
@@ -185,11 +186,14 @@ press **Detect**. Then, with nothing on the bed that the head could reach:
    module") and answer OK. It is refused while a job or a routine runs or the laser is armed.
    This tells OctoBurn that the three values above are now in the machine's new numbers, so
    Flat mode and the calibration photos work again. It changes no height. The camera calibration,
-   the red-dot calibration, stored meshes and height maps made with the old travel are marked
-   with it, and each stays refused until the next three steps have made it again.
+   the red-dot calibration, the bed slope, stored meshes and height maps made with the old travel
+   are marked with it, and each stays refused until the next four steps have made it again.
 5. **The camera calibration**, from the board photos on: [CALIBRATION.md](CALIBRATION.md).
 6. **The red dot**: [first-time setup, step 10](FIRST_SETUP.md#step-10-calibrate-the-red-dot).
-7. **Stored bed meshes and height maps** cannot be moved. Level the bed again and store the new
+7. **The bed slope**, if Flat mode follows one: measure it again
+   ([CALIBRATION.md](CALIBRATION.md#bed-slope-keeping-a-large-job-in-focus)). Until then Flat mode is
+   refused while **Follow the bed slope in Flat mode** is ticked.
+8. **Stored bed meshes and height maps** cannot be moved. Level the bed again and store the new
    mesh ([PRINTING.md](PRINTING.md#store-a-mesh-before-you-fit-the-laser)), delete the old ones,
    and make height maps again.
 

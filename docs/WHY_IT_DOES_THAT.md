@@ -27,8 +27,6 @@ Contents:
 - [The filament pause](#the-filament-pause)
 - [The air purifier](#the-air-purifier)
 - [Settings and files that change by themselves](#settings-and-files-that-change-by-themselves)
-  (and, under the first heading, why
-  [the head's height changes during a Flat job](#the-heads-height-changes-by-tenths-of-a-millimetre-during-a-flat-job))
 - [Numbers that came from one machine](#numbers-that-came-from-one-machine)
 
 ## The head moves when I did not ask

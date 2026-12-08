@@ -2520,7 +2520,7 @@ class LaserHeightProbePlugin(
             lo, hi, z_max = self._soft_limits(with_z=True)
             if self._mesh_loaded():
                 self._map_frame_guard()                      # the loaded map's base focus is a machine Z
-            given_at = at = at_words = None                  # where this focus was measured, when the source says
+            given_at = touched = at = at_words = None        # where this focus was measured, when the source says
             if data.get("focus_z") not in (None, ""):
                 low, high, why = self._focus_range(config, module, z_max)
                 try:
@@ -2552,8 +2552,7 @@ class LaserHeightProbePlugin(
                 machine_z = p.get("machine_z", p.get("z"))
                 focus_z = machine_z + offset
                 source = "Probe here X%.1f Y%.1f trigger Z%.3f + %+.2f" % (p["x"], p["y"], machine_z, offset)
-                # the head position that puts the beam where the pin touched (the pin is dx, dy from the beam)
-                at, at_words = (p["x"] + module["dx"], p["y"] + module["dy"]), "the Probe here point"
+                touched = (p["x"], p["y"])                    # the head's X, Y when the pin touched
             # whatever it came from: a number, above Z0 and within the Z travel
             if not (isinstance(focus_z, (int, float)) and math.isfinite(focus_z) and 0.0 < focus_z <= self._z_top(z_max)):
                 raise ValueError("the focus would be Z%s (%s), outside the Z travel (above Z0, up to Z%g): not set"
@@ -2566,6 +2565,9 @@ class LaserHeightProbePlugin(
                 # two numbers within the settings' X, Y range; a slope is linear, so it need not lie in the work area
                 at = self._bed_plane_place(given_at, "anchor (where the focus Z given is right)", (ox, oy))
                 at_words = "where the focus Z given was measured"
+            elif touched is not None:
+                # the head position that puts the beam where the pin touched (the pin is dx, dy from the beam)
+                at, at_words = (touched[0] + module["dx"], touched[1] + module["dy"]), "the Probe here point"
             # "Follow the bed slope": the focus over the whole work area, checked, or None (one focus Z)
             slope = self._flat_plane(config, module, focus_z, at, at_words, (ox, oy), bounds, z_max)
             if slope:
