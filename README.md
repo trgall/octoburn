@@ -12,6 +12,7 @@ screenshots. This README is the reference.
 | Calibrate the camera | [docs/CALIBRATION.md](docs/CALIBRATION.md) |
 | 3D print with OctoBurn installed: bed mesh and filament | [docs/PRINTING.md](docs/PRINTING.md) |
 | Look up a message | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
+| Find out why it did something by itself (a Z hop, a close-up, a disarm, a cancelled print) | [docs/WHY_IT_DOES_THAT.md](docs/WHY_IT_DOES_THAT.md) |
 | Look up a word | [docs/GLOSSARY.md](docs/GLOSSARY.md) |
 
 OctoBurn is an OctoPrint plugin for the Snapmaker 2.0 A350's lasers, the 10W and the 2W
