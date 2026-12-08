@@ -22,7 +22,11 @@ from __future__ import absolute_import, division
 
 import math
 
-SLOPE_LIMIT = 1.0             # mm per 100 mm: a steeper bed is a mistake in the readings, not a bed
+SLOPE_LIMIT = 0.5             # mm per 100 mm: a steeper "bed" is a sheet resting on something, not a bed
+# The fail-safe bound: nowhere in the work area may the focus be more than Module gap - this LOWER
+# than at the anchor. Then, even if the stored slope were entirely wrong and the bed flat, the
+# module's lowest point (the Module gap under the focus) would still be this far above the work.
+GAP_MARGIN = 0.5              # mm
 REJECT_MM = 0.5               # a reading this far off the plane through the others is left out
 MIN_READINGS = 6              # good readings a slope needs (a plane has three unknowns)
 MIN_SPAN = 100.0              # mm the good readings must span in X and in Y
@@ -139,7 +143,7 @@ def check_slopes(ax, ay):
     for name, value in (("X", ax), ("Y", ay)):
         if not _finite(value) or abs(per_100(value)) > SLOPE_LIMIT + 1e-9:
             raise BedPlaneError("the slope in %s would be %s mm per 100 mm, beyond +/-%g: a bed does not slope that "
-                                "much, so the readings or the number are wrong"
+                                "much. The sheet is probably resting on something, or is not of even thickness"
                                 % (name, "%+.2f" % per_100(value) if _finite(value) else "not a number", SLOPE_LIMIT))
 
 

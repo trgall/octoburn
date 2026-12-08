@@ -511,6 +511,7 @@ class LaserHeightProbePlugin(
         "bed_plane_discard": "PROBE",
         "bed_plane_follow": "PROBE",
         "bed_plane_set": "PROBE",
+        "bed_plane_anchor": "PROBE",
         "frame_accept": "PROBE",
         "obstacle_add": "PROBE",
         "dot_rotary_check": "PROBE",
@@ -1084,6 +1085,7 @@ class LaserHeightProbePlugin(
         moves.append("G0 X%.1f Y%.1f F%d" % (head[0], head[1], config["xy_feed"]))
         moves.append("G0 Z%.1f F%d" % (head[2], DOT_Z_FEED))
         t0 = time.time()
+        ctx["moved"] = True                                  # from here on the head is not where the routine found it
         self._bridge.run(moves, 120.0)
         t1 = time.time()
         where = gcode.position(self._bridge.run([], 15.0))
@@ -1855,22 +1857,67 @@ class LaserHeightProbePlugin(
                          "laser module) and the %s's focus offset (Calibrate tab, Focus offset), or load a height map"
                          % module["name"])
 
+    def _dot_bed_mapped(self):
+        """Whether a red-dot reading is a height above the MAPPED bed: _dot_lift takes the probed
+        bed map's height under the dot out of it (the same condition as there). Without such a
+        map the reading is in the machine's own frame, with its zero where the dot was calibrated."""
+        hm = self._bed_map() or {}
+        return bool(hm) and any("x" in q and "y" in q for q in (hm.get("samples") or []))
+
+    def _dot_focus_bed(self, config):
+        """With "Follow the bed slope" on: a function of the dot's LightBurn (x, y) giving the
+        bed's own height there in the reading's terms, so that the reading less it is the
+        material's THICKNESS at that place. Above a probed bed map the reading is that already
+        (0). Otherwise the stored slope says how far the bed there is above or below the bed at
+        the stored anchor, where the bed's focus is right. None with the switch off. Raises, like
+        the mode would, when the switch is on and the slope cannot be used: before the head moves."""
+        if not config.get("bed_plane_follow"):
+            return None
+        try:
+            record, at, _ = self._bed_plane_usable()
+        except ValueError as exception:
+            raise ValueError("\"%s\" is switched on, but %s, or untick \"%s\" (Calibrate tab, Bed slope)"
+                             % (self.BED_PLANE_BOX, str(exception).rstrip("."), self.BED_PLANE_BOX))
+        if self._dot_bed_mapped():
+            return lambda lb: 0.0
+        ox, oy = self._beam_offset(config, config_module.find_module(config["laser_modules"], "10W"))
+        return lambda lb: record["ax"] * (lb[0] + ox - at[0]) + record["ay"] * (lb[1] + oy - at[1])
+
     def _api_dot_focus(self, data):
         """Focus from the red dot: measure the surface at LightBurn (x, y), then put the bridge in
         flat mode with focus = the bed's focus + that height. The laser is NOT armed: arm it as
-        usual. Refuses heights it cannot vouch for (a disagreement or no dot)."""
+        usual. Refuses heights it cannot vouch for (a disagreement or no dot).
+
+        With "Follow the bed slope" on, the reading is turned into the material's thickness above
+        the bed AT THE DOT'S PLACE (_dot_focus_bed: on the low side of a sloping bed a reading is
+        below the calibration's zero with material on it), clipped at 0, and the mode is set as
+        for a typed thickness: the bed's focus plus that thickness, right at the stored anchor,
+        the slope carrying it everywhere else."""
         config = self._checked_loose()
         bed, why = self._dot_bed_focus(config)
+        local = self._dot_focus_bed(config)
         measured = self._api_dot_measure(data)
         h = measured["height"]
-        if h < -1.0:
-            raise ValueError("the red dot read %.2f mm, below the bed: not trusted for focus" % h)
-        focus = round(bed + max(h, 0.0), 2)
-        # anchor: where that focus was measured, for a mode that follows the bed slope
-        mode = self._api_bridge_mode(dict(mode="flat", focus_z=focus, anchor=list(measured["lb"])))
-        self._log_line("Focus from the red dot: %.2f mm high at LightBurn X%.1f Y%.1f, focus Z%.2f (%s + %.2f)."
-                       % (h, measured["lb"][0], measured["lb"][1], focus, why, max(h, 0.0)))
-        return dict(ok=True, height=h, focus_z=focus, bed_focus=bed, measured=measured, bridge=mode)
+        under = 0.0 if local is None else float(local(measured["lb"]))
+        thickness = h - under
+        if thickness < -1.0:
+            raise ValueError("the red dot read %.2f mm, below the bed: not trusted for focus" % h if local is None else
+                             "the red dot read %.2f mm, and the bed slope puts the bed there at %+.2f mm: %.2f mm below "
+                             "the bed, not trusted for focus" % (h, under, -thickness))
+        focus = round(bed + max(thickness, 0.0), 2)
+        mode = self._api_bridge_mode(dict(mode="flat", focus_z=focus))
+        if local is None:
+            self._log_line("Focus from the red dot: %.2f mm high at LightBurn X%.1f Y%.1f, focus Z%.2f (%s + %.2f)."
+                           % (h, measured["lb"][0], measured["lb"][1], focus, why, max(h, 0.0)))
+        else:
+            self._log_line("Focus from the red dot: it read %.2f mm at LightBurn X%.1f Y%.1f, where the bed is at %+.2f mm "
+                           "(%s), so the material is %.2f mm thick: focus Z%.2f (%s + %.2f) where the focus was set, and "
+                           "the bed slope from there."
+                           % (h, measured["lb"][0], measured["lb"][1], under,
+                              "the mapped bed" if self._dot_bed_mapped() else "the bed slope", max(thickness, 0.0), focus,
+                              why, max(thickness, 0.0)))
+        return dict(ok=True, height=h, focus_z=focus, bed_focus=bed, measured=measured, bridge=mode,
+                    **({} if local is None else dict(thickness=round(max(thickness, 0.0), 3), bed_there=round(under, 3))))
 
     def _api_dot_map(self, data):
         """The red-dot map (_dot_map), and its last word to the page: the map sends a progress
@@ -2562,8 +2609,7 @@ class LaserHeightProbePlugin(
             describe = "flat: focus Z%.3f (%s), beam offset X%+.1f Y%+.1f, LightBurn X%g..%g Y%g..%g" % (
                 focus_z, source, ox, oy, bounds[0], bounds[2], bounds[1], bounds[3])
             if given_at is not None:
-                # two numbers within the settings' X, Y range; a slope is linear, so it need not lie in the work area
-                at = self._bed_plane_place(given_at, "anchor (where the focus Z given is right)", (ox, oy))
+                at = self._bed_plane_place(given_at, "anchor (where the focus Z given is right)", (ox, oy), bounds)
                 at_words = "where the focus Z given was measured"
             elif touched is not None:
                 # the head position that puts the beam where the pin touched (the pin is dx, dy from the beam)
@@ -4464,6 +4510,8 @@ class LaserHeightProbePlugin(
             except ValueError as exception:
                 raise ValueError("\"%s\" is switched on, but %s, or untick the box (Calibrate tab, Bed slope)"
                                  % (self.BED_PLANE_BOX, str(exception).rstrip(".")))
+            # the anchor inside the work area and the fail-safe bound, as for the mode that follows the slope
+            self._bed_plane_range(config, module, record, at, at, focus, (ox, oy), bounds, z_max)
             plane = (record["ax"], record["ay"], at[0], at[1])
             slope = bedplane.slope_text(record["ax"], record["ay"])
             source += ", following the bed slope %s from LightBurn X%.1f Y%.1f (%s)" % (slope, at[0] - ox, at[1] - oy, words)
@@ -4655,6 +4703,15 @@ class LaserHeightProbePlugin(
             # burned at one height: the focus is proven where the chosen line lies (the bed slope's anchor);
             # the anchor it replaces is kept with the old offset, so that going back puts both back
             ox, oy = self._beam_offset(config, module)
+            limits = getattr(self, "_limits_seen", None)
+            if limits is not None:
+                # a line that was burned lies in the work area. With the travel not read yet the place is
+                # kept unchecked: it is checked every time a mode or a ladder is made from it
+                outside = self._bed_plane_outside((place[0] + ox, place[1] + oy), (ox, oy),
+                                                  (limits[0][0] - ox, limits[0][1] - oy, limits[1][0] - ox,
+                                                   limits[1][1] - oy), "line %d of that ladder" % line)
+                if outside:
+                    raise ValueError("%s. Nothing was changed: say where line 1 started" % outside.split(": measure")[0])
             before = self._bed_plane_raw().get("anchor")
             proven = dict(anchor=before if isinstance(before, dict) else None)
             anchor = functools.partial(self._bed_plane_proven, (place[0] + ox, place[1] + oy),
@@ -4776,11 +4833,54 @@ class LaserHeightProbePlugin(
                              "(Calibrate tab, Bed slope)")
         return record, at, words
 
-    def _bed_plane_range(self, config, module, record, at, known_at, focus_z, offset, bounds, z_max):
+    @staticmethod
+    def _bed_plane_outside(place, offset, bounds, what="the place the focus was set at"):
+        """Why a place (machine x, y) cannot anchor the slope, or None: it must lie inside the work
+        area (bounds, LightBurn). A slope carried from a place far outside it puts the whole bed
+        above or below the focus that was proven, however small the slope."""
+        x, y = place[0] - offset[0], place[1] - offset[1]
+        if bounds[0] - 1e-3 <= x <= bounds[2] + 1e-3 and bounds[1] - 1e-3 <= y <= bounds[3] + 1e-3:
+            return None
+        return ("%s (LightBurn X%.1f Y%.1f) is outside the work area (X%g to X%g, Y%g to Y%g): measure the bed slope "
+                "again, or give the place (Calibrate tab, Bed slope)" % (what, x, y, bounds[0], bounds[2], bounds[1],
+                                                                         bounds[3]))
+
+    def _bed_plane_drop(self, config, record, at, offset, bounds, what="the place the focus was set at"):
+        """The two checks on a slope and its anchor that need no focus height: the anchor (machine
+        x, y) inside the work area, and the fail-safe bound: nowhere in the work area may the
+        focus be more than Module gap - 0.5 mm LOWER than at the anchor. Then, even if the stored
+        slope were entirely wrong and the bed flat, the laser module's lowest point (the Module
+        gap under the focus) would still be 0.5 mm above the work. Returns (drop, allowed, the
+        machine x, y of the lowest corner); raises ValueError with the numbers and the two ways out."""
+        why = self._bed_plane_outside(at, offset, bounds, what)
+        if why:
+            raise ValueError(why)
+        ox, oy = offset
+        plane = (float(record["ax"]), float(record["ay"]), float(at[0]), float(at[1]))
+        corners = [(u + ox, v + oy) for u in (bounds[0], bounds[2]) for v in (bounds[1], bounds[3])]
+        low, _, low_at, _ = bedplane.focus_range(0.0, plane, corners)
+        gap = float(config["module_gap"])
+        allowed = max(0.0, gap - bedplane.GAP_MARGIN)
+        if -low > allowed + 1e-9:
+            raise ValueError("following the bed slope (%s) from LightBurn X%.1f Y%.1f, the focus would be %.2f mm lower at "
+                             "LightBurn X%.0f Y%.0f than where it was set. At most %.2f mm lower is allowed anywhere in "
+                             "the work area: the Module gap (%g mm) less %g mm, so that the laser module's lowest point "
+                             "would still be %g mm above the work even if the stored slope were wrong and the bed "
+                             "flat. Set the focus nearer the middle of the bed, so that the drop is shared (Calibrate tab, "
+                             "Bed slope: the place the focus is right at), or measure the bed slope again"
+                             % (bedplane.slope_text(plane[0], plane[1]), at[0] - ox, at[1] - oy, -low, low_at[0] - ox,
+                                low_at[1] - oy, allowed, gap, bedplane.GAP_MARGIN, bedplane.GAP_MARGIN))
+        return -low, allowed, low_at
+
+    def _bed_plane_range(self, config, module, record, at, known_at, focus_z, offset, bounds, z_max,
+                         what="the place the focus was set at"):
         """The checks on a focus that follows the bed slope, over the whole work area (the four
         corners of the bounds, LightBurn). at: the machine X, Y at which focus_z is the focus;
         known_at: where the bed's own focus (the bed height + the focus offset) is right, the
         stored anchor. Returns dict(plane, low, high, across). Refused, with the numbers:
+        - an anchor outside the work area, or a focus that drops more than Module gap - 0.5 mm
+          from the anchor to the lowest corner (_bed_plane_drop: what ties the lowest focus to
+          the bed, whatever the stored slope says);
         - the highest corner above the Z limit;
         - the lowest corner at or under the module gap: the module's lowest point, that far under
           the focus, would be at or below Z0;
@@ -4788,6 +4888,10 @@ class LaserHeightProbePlugin(
           1 mm under it (flat mode's floor for a focus Z given, _focus_range: the bed slopes too,
           so the floor is taken where the bed's focus is known, not at the lowest corner)."""
         ox, oy = offset
+        why = self._bed_plane_outside(known_at, offset, bounds)
+        if why:
+            raise ValueError(why)
+        self._bed_plane_drop(config, record, at, offset, bounds, what)
         plane = (float(record["ax"]), float(record["ay"]), float(at[0]), float(at[1]))
         corners = [(u + ox, v + oy) for u in (bounds[0], bounds[2]) for v in (bounds[1], bounds[3])]
         low, high, low_at, high_at = bedplane.focus_range(focus_z, plane, corners)
@@ -4829,10 +4933,13 @@ class LaserHeightProbePlugin(
             record, known_at, known_words = self._bed_plane_usable()
         except ValueError as exception:
             raise ValueError("\"%s\" is switched on, but %s, %s" % (self.BED_PLANE_BOX, str(exception).rstrip("."), off))
+        what = "the place the focus was set at"
         if at is None:
             at, at_words = known_at, known_words
+        else:
+            what = "the place this focus was measured at"
         ox, oy = offset
-        out = self._bed_plane_range(config, module, record, at, known_at, focus_z, offset, bounds, z_max)
+        out = self._bed_plane_range(config, module, record, at, known_at, focus_z, offset, bounds, z_max, what)
         out["short"] = "%s, %.1f mm across the work area" % (bedplane.slope_text(record["ax"], record["ay"]),
                                                              out["across"])
         out["text"] = ("following the bed slope: %s (Z%.2f to Z%.2f), focus right at LightBurn X%.1f Y%.1f (%s)"
@@ -4843,21 +4950,42 @@ class LaserHeightProbePlugin(
         """Before a slope is used or followed: the same checks as when the mode is set
         (_bed_plane_range), on the bed's own focus with the material thickness last used, as far
         as that can be worked out without asking the printer (the module, the bed height and the
-        travel must be known). Returns the range, or None when it cannot be worked out: the mode
-        checks it again when it is set."""
+        travel must be known). The anchor and the fail-safe bound (_bed_plane_drop) need no focus
+        and are checked whenever the work area is known. Returns the range (dict(across) alone
+        without a bed focus), or None when the work area is not known: the mode checks it all
+        again when it is set."""
         module = config_module.find_module(config["laser_modules"], config.get("selected_module"))
         limits = getattr(self, "_limits_seen", None)
         if module is None or limits is None or module.get("dx") is None or module.get("dy") is None:
             return None
-        try:
-            focus, _ = self._flat_bed_focus(config)
-        except ValueError:
-            return None
         lo, hi, z_max = limits
         ox, oy = self._beam_offset(config, module)
         bounds = (lo[0] - ox, lo[1] - oy, hi[0] - ox, hi[1] - oy)
+        self._bed_plane_drop(config, record, at, (ox, oy), bounds)
+        try:
+            focus, _ = self._flat_bed_focus(config)
+        except ValueError:
+            corners = [(u + ox, v + oy) for u in (bounds[0], bounds[2]) for v in (bounds[1], bounds[3])]
+            low, high, _, _ = bedplane.focus_range(0.0, (record["ax"], record["ay"], at[0], at[1]), corners)
+            return dict(across=high - low)
         focus += max(0.0, float(config.get("flat_focus_height") or 0.0))
         return self._bed_plane_range(config, module, record, at, known_at, focus, (ox, oy), bounds, z_max)
+
+    def _bed_plane_area(self, config=None, must=True):
+        """((ox, oy), bounds): the selected module's beam offset and the work area in LightBurn mm,
+        as a flat mode set now would have them, from the travel as last read. Not known (no travel
+        read on this connection, or no module with a beam offset): ValueError with must, else
+        (offset or None, None)."""
+        offset = self._bed_plane_offset(config)
+        limits = getattr(self, "_limits_seen", None)
+        if offset is None or limits is None:
+            if not must:
+                return offset, None
+            raise ValueError("the work area is not known yet, so the place cannot be checked against it: connect the "
+                             "printer and pick the laser module (OctoBurn reads the machine's travel when the printer "
+                             "connects, and with Detect)")
+        return offset, (limits[0][0] - offset[0], limits[0][1] - offset[1],
+                        limits[1][0] - offset[0], limits[1][1] - offset[1])
 
     def _bed_plane_idle(self, what):
         """Refuse a change of the bed slope while anything could be using the old one."""
@@ -4943,15 +5071,31 @@ class LaserHeightProbePlugin(
             at, words = (given, "given with the measurement") if given is not None else kept
             candidate = self._bed_plane_summary(c, at, words, offset, bounds)
         try:
-            self._bed_plane_usable(data)
+            record, at, _ = self._bed_plane_usable(data)
+            # and what a mode set now would refuse it for: a place outside the work area, a drop past the bound
+            self._bed_plane_preview(self._checked_loose(), record, at, at)
             usable = True
         except ValueError as exception:
             usable, why = False, machine_frame.sentence(exception)
+        # the place on record where the focus is right (with or without a stored slope), in LightBurn mm
+        anchor = None
+        if data["anchor"] is not None and offset is not None:
+            place = bedplane.point(data["anchor"]["at"])
+            anchor = dict(at=[round(place[0] - offset[0], 1), round(place[1] - offset[1], 1)],
+                          source=str(data["anchor"].get("source") or "given"), time=data["anchor"].get("time"))
         return dict(follow=bool(self._settings.get_boolean(["bed_plane_follow"])), usable=usable, why=why,
-                    stored=stored, candidate=candidate, bounds=None if bounds is None else [round(v, 1) for v in bounds],
+                    stored=stored, candidate=candidate, anchor=anchor,
+                    bounds=None if bounds is None else [round(v, 1) for v in bounds],
                     limits=dict(slope=bedplane.SLOPE_LIMIT, rms=bedplane.RMS_LIMIT, reject=bedplane.REJECT_MM,
                                 readings=bedplane.MIN_READINGS, span=bedplane.MIN_SPAN,
-                                grid=list(bedplane.GRID_RANGE), grid_default=bedplane.GRID_DEFAULT, z=DOT_MAP_Z))
+                                grid=list(bedplane.GRID_RANGE), grid_default=bedplane.GRID_DEFAULT, z=DOT_MAP_Z,
+                                gap_margin=bedplane.GAP_MARGIN, drop=self._bed_plane_drop_allowed()))
+
+    def _bed_plane_drop_allowed(self):
+        """How far the focus may drop from the anchor anywhere in the work area (Module gap - 0.5 mm), for
+        the card; None when the Module gap cannot be read as a number."""
+        gap = self._setting_number("module_gap")
+        return None if gap is None else round(max(0.0, gap - bedplane.GAP_MARGIN), 3)
 
     def _bed_plane_stamp(self, before):
         """Mark a slope, a candidate and an anchor that do not say which frame they were made in
@@ -5066,8 +5210,12 @@ class LaserHeightProbePlugin(
             found = bedplane.fit(rows)
             bedplane.check(found)
         except ValueError as exception:
-            raise ValueError("%s. No bed slope was stored. The laser stayed off, and the head is where it stopped, no "
-                             "lower than Z%g" % (str(exception).rstrip("."), z))
+            # where the head is: only said to have moved when a move was sent (_dot_go). A refusal before
+            # that (the door, a work origin) leaves it where it was, which may be at focus height
+            raise ValueError("%s. No bed slope was stored. %s" % (
+                str(exception).rstrip("."),
+                "The laser stayed off, and the head is where it stopped, no lower than Z%g" % z if ctx.get("moved") else
+                "The laser stayed off and the head has not moved"))
         candidate = dict(ax=found["ax"], ay=found["ay"], centre=found["centre"], anchor=anchor, n=found["n"],
                          n_read=len(targets), rms=found["rms"], worst=found["worst"], span=found["span"],
                          source="red dot", time=time.time(), readings=found["readings"], failed=failed,
@@ -5111,15 +5259,20 @@ class LaserHeightProbePlugin(
                              "has to be confirmed: press Use this slope and answer OK"
                              % (bedplane.slope_text(candidate["ax"], candidate["ay"]), self.BED_PLANE_BOX))
         self._bed_plane_idle("use the new bed slope")
+        config = self._checked_loose()
+        offset, bounds = self._bed_plane_area(config)
         raw = self._bed_plane_raw()
         raw["stored"], raw["candidate"] = candidate, None
         if bedplane.point(candidate.get("anchor")) is not None:
             raw["anchor"] = dict(at=list(candidate["anchor"]), source="given with the measurement",
                                  time=time.time(), frame=candidate.get("frame"))
+        at = self._bed_plane_after(raw, candidate)
+        why = self._bed_plane_outside(at, offset, bounds)
+        if why:
+            raise ValueError("not stored: %s" % why)
         follow = bool(self._settings.get_boolean(["bed_plane_follow"]))
         if follow:
-            at = self._bed_plane_after(raw, candidate)
-            self._bed_plane_preview(self._checked_loose(), candidate, at, at)
+            self._bed_plane_preview(config, candidate, at, at)
         self._save_json(BED_PLANE_FILE, raw, must=True)
         self._log_line("Bed slope stored: %s (%s)." % (bedplane.slope_text(candidate["ax"], candidate["ay"]),
                                                       "Flat mode follows it" if follow else
@@ -5148,11 +5301,15 @@ class LaserHeightProbePlugin(
         on = checks.boolean(data.get("on"), "\"%s\"" % self.BED_PLANE_BOX)
         before = bool(self._settings.get_boolean(["bed_plane_follow"]))
         if on:
+            if self._mesh_loaded():
+                raise ValueError("not switched on: a height map is loaded into the printer, which already lifts the head "
+                                 "by the bed's shape, so the bed's slope would be counted twice. Press Restore print "
+                                 "mesh first (Height map card)")
             try:
                 record, at, _ = self._bed_plane_usable()
+                found = self._bed_plane_preview(self._checked_loose(), record, at, at)
             except ValueError as exception:
                 raise ValueError("not switched on: %s" % exception)
-            found = self._bed_plane_preview(self._checked_loose(), record, at, at)
             if data.get("confirm") is not True:
                 raise ValueError("not switched on: with it on, the head's height changes during every Flat job (%s%s), "
                                  "so it has to be confirmed: tick \"%s\" and answer OK"
@@ -5170,27 +5327,23 @@ class LaserHeightProbePlugin(
         return dict(ok=True, follow=on, withdrawn=bool(withdrawn), bed_plane=self._bed_plane_status())
 
     def _api_bed_plane_set(self, data):
-        """Store a bed slope known from elsewhere: ax, ay in mm per 100 mm (each within +/-1), and
+        """Store a bed slope known from elsewhere: ax, ay in mm per 100 mm (each within +/-0.5), and
         anchor, [x, y] in LightBurn mm, where the focus is right (needed unless a place is already
-        on record: a focus ladder's, or an earlier anchor). confirm: true is required. It becomes
-        the stored slope at once, with no candidate; the rest is as bed_plane_use."""
+        on record: a focus ladder's, or an earlier anchor). The place, given or on record, must lie
+        inside the work area, so this is refused until the machine's travel has been read on this
+        connection. confirm: true is required. It becomes the stored slope at once, with no
+        candidate; the rest is as bed_plane_use."""
         data = data or {}
         limit = bedplane.SLOPE_LIMIT
         ax = _number(data, "ax", -limit, limit, unit="mm per 100 mm", what="ax (the slope in X)") / 100.0
         ay = _number(data, "ay", -limit, limit, unit="mm per 100 mm", what="ay (the slope in Y)") / 100.0
         config = self._checked_loose()
+        offset, bounds = self._bed_plane_area(config)       # refused until the travel is read: the place must be checked
         frame = self._bed_plane_frame()
         raw = self._bed_plane_raw()
         record = dict(ax=ax, ay=ay, centre=None, anchor=None, n=0, n_read=0, rms=None, worst=None, span=None,
                       source="typed", time=time.time(), readings=[], frame=frame, platform=self._platform(config))
         if data.get("anchor") is not None:
-            offset = self._bed_plane_offset(config)
-            if offset is None:
-                raise ValueError("the anchor is in LightBurn mm, and the laser module's beam offset is not known: pick "
-                                 "the laser module first (Calibrate tab)")
-            limits = getattr(self, "_limits_seen", None)
-            bounds = None if limits is None else (limits[0][0] - offset[0], limits[0][1] - offset[1],
-                                                  limits[1][0] - offset[0], limits[1][1] - offset[1])
             raw["anchor"] = dict(at=self._bed_plane_place(data.get("anchor"), "anchor (where the focus is right)",
                                                           offset, bounds),
                                  source="given with the slope", time=time.time(), frame=frame)
@@ -5198,6 +5351,9 @@ class LaserHeightProbePlugin(
         if at is None:
             raise ValueError("say where the focus is right: anchor, [x, y] in LightBurn mm (the place the focus was set "
                              "or proven, for example a focus ladder's)")
+        why = self._bed_plane_outside(at, offset, bounds)
+        if why:
+            raise ValueError("not stored: %s" % why)
         if data.get("confirm") is not True:
             raise ValueError("not stored: this makes %s the bed slope that Flat mode follows when \"%s\" is on, so it "
                              "has to be confirmed: send it again with confirm set to true"
@@ -5210,6 +5366,38 @@ class LaserHeightProbePlugin(
         self._save_json(BED_PLANE_FILE, raw, must=True)
         self._log_line("Bed slope stored as typed: %s." % bedplane.slope_text(ax, ay))
         withdrawn = follow and self._bed_plane_changed("the bed slope changed, so the focus is worked out again")
+        return dict(ok=True, withdrawn=bool(withdrawn), bed_plane=self._bed_plane_status())
+
+    def _api_bed_plane_anchor(self, data):
+        """Say where the focus is right: x, y in LightBurn mm, inside the work area (so it is
+        refused until the machine's travel has been read on this connection). The stored slope is
+        followed from there; with no slope stored the place is kept for the next one. For a focus
+        that was set before OctoBurn kept its place, or by other means than the focus ladder.
+        confirm: true is required. With "Follow the bed slope" on it is checked like a mode being
+        set (the fail-safe bound depends on the place), and a flat mode that is set is withdrawn.
+        Refused while the laser is armed or anything runs. Moves nothing."""
+        data = data or {}
+        config = self._checked_loose()
+        offset, bounds = self._bed_plane_area(config)
+        x = _number(data, "x", bounds[0], bounds[2], what="x (where the focus is right, LightBurn; inside the work area)")
+        y = _number(data, "y", bounds[1], bounds[3], what="y (where the focus is right, LightBurn; inside the work area)")
+        at = [round(x + offset[0], 3), round(y + offset[1], 3)]
+        files = self._bed_plane_data()
+        record = files["stored"]
+        follow = bool(self._settings.get_boolean(["bed_plane_follow"]))
+        if follow and record is not None and self._bed_plane_stale(record) is None:
+            self._bed_plane_preview(config, record, at, at)
+        if data.get("confirm") is not True:
+            raise ValueError("not changed: this tells OctoBurn that the focus you set is right at LightBurn X%g Y%g, and "
+                             "the bed slope is followed from there, so it has to be confirmed: press Set this place and "
+                             "answer OK" % (x, y))
+        self._bed_plane_idle("change the place the focus is right at")
+        raw = self._bed_plane_raw()
+        raw["anchor"] = dict(at=at, source="given by you", time=time.time(), frame=self._bed_plane_frame())
+        self._save_json(BED_PLANE_FILE, raw, must=True)
+        self._log_line("Bed slope: the focus is taken as right at LightBurn X%g Y%g (given by you)." % (x, y))
+        withdrawn = follow and self._bed_plane_changed("the place the focus is right at changed, so the focus is worked "
+                                                       "out again")
         return dict(ok=True, withdrawn=bool(withdrawn), bed_plane=self._bed_plane_status())
 
     def _bed_plane_proven(self, at, source):
@@ -7654,8 +7842,14 @@ class LaserHeightProbePlugin(
                                "Make the height map again (Surface tab)")
 
     def _api_map_load(self, data):
-        """Write the height map into the printer's bed mesh and turn levelling on."""
+        """Write the height map into the printer's bed mesh and turn levelling on. Refused while
+        "Follow the bed slope" is on: the printer would lift the head by the map's shape and flat
+        mode by the slope as well, so the bed's slope would be counted twice."""
         self._mesh_busy()
+        if self._settings.get_boolean(["bed_plane_follow"]):
+            raise ValueError("the height map was not loaded: \"%s\" is ticked (Calibrate tab, Bed slope), and a map loaded "
+                             "into the printer lifts the head by the bed's shape as well, so the bed's slope would be "
+                             "counted twice. Untick the box first, then load the map" % self.BED_PLANE_BOX)
         if not self._map:
             raise ValueError("make the height map first")
         self._frame_guard()

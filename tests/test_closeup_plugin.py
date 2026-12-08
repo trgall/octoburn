@@ -719,8 +719,7 @@ def test_focus_from_the_red_dot(module, tmp_path):
     asked = []
     p._api_bridge_mode = lambda data: asked.append(data) or dict(ok=True)
     out = p._api_dot_focus(dict(x=214, y=38))
-    # with the place it was measured at, for a mode that follows the bed slope
-    assert out["focus_z"] == pytest.approx(24.1) and asked == [dict(mode="flat", focus_z=24.1, anchor=[214.0, 38.0])]
+    assert out["focus_z"] == pytest.approx(24.1) and asked == [dict(mode="flat", focus_z=24.1)]
     assert "laser" not in asked[0]                               # never arms the laser
 
 

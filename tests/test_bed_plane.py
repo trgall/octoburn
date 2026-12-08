@@ -265,12 +265,14 @@ def test_readings_that_span_less_than_100_mm_either_way_are_refused():
         bedplane.grid(60.0, 60.0, 150.0, 300.0)
 
 
-def test_a_slope_beyond_one_mm_per_100_mm_is_refused():
-    with pytest.raises(bedplane.BedPlaneError, match=r"the slope in X would be \+1.20 mm per 100 mm, beyond \+/-1"):
-        bedplane.check(bedplane.fit(readings(ax=0.012)))
-    with pytest.raises(bedplane.BedPlaneError, match=r"the slope in Y would be -1.50 mm per 100 mm"):
-        bedplane.check(bedplane.fit(readings(ay=-0.015)))
-    bedplane.check(bedplane.fit(readings(ax=0.0099, ay=-0.0099)))
+def test_a_slope_beyond_half_a_mm_per_100_mm_is_refused():
+    with pytest.raises(bedplane.BedPlaneError, match=r"the slope in X would be \+0.62 mm per 100 mm, beyond \+/-0.5: a bed "
+                                                     r"does not slope that much. The sheet is probably resting on something"):
+        bedplane.check(bedplane.fit(readings(ax=0.0062)))
+    with pytest.raises(bedplane.BedPlaneError, match=r"the slope in Y would be -0.75 mm per 100 mm"):
+        bedplane.check(bedplane.fit(readings(ay=-0.0075)))
+    bedplane.check(bedplane.fit(readings(ax=0.0049, ay=-0.0049)))
+    assert bedplane.SLOPE_LIMIT == 0.5 and bedplane.GAP_MARGIN == 0.5
 
 
 def test_readings_that_do_not_lie_on_one_flat_slope_are_refused():
@@ -310,7 +312,7 @@ def test_a_stored_slope_that_is_not_numbers_within_the_limit_is_not_used():
     good = dict(ax=-0.0025, ay=0.0025, centre=[160.0, 180.0], anchor=None)
     assert bedplane.clean(good) is good and bedplane.clean(dict(good, centre=None, anchor=[1.0, 2.0])) is not None
     assert bedplane.clean(dict(ax=0.001, ay=0.0)) is not None           # a typed slope: its place is kept beside it
-    for bad in (None, [], dict(good, ax="0"), dict(good, ay=float("nan")), dict(good, ax=0.02), dict(good, ax=True),
+    for bad in (None, [], dict(good, ax="0"), dict(good, ay=float("nan")), dict(good, ax=0.0051), dict(good, ax=True),
                 dict(good, centre=[1.0]), dict(good, anchor=["a", 2.0])):
         assert bedplane.clean(bad) is None, bad
 
