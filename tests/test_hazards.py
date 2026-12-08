@@ -135,3 +135,72 @@ def test_a_home_of_any_axis_still_dates_the_height_map_and_makes_the_automatic_m
     before = time.time()
     sent(p, "G28 Z")
     assert p._homed is False and p._homed_at >= before
+
+
+# -- the Z ceiling when the printer reports none -------------------------------------------------------
+
+def no_z_limit(rig):
+    """A firmware whose M211 answer names no Z limit."""
+    reply = "echo:Soft endstops: On  Min:  X0.00 Y0.00   Max:  X320.00 Y350.00"
+    real = rig.machine.execute
+    rig.machine.execute = lambda command: [reply, "ok"] if command == "M211" else real(command)
+
+
+def flat(module, tmp_path, **settings):
+    from lhp_pkg import grbl_bridge
+    from test_plugin import BridgeSender
+    rig = Rig()
+    rig.machine.rotary = False
+    p = make_plugin(module, rig, tmp_path)
+    p._grbl = grbl_bridge.Bridge(BridgeSender())
+    p._settings.values.update(laser_modules="10W = 8.6, 0, 0", flat_bed_z=13.6)
+    p._settings.values.update(settings)
+    return p, rig
+
+
+def test_a_focus_above_the_recorded_travel_is_refused_when_the_printer_reports_no_z_limit(module, tmp_path):
+    # the bed at Z200 with 130 mm fitted: a focus of Z338.6, under 400 and above the recorded Z330
+    p, rig = flat(module, tmp_path, flat_bed_z=200.0, platform_height=130.0, frame_y_max=350.0, frame_z_max=330.0)
+    no_z_limit(rig)
+    with pytest.raises(ValueError, match=r"focus would be Z338\.6 .*outside the Z travel \(above Z0, up to Z330\)"):
+        p._api_bridge_mode(dict(mode="flat", height=0))
+    assert p._grbl.context is None
+    p._settings.values["platform_height"] = 120.0                          # Z328.6: inside the recorded travel
+    p._api_bridge_mode(dict(mode="flat", height=0))
+    assert p._grbl.context.focus_z == pytest.approx(328.6)
+
+
+def test_a_mode_is_refused_in_plain_words_when_the_top_of_z_is_known_from_nowhere(module, tmp_path):
+    p, rig = flat(module, tmp_path)
+    no_z_limit(rig)
+    with pytest.raises(ValueError, match="the top of the machine's Z travel is not known: the printer's answer to M211 "
+                                         "names no Z limit, and OctoBurn has none on record"):
+        p._api_bridge_mode(dict(mode="flat", height=0))
+    assert p._grbl.context is None and p._frame_recorded() is None
+    p._homed = True
+    p._api_detect({})
+    assert p._auto_mode_step() is None and "Z travel is not known" in p._auto_why   # nor by itself
+
+
+def test_the_top_of_z_is_the_live_reading_then_this_connections_then_the_recorded_one_and_never_400(module, tmp_path):
+    p, rig = flat(module, tmp_path)
+    assert p._z_top(334.0) == 334.0
+    with pytest.raises(ValueError, match="Z travel is not known"):
+        p._z_top(None)
+    p._settings.values.update(frame_y_max=350.0, frame_z_max=330.0)
+    assert p._z_top(None) == 330.0
+    p._limits_seen = ((0.0, 0.0), (320.0, 335.0), 315.0)                   # read earlier on this connection
+    assert p._z_top(None) == 315.0
+    p._limits_seen = ((0.0, 0.0), (320.0, 350.0), None)
+    assert p._z_top(None) == 330.0
+
+
+def test_a_red_dot_reading_height_above_the_recorded_travel_is_refused_when_the_printer_reports_no_z_limit(module, tmp_path):
+    p, _ = flat(module, tmp_path, frame_y_max=350.0, frame_z_max=330.0)
+    ctx = dict(z_max=None)
+    assert p._dot_z(dict(z=320), ctx, 170.0) == 320.0
+    with pytest.raises(ValueError, match="the reading height z"):
+        p._dot_z(dict(z=380), ctx, 170.0)                                  # under 400, above the machine
+    p._settings.values.update(frame_y_max=None, frame_z_max=None)
+    with pytest.raises(ValueError, match="Z travel is not known"):
+        p._dot_z(dict(z=120), ctx, 170.0)

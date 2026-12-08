@@ -1187,7 +1187,7 @@ class LaserHeightProbePlugin(
         if offsets:
             tops = [t - (radius - math.sqrt(max(0.0, radius * radius - o * o))) for t, o in zip(tops, offsets)]
         z = round(max(max(tops) - bed + DOT_STANDOFF, highest + DOT_ROTARY_CLEAR), 1)
-        if z > (ctx["z_max"] if ctx.get("z_max") is not None else rotary_gcode.Z_MAX) - 5.0:   # the machine's own limit (M211)
+        if z > self._z_top(ctx.get("z_max")) - 5.0:          # the machine's own limit (M211), or the recorded travel
             raise ValueError("the reading height Z%.0f is too near the top of Z" % z)
         ctx["travel_floor"] = max(DOT_ROTARY_TRAVEL, ctx["current"][2])
         self._door_shut("the red-dot check of the rotary object")
@@ -2679,13 +2679,23 @@ class LaserHeightProbePlugin(
         if why:
             raise ValueError(why)
 
-    @staticmethod
-    def _z_top(z_max):
-        """The highest head Z an API request may ask for: the printer's Z soft limit, or the top of
-        the settings' Z range when the printer does not report one."""
-        # Z_BOX is 400, above any Snapmaker 2.0's travel (an A350's is 334): with no M211 answer this
-        # check passes heights the machine cannot reach, and only its soft endstops hold them
-        return z_max if z_max is not None else Z_BOX
+    def _z_top(self, z_max):
+        """The highest head Z an API request may ask for: the printer's Z soft limit as just read
+        (z_max). When that reading names no Z: the limit read earlier on this connection, else the
+        travel the frame guard recorded (frame_z_max). Refused when none of them is known: the top
+        of the settings' Z range (Z_BOX, 400) is above any Snapmaker 2.0's travel (an A350's is
+        334), so it is never taken for the machine's."""
+        if z_max is not None:
+            return z_max
+        seen = getattr(self, "_limits_seen", None)
+        if seen is not None and seen[2] is not None:
+            return seen[2]
+        recorded = self._frame_recorded()
+        if recorded is not None:
+            return recorded[1]
+        raise ValueError("the top of the machine's Z travel is not known: the printer's answer to M211 names no Z "
+                         "limit, and OctoBurn has none on record (it records the travel the first time the printer "
+                         "reports it). A height cannot be checked against the travel, so this is refused")
 
     def _focus_range(self, config, module, z_max):
         """(lowest, highest, why) a focus Z given through the API may be. Lowest: 1 mm under the

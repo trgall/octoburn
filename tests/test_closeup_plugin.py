@@ -620,7 +620,7 @@ def test_red_dot_measure_two_readings_agree(module, tmp_path):
     class Model(object):
         def to_plane(self, head, px, h, d_bed=0.0):
             return np.array([[head[0] - 40.0, head[1] + 1.0]])
-    ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), current=(100.0, 100.0, 200.0))
+    ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), z_max=330.0, current=(100.0, 100.0, 200.0))
     p._closeup_setup = lambda need_model=True, own_lock=False: (dict(headcam_url="http://screen"), Model(), ctx)
     p._closeup_settle = lambda config, c: False
     p._map = dict(nodes=[[0.0] * 11] * 11, start=[42.0, 34.0], spacing=[27.0, 29.0],
@@ -684,7 +684,7 @@ def _dot_map_plugin(module, tmp_path):
                   base=dict(x=60.0, y=116.0, z=12.8, machine_x=79.0, machine_y=126.0, machine_z=12.8,
                             focus=21.4, machine_focus=21.4),
                   samples=[dict(x=x, y=y) for x in (60.0, 300.0) for y in (80.0, 260.0)])
-    ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), current=(100.0, 100.0, 200.0))
+    ctx = dict(o=(4.0, -2.5), limits=((0, 0, 0), (330, 350, 330)), z_max=330.0, current=(100.0, 100.0, 200.0))
     p._closeup_setup = lambda need_model=True, own_lock=False: (
         dict(headcam_url="http://screen", map_tolerance=0.5, module_gap=10.0, laser_modules=[],
              flat_bed_z=None), object(), ctx)
@@ -772,7 +772,7 @@ def test_red_dot_readings_move_across_at_their_own_height(module, tmp_path):
     class Model(object):
         def to_plane(self, head, px, h, d_bed=0.0):
             return np.array([[head[0] - 40.0, head[1] + 1.0]])
-    ctx = dict(limits=((0, 0, 0), (330, 350, 330)), current=(100.0, 100.0, 100.0))
+    ctx = dict(limits=((0, 0, 0), (330, 350, 330)), z_max=330.0, current=(100.0, 100.0, 100.0))
     p._dot_read(dict(), ctx, Model(), dm, (150.0, 120.0), 100.0, 0.0)
     assert travels == [100.0]                                  # across at Z100, not up to Z200
     ctx["current"] = (100.0, 100.0, 60.0)
@@ -1008,7 +1008,7 @@ def test_the_red_dot_checks_a_rotary_object_from_high_up(module, tmp_path):
     p._b_frame = dict(shift=-8.68)
     p._closeup_setup = lambda need_model=True, own_lock=False, allow_rotary=False: (
         dict(flat_bed_z=13.6, headcam_url="http://screen"), object(),
-        dict(o=(4.0, -2.5), limits=((0, 0), (330, 350)), current=(200.0, 100.0, 290.0),
+        dict(o=(4.0, -2.5), limits=((0, 0), (330, 350)), z_max=330.0, current=(200.0, 100.0, 290.0),
              rotary=allow_rotary, module=dict(dx=2.0, dy=-2.5, focus_offset=8.6)))
     sent = []
 
@@ -1046,7 +1046,7 @@ def test_the_red_dot_across_the_crest_finds_how_far_sideways_it_is(module, tmp_p
     p._b_frame = dict(shift=0.0)
     p._closeup_setup = lambda need_model=True, own_lock=False, allow_rotary=False: (
         dict(flat_bed_z=13.6, headcam_url="http://screen"), object(),
-        dict(o=(4.0, -2.5), limits=((0, 0), (330, 350)), current=(200.0, 100.0, 290.0),
+        dict(o=(4.0, -2.5), limits=((0, 0), (330, 350)), z_max=330.0, current=(200.0, 100.0, 290.0),
              rotary=allow_rotary, module=dict(dx=2.0, dy=-2.5, focus_offset=8.6)))
 
     class Bridge(object):
