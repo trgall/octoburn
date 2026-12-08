@@ -41,14 +41,15 @@ import sys
 import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if "lhp_pkg" not in sys.modules:            # the package without its __init__ (flask, octoprint), as the tests do
-    package = types.ModuleType("lhp_pkg")
-    package.__path__ = [os.path.join(ROOT, "octoprint_laserheightprobe")]
+if "lhp_pkg" not in sys.modules:            # the plugin's modules without its __init__ (flask, octoprint), and the
+    package = types.ModuleType("lhp_pkg")    # offline ones beside them, as tests/conftest.py does
+    package.__path__ = [os.path.join(ROOT, "octoprint_laserheightprobe"), os.path.join(ROOT, "tools", "offline")]
     sys.modules["lhp_pkg"] = package
 
 from lhp_pkg import surface  # noqa: E402
 from lhp_pkg import surface_plan  # noqa: E402
 from lhp_pkg import surface_sim  # noqa: E402
+from lhp_pkg import surface_sources  # noqa: E402
 from lhp_pkg.rotary_gcode import TranslateError  # noqa: E402
 
 
@@ -79,14 +80,14 @@ def profile_from(args):
 
 def field_from(args, moves):
     if args.field:
-        field = surface.load(args.field, offset=tuple(args.field_offset), datum=args.datum)
+        field = surface_sources.load(args.field, offset=tuple(args.field_offset), datum=args.datum)
     else:
         if args.rect:
             rect = tuple(args.rect)
         else:
             x0, y0, x1, y1 = burn_box(moves)
             rect = (x0 - 10.0, y0 - 10.0, x1 + 10.0, y1 + 10.0)
-        field = surface.synthetic(args.synthetic, rect, cell=args.cell)
+        field = surface_sources.synthetic(args.synthetic, rect, cell=args.cell)
     if args.smooth:
         field = field.smoothed(args.smooth)
     if args.ceiling != "none":

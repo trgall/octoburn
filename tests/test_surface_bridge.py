@@ -14,6 +14,7 @@ from lhp_pkg import grbl_bridge as gb
 from lhp_pkg import surface as sf
 from lhp_pkg import surface_bridge as sb
 from lhp_pkg import surface_plan as sp
+from lhp_pkg import surface_sources as srcs
 from test_grbl_bridge import Clock, axis_words, capture, feed, rig, sent_since
 
 FOCUS = 40.0                                # machine Z of focus on the field's zero
@@ -23,9 +24,9 @@ RECT = (40.0, 70.0, 150.0, 140.0)           # the measured area: the recorded fi
 PAD = sf.ModuleProfile([(-2, -2, 2, 2, 5.0)], name="small pad")      # a module that clears every test slope
 TOL = 0.02 + 0.05 + 0.01                    # the Follower's chord tolerance and dead band, and rounding
 FIELDS = {
-    "ramp": lambda: sf.plane(RECT, 5.0),
-    "ramp along Y": lambda: sf.plane(RECT, 8.0, direction_deg=90.0),
-    "cylinder": lambda: sf.cylinder(RECT, 40.0, axis="y"),
+    "ramp": lambda: srcs.plane(RECT, 5.0),
+    "ramp along Y": lambda: srcs.plane(RECT, 8.0, direction_deg=90.0),
+    "cylinder": lambda: srcs.cylinder(RECT, 40.0, axis="y"),
 }
 FILL = capture("start-3", "pause-3")        # LightBurn 2.1.04's fill as it streamed it (G91, S51, F1200)
 
@@ -113,7 +114,7 @@ def test_the_fill_burns_lightburns_power_at_lightburns_speed_across_the_surface(
 
 def test_no_powered_line_while_the_head_hops_or_travels():
     # over the crest of a cylinder: burn on one side, travel to the other, burn there
-    field = sf.cylinder(RECT, 40.0, axis="y")
+    field = srcs.cylinder(RECT, 40.0, axis="y")
     ctx, clock = surface(field, profile=sf.ModuleProfile.plate(5.0, reach=(3.0, 3.0, 3.0, 3.0)))
     job = ["G90", "M4", "G0 X70Y100", "G1 X75S120F600", "G0 X115Y100", "G1 X120S120F600", "M5", "G0 X70Y130"]
     sender, bridge, session, replies = run(ctx, clock, job)
@@ -167,7 +168,7 @@ def test_a_burn_over_ground_the_map_does_not_cover_ends_the_job_in_an_alarm_with
 
 
 def test_a_burn_too_close_under_higher_ground_beside_it_ends_the_job_in_an_alarm():
-    wall = sf.step_up(RECT, 20.0, at=100.0, axis="x")     # 20 mm higher from X100 on
+    wall = srcs.step_up(RECT, 20.0, at=100.0, axis="x")     # 20 mm higher from X100 on
     ctx, clock = surface(wall, profile=sf.ModuleProfile.plate(5.0, reach=(10.0, 10.0, 10.0, 10.0)))
     clock, sender, bridge, session, written = rig(ctx)
     replies = feed(session, bridge, clock, [b"G90", b"M4", b"G0 X60Y100", b"G1 X70S100F600"])
@@ -191,7 +192,7 @@ def test_a_map_that_no_longer_holds_refuses_the_next_move_with_the_reason():
 
 
 def test_the_obstacle_guard_takes_a_travel_over_an_obstacle_and_refuses_a_burn_beside_it():
-    field = sf.plane((0.0, 0.0, 200.0, 250.0), 3.0)
+    field = srcs.plane((0.0, 0.0, 200.0, 250.0), 3.0)
     box = dict(box=[55.0, 100.0, 75.0, 110.0], top=30.0, name="a tape roll")
     ctx, clock = surface(field, obstacles=[box])
     clock, sender, bridge, session, written = rig(ctx)

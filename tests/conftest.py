@@ -3,6 +3,12 @@
 `octoprint_laserheightprobe/__init__.py` imports flask and octoprint, which are not here.
 Every other module in the package is plain Python, so the tests mount the directory under a
 second name whose __init__ is empty. Relative imports inside the package still work.
+
+The same name also finds the modules in tools/offline: stereo, fusion, locate, sheet_calib,
+surface_sim, surface_sources and resume. They are written as modules of the package (they import
+its modules relatively) and tested like them, but the plugin itself never imports them, so they
+are kept out of the installed package: only octoprint_laserheightprobe is packaged (see
+pyproject.toml). The package's own directory comes first, so a name in both would be the plugin's.
 """
 import os
 import pathlib
@@ -16,10 +22,11 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PACKAGE_DIR = ROOT / "octoprint_laserheightprobe"
+OFFLINE_DIR = ROOT / "tools" / "offline"
 
 if "lhp_pkg" not in sys.modules:
     package = types.ModuleType("lhp_pkg")
-    package.__path__ = [str(PACKAGE_DIR)]
+    package.__path__ = [str(PACKAGE_DIR), str(OFFLINE_DIR)]
     sys.modules["lhp_pkg"] = package
 
 sys.path.insert(0, str(ROOT / "tests"))
