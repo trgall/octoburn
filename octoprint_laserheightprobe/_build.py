@@ -13,4 +13,4 @@ tests/test_build.py checks the format and that the two files agree. CONTRIBUTING
 bump.
 """
 
-BUILD = "2026.12.08.2"
+BUILD = "2026.12.11.1"
