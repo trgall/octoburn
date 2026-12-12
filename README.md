@@ -1146,6 +1146,22 @@ source; `limits`, with `drop`, the Module gap less 0.5 mm), and `bridge.slope` w
 follows one. `usable` is false, with the reason in `why`, also when a mode set now would refuse
 the slope for its place or for the drop.
 
+### The touchscreen link: what the touchscreen keeps for itself
+
+The Snapmaker touchscreen keeps its own laser focus height, work origin and camera calibration,
+and a job started from the touchscreen or from Luban uses those, not OctoBurn's. The
+**Touchscreen** card on the Calibrate pane reads them over the touchscreen's own HTTP server (the
+**Touchscreen address** setting) and shows them beside OctoBurn's as a table: value, touchscreen,
+OctoBurn, verdict. The first read must be accepted on the touchscreen. It can also write
+OctoBurn's camera calibration to the touchscreen for Luban's camera capture: only when you press
+the button, after saving what the touchscreen held, and with a read-back. Reading and writing move
+nothing and send the printer nothing; the requests OctoBurn may make are a fixed list
+(`screenlink.ALLOWED`) with no request in it that moves the head or switches the laser.
+[How to use it](docs/CALIBRATION.md#the-touchscreen-what-it-keeps-for-itself).
+
+Commands: `screen_read`, `screen_calib_preview`, `screen_calib_push` and `screen_calib_restore`
+(the last two with `confirm: true`).
+
 ### LightBurn rotary jobs
 
 The reference setup has a LightBurn device **"Snapmaker 10W Rotary (translate first)"**: GRBL-M3, rotary

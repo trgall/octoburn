@@ -196,6 +196,64 @@ Fork-only: PLAN and this file, ruff/mypy config, CI matrix, Playwright job, larg
 | Maintainer may decline or restructure | issue first; every PR stands alone |
 | Not verified here | SIFT patent date (taken from opencv-python README; opencv.org returned 403); whether the *contrib* PyPI wheel contains `sfm`; that Meshroom's depth maps require an NVIDIA GPU; that `u2netp.onnx` loads in `cv2.dnn`; whether the workstation has a CUDA GPU for COLMAP dense; all runtime and accuracy figures (computed, not measured) |
 
+## 8. The touchscreen link (`screenlink.py`)
+
+The touchscreen keeps its own calibrations. The link reads them, compares, and can write the
+camera calibration. It is meant to grow: a touchscreen app that accepts a focus height or a
+thickness would get one more entry in `ALLOWED` and one more push; the comparison's rows are
+already there.
+
+**Requests** (only these; `ScreenClient.request` refuses any other before sending):
+
+| Request | Token | Answer |
+|---|---|---|
+| `POST /api/v1/connect`, form `token=` (the kept one, or nothing) | | 200 `{"token", "series", ...}`. A token accepted before is taken back without a tap. 403 while another session is held or waits |
+| `GET /api/v1/status?token=` | yes | 200 JSON (`laserFocalLength`, `offsetX/Y/Z`, `homed`, `toolHead`, `isEnclosureDoorOpen`, `moduleList`, ...). 204 until accepted on the screen. 401 when the session is gone |
+| `POST /api/v1/disconnect`, form `token=` | yes | Ends the session. The acceptance stays |
+| `GET /api/request_10w_laser_camera_calibration` | no | 200 `{"points": [{x, y} x 4], "corners": [{x, y} x 4]}`, 204 with none |
+| `POST /api/set_10w_laser_camera_calibration_matrix?matrix=<that JSON>` | no | 200. The text is stored as it is |
+
+The touchscreen drops a session it has not heard from for 5 s, also one that waits to be
+accepted, so a waiting request is polled every second by a thread (90 s at most). It URL-decodes
+the `matrix` once more than HTTP asks for, so the text is written with no `%` and no `+`.
+
+**What the camera calibration means.** Worked out from the touchscreen's calibration routine
+and from Luban's use of the result, then checked against the head camera's model:
+
+- `corners`: machine X, Y of the beam at the four corners of a square (100 mm on the A350 and
+  A250, 80 mm on the A150) around the middle of the machine's travel, burned at the bare bed's
+  focus. Order: back left, back right, front right, front left.
+- `points`: those corners in the photo taken from one head position (A350 X232 Y178 Z290, A250
+  X186 Y130 Z230, A150 X155 Y82 Z150), in pixels of the upright 1024 x 1280 photo (the camera's
+  picture turned 90 degrees, the same one `headcam.py` fetches), x right and y down. The
+  touchscreen finds them as the crossings of four fitted lines and keeps whole pixels; Luban's
+  manual calibration writes fractions.
+- Luban takes its photo from the same position, raised by the material's thickness, and maps it
+  to the bed with the perspective transform through the four pairs, treating `corners` as
+  millimetres from the machine's zero.
+
+So OctoBurn's points are `CameraModel.project(pose, corners at height 0, d_bed)`: the lens terms,
+`t`, `e` and `bed_ref` all enter. Check (`tests/test_screenlink.py`): the calibration this
+machine's touchscreen held, made before the kit setting, against the camera model of the same
+frame: 2.9 px at the worst corner (1.0 mm at the bed; two of its corners were set by hand in
+Luban), 2.3 px rms. Swapped corner order or the camera's place instead of the beam's is more than
+30 px off.
+
+**The kit setting.** The photo position and the corners are machine coordinates as numbers. With
+the touchscreen's Quick Swap Kit setting on, machine Y and Z are 15 lower for the same place, so
+the same numbers put the head 15 mm further back and 15 mm higher, and the square the touchscreen
+would burn is centred at Y171, not Y178. The camera's XY relation to a bed point with the same
+numbers is unchanged; only the height is, so an old calibration is about 5 % out in scale (13 px,
+4.8 mm at the corners). A push is right in either frame as long as OctoBurn's camera model is in
+the machine's present frame, which `_frame_file_guard` checks. Z290 is then 15 mm above the
+heights the model was calibrated at (`z_range`): the points are an extrapolation, said in the
+preview, refused beyond 50 mm.
+
+**Not done.** Four points give Luban a perspective transform with no lens terms: away from the
+square its photo is still off by the lens's distortion. The points could be chosen to spread
+that error. The touchscreen's `headerOnlineSyncId` (it notices a changed laser module after its
+own calibration) is not touched by a write.
+
 ## Sources
 
 - COLMAP licence and GPU/known-pose notes: https://github.com/colmap/colmap/blob/main/LICENSE , https://colmap.github.io/faq.html , https://pypi.org/project/pycolmap/

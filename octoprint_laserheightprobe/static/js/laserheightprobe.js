@@ -1208,6 +1208,109 @@ $(function () {
                 " mm; within a result SD " + (s.within_sd === null ? "-" : s.within_sd.toFixed(3)) + " mm.";
         });
 
+        // -- the touchscreen link (Calibrate tab) ------------------------------------------------
+        // What the touchscreen keeps for itself, beside OctoBurn's own. The server asks the
+        // touchscreen and decides every verdict; this shows its rows and sends the buttons. Nothing
+        // is asked until a button is pressed, and the two that write ask first.
+        self.screenInfo = ko.observable({});            // the last answer: state, rows, preview
+        self.screenBusy = ko.observable(false);
+        self.screenMessage = ko.observable("");
+        var screenTimer = null, screenAsked = 0;
+        function px(point) { return point ? "(" + point[0].toFixed(1) + ", " + point[1].toFixed(1) + ")" : "none"; }
+        function screenTake(out, said) {
+            put(self.screenInfo, {state: out.state || self.screenInfo().state, rows: out.rows || self.screenInfo().rows || [],
+                                  preview: out.preview || null});
+            self.screenMessage(said || out.message || "");
+        }
+        self.screenRows = ko.pureComputed(function () { return self.screenInfo().rows || []; });
+        self.screenPreview = ko.pureComputed(function () { return self.screenInfo().preview || null; });
+        self.screenState = ko.pureComputed(function () {
+            var info = self.screenInfo(), warn = (info.rows || []).filter(function (r) { return r.tone === "check"; }).length;
+            if (info.state === "waiting") return "(waiting for you at the touchscreen)";
+            if (info.state !== "linked") return "(not read)";
+            return warn ? "(" + warn + " to look at)" : "(read, nothing to look at)";
+        });
+        self.screenPreviewText = ko.pureComputed(function () {
+            var p = self.screenPreview();
+            if (!p) return "";
+            if (p.error) return "OctoBurn's side cannot be worked out: " + p.error;
+            var where = "From the " + p.machine + "'s photo position (X" + p.pose[0] + " Y" + p.pose[1] + " Z" + p.pose[2] +
+                "), in pixels of the 1024 x 1280 photo. ";
+            if (!p.screen) return where + "The touchscreen has no camera calibration stored.";
+            if (p.worst_mm === null) return where + "The two cannot be compared corner by corner.";
+            return where + "At the worst corner the two are " + p.worst_px.toFixed(1) + " pixels apart, which is " +
+                p.worst_mm.toFixed(1) + " mm at the bed" + (p.worst_mm <= p.tolerance_mm ? ": they agree." : ".");
+        });
+        self.screenPoints = ko.pureComputed(function () {
+            var p = self.screenPreview();
+            if (!p || !p.octoburn) return [];
+            return p.octoburn.corners.map(function (c, i) {
+                var d = p.differences ? p.differences[i] : null;
+                return {corner: "X" + c[0] + " Y" + c[1], theirs: p.differences ? px(p.screen.points[i]) : "none",
+                        ours: px(p.octoburn.points[i]), px: d ? d.px_off.toFixed(1) + " px" : "",
+                        mm: d ? d.mm_off.toFixed(1) + " mm" : ""};
+            });
+        });
+        self.screenNote = ko.pureComputed(function () { return (self.screenPreview() || {}).note || ""; });
+        self.screenCanPush = ko.pureComputed(function () { var p = self.screenPreview(); return !!(p && p.octoburn && !p.error); });
+        function screenSaved() {
+            return ((self.screenPreview() || {}).backups || []).filter(function (b) { return b.restorable; })[0] || null;
+        }
+        self.screenCanRestore = ko.pureComputed(function () { return !!screenSaved(); });
+        self.screenBackupText = ko.pureComputed(function () {
+            var b = screenSaved();
+            return b ? "Saved from the touchscreen " + new Date(b.time * 1000).toLocaleString() + " (" + b.why + "): " + b.name + "."
+                     : "Nothing has been saved from the touchscreen yet.";
+        });
+        // The first read puts a request on the touchscreen; the server holds it open for 90 s, and
+        // this asks again every 2 s until it is accepted or given up (at most 60 times).
+        self.screenRead = function () {
+            if (screenTimer) { window.clearTimeout(screenTimer); screenTimer = null; }
+            screenAsked = 0;
+            self.screenMessage("Asking the touchscreen...");
+            screenAsk();
+        };
+        function screenAsk() {
+            self.screenBusy(true);
+            command("screen_read", {}).done(function (out) {
+                screenTake(out);
+                if (out.state === "waiting" && ++screenAsked < 60) {
+                    screenTimer = window.setTimeout(screenAsk, 2000);
+                    return;
+                }
+                self.screenBusy(false);
+            }).fail(function (response) { self.screenBusy(false); fail(self.screenMessage)(response); });
+        }
+        self.screenPush = function () {
+            var p = self.screenPreview();
+            if (!p || !p.octoburn) return;
+            if (!window.confirm("Push OctoBurn's camera calibration to the touchscreen?\n\n" +
+                    "The touchscreen's own camera calibration is replaced" +
+                    (p.worst_mm !== null ? " (the two are up to " + p.worst_mm.toFixed(1) + " mm apart at the bed)" : "") +
+                    ". Luban's camera capture uses it from then on. " +
+                    (p.screen ? "What the touchscreen holds now is saved first, and Restore puts it back."
+                              : "The touchscreen holds none now, so there will be nothing to restore.") +
+                    (p.note ? "\n\n" + p.note : ""))) return;
+            self.screenBusy(true);
+            command("screen_calib_push", {confirm: true}).done(function (out) {
+                screenTake(out, "Written to the touchscreen and read back: it holds OctoBurn's camera calibration now." +
+                    (out.restorable ? " What it held before is saved as " + out.backup + "." : "") +
+                    " Press Read the touchscreen to see the table again.");
+            }).fail(fail(self.screenMessage)).always(function () { self.screenBusy(false); });
+        };
+        self.screenRestore = function () {
+            var b = screenSaved();
+            if (!b) return;
+            if (!window.confirm("Restore the touchscreen's camera calibration?\n\n" +
+                    "The calibration saved " + new Date(b.time * 1000).toLocaleString() + " (" + b.why + ") is written back to " +
+                    "the touchscreen. What the touchscreen holds now is saved first.")) return;
+            self.screenBusy(true);
+            command("screen_calib_restore", {name: b.name, confirm: true}).done(function (out) {
+                screenTake(out, out.changed ? "Written back to the touchscreen and read back: it holds the saved camera " +
+                    "calibration (" + out.restored + ") again." : "The touchscreen already holds that calibration: nothing was sent.");
+            }).fail(fail(self.screenMessage)).always(function () { self.screenBusy(false); });
+        };
+
         // -- state from the server ------------------------------------------------------
 
         // Asked for every few seconds: only a real change redraws (a list drawn again under the

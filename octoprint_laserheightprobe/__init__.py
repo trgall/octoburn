@@ -49,6 +49,7 @@ from . import calibration, gcode, grbl_bridge, headcam, heightmap, meshload, res
 from . import bedcam, camera_model, closeup_plan, statefile
 from . import bedmesh
 from . import bedplane
+from . import screenlink
 from . import air as air_mod, purifier as purifier_mod, redot
 from . import filament as filament_mod
 from . import setup_guide
@@ -419,6 +420,8 @@ class LaserHeightProbePlugin(
         self._frame_told = None               # the (machine, recorded) pair the change was last announced for
         self._frame_lock = threading.Lock()   # one announcement per change, whichever thread reads it first
         self._kit_flag = None                 # the touchscreen's Quick Swap Kit setting: True, False, None (not read)
+        self._screen_wait = None              # the touchscreen link's request waiting to be accepted on its screen
+        self._screen_lock = threading.Lock()
 
     # -- permissions ------------------------------------------------------
 
@@ -512,6 +515,12 @@ class LaserHeightProbePlugin(
         "bed_plane_follow": "PROBE",
         "bed_plane_set": "PROBE",
         "bed_plane_anchor": "PROBE",
+        # the touchscreen link (screenlink.py): reading asks the touchscreen for a session, which shows on
+        # its screen; the push and the restore write its camera calibration. None moves the head
+        "screen_read": "PROBE",
+        "screen_calib_preview": "PROBE",
+        "screen_calib_push": "PROBE",
+        "screen_calib_restore": "PROBE",
         "frame_accept": "PROBE",
         "obstacle_add": "PROBE",
         "dot_rotary_check": "PROBE",
@@ -5399,6 +5408,228 @@ class LaserHeightProbePlugin(
         withdrawn = follow and self._bed_plane_changed("the place the focus is right at changed, so the focus is worked "
                                                        "out again")
         return dict(ok=True, withdrawn=bool(withdrawn), bed_plane=self._bed_plane_status())
+
+    # -- the touchscreen link (screenlink.py) --------------------------------------------------------
+    #
+    # The touchscreen keeps its own focus height, work origin and camera calibration. These read
+    # them, lay them beside OctoBurn's, and can write OctoBurn's camera calibration to the
+    # touchscreen. Nothing here moves the head, switches the laser or sends a line to the printer:
+    # the requests go to the touchscreen's HTTP server only, and only the ones screenlink.ALLOWED
+    # lists. Nothing is asked of the touchscreen until the owner presses a button.
+
+    SCREEN_ACCEPT_S = screenlink.ACCEPT_S
+    SCREEN_POLL_S = screenlink.POLL_S
+
+    def _screen_client(self):
+        return screenlink.ScreenClient(self._settings.get(["headcam_url"]))
+
+    def _screen_store(self):
+        return screenlink.TokenStore(os.path.join(self.get_plugin_data_folder(), screenlink.TOKEN_FILE))
+
+    def _screen_folder(self):
+        return os.path.join(self.get_plugin_data_folder(), screenlink.BACKUP_DIR)
+
+    def _screen_idle(self, what):
+        """A session shows on the touchscreen (it leaves the page it was on), and a write changes
+        what Luban will use: neither while anything runs."""
+        if self._running():
+            raise ValueError("a job is running: %s when it has finished" % what)
+        if self._printer.is_printing() or self._printer.is_paused():
+            raise ValueError("the printer is busy with a job: %s when it has finished" % what)
+        b = self._grbl
+        if b is not None and (getattr(b, "job", None) is not None or b.state() != "Idle"):
+            raise ValueError("LightBurn is running a job or a jog: %s when it is idle" % what)
+
+    def _screen_own(self):
+        """OctoBurn's side of the comparison, from what it already holds: no serial line."""
+        own = dict(homed=bool(self._homed), door=self._door_known(), focus=None, module=None,
+                   dot=bool(self._read_json(os.path.join(CLOSEUP_DIR, DOT_MODEL_FILE))))
+        try:
+            config = self._checked_loose()
+        except ValueError as exception:
+            own["focus_why"] = str(exception)
+            return own
+        name = config.get("selected_module")
+        module = next((m for m in config["laser_modules"] if m["name"] == name), None)
+        own["module"] = name or None
+        if module is None:
+            own["focus_why"] = "no laser module is picked (Calibrate tab, Laser module)"
+        elif config.get("flat_bed_z") is None:
+            own["focus_why"] = "the Bed height is not set (Settings > OctoBurn)"
+        elif module.get("focus_offset") is None:
+            own["focus_why"] = "the %s's focus offset is not set (Calibrate tab, Focus offset)" % name
+        else:
+            own["focus"] = float(config["flat_bed_z"]) + float(module["focus_offset"])
+            own["focus_from"] = "bed height %g + %s focus offset %g" % (config["flat_bed_z"], name, module["focus_offset"])
+        return own
+
+    def _screen_preview(self, screen):
+        """OctoBurn's camera calibration as the touchscreen stores one, beside what the touchscreen
+        holds (screen: screenlink.read_calibration's answer). Never raises for what is missing on
+        OctoBurn's side: the answer then holds "error", a sentence, and no points."""
+        out = dict(screen=screenlink.as_lists(screen), octoburn=None, differences=None, worst_px=None, worst_mm=None,
+                   note=None, error=None, machine=None, pose=None, tolerance_mm=screenlink.CAMERA_TOLERANCE,
+                   screen_text="stored" if screen is not None else "none stored", octoburn_text="no calibration in use",
+                   backups=[dict(name=b["name"], time=b["time"], why=b["why"], restorable=b["calibration"] is not None)
+                            for b in screenlink.backups(self._screen_folder())])
+        try:
+            model = self._closeup_model()
+            if model is None:
+                broken = self._damaged.get(os.path.join(CLOSEUP_DIR, CAMERA_MODEL_FILE))
+                raise ValueError(broken or "OctoBurn has no camera calibration in use: calibrate the close-up camera "
+                                           "first (Calibrate tab, Close-up camera and red dot)")
+            out["octoburn_text"] = "in use since %s" % time.strftime("%Y-%m-%d", time.localtime(
+                self._closeup_model_since() or model.created))
+            self._frame_guard()
+            self._frame_file_guard(model.frame, "the close-up camera was calibrated",
+                                   "Calibrate the camera again (Calibrate tab, Close-up camera and red dot)")
+            bed = self._settings.get(["flat_bed_z"])
+            if bed is None or bed == "":
+                raise ValueError("the Bed height is not set (Settings > OctoBurn), so the camera's height above the "
+                                 "bed is not known")
+            machine = screenlink.machine_model(self._screen_store().load().get("series"))
+            if machine is None:
+                raise ValueError("which Snapmaker this is has not been read from the touchscreen yet: press Read the "
+                                 "touchscreen and accept the request on its screen")
+            pose = screenlink.PHOTO_POSE[machine]
+            d_bed = self._d_bed(float(bed), 0.0, model)          # the bare bed: what the touchscreen calibrates on
+            out.update(machine=machine, pose=list(pose))
+            out["note"] = screenlink.height_note(model, pose, d_bed)
+            corners, own = (screen or {}).get("corners"), None
+            if corners:
+                try:
+                    own = dict(points=screenlink.own_points(model, pose, corners, d_bed), corners=corners)
+                except ValueError:
+                    out["note"] = " ".join(filter(None, [
+                        "The touchscreen's corners are not all in its photo, so its calibration cannot be right; "
+                        "OctoBurn's is worked out for a square under the camera instead.", out["note"]]))
+            if own is None:
+                corners = screenlink.default_corners(pose, model, screenlink.SQUARE[machine])
+                own = dict(points=screenlink.own_points(model, pose, corners, d_bed), corners=corners)
+            elif screen is not None:
+                diffs = screenlink.differences(model, pose, screen, own, d_bed)
+                out.update(differences=diffs, worst_px=max(d["px_off"] for d in diffs),
+                           worst_mm=max(d["mm_off"] for d in diffs))
+            out["octoburn"] = screenlink.as_lists(own)
+        except ValueError as exception:
+            out["error"] = str(exception)
+        return out
+
+    def _screen_wait_run(self, link, record):
+        try:
+            state, status = link.wait(self.SCREEN_ACCEPT_S, self.SCREEN_POLL_S, stop=lambda: record.get("stop"))
+            if state == "granted":
+                link.close()
+            record.update(state=state, status=status, time=time.time())
+        except Exception as exception:                       # noqa: BLE001
+            if not isinstance(exception, screenlink.ScreenError):
+                self._logger.exception("the touchscreen link's wait failed")
+            record.update(state="error", message=str(exception), time=time.time())
+
+    def _screen_session(self):
+        """(state, status, message). state: "linked" with the touchscreen's status; "waiting" while
+        a request is on the touchscreen for someone to accept; "refused" once after one was not
+        accepted. A request that waits is polled by a thread, because the touchscreen drops one
+        it has not heard from for 5 s."""
+        with self._screen_lock:
+            record = self._screen_wait
+            if record is not None and record["thread"].is_alive():
+                left = max(0.0, record["until"] - time.time())
+                return "waiting", None, ("Accept the request on the touchscreen now: it shows a prompt. Waiting %d s "
+                                         "more." % round(left))
+            self._screen_wait = None
+            if record is not None and time.time() - record.get("time", 0.0) < 30.0:
+                if record["state"] == "granted":
+                    self._log_line("Touchscreen link: the request was accepted on the touchscreen.")
+                    return "linked", record["status"], None
+                if record["state"] == "error":
+                    raise ValueError(record["message"])
+                return "refused", None, ("The request was not accepted on the touchscreen (refused there, or not "
+                                         "answered in %d s). Press Read the touchscreen to ask again."
+                                         % round(self.SCREEN_ACCEPT_S))
+            link = screenlink.Link(self._screen_client(), self._screen_store())
+            state, status = link.open()
+            if state == "gone":                                  # dropped between the two requests: ask once more
+                state, status = link.open()
+            if state == "granted":
+                link.close()
+                return "linked", status, None
+            if state != "pending":
+                raise ValueError("the touchscreen dropped the request at once: try again")
+            record = dict(state="waiting", until=time.time() + self.SCREEN_ACCEPT_S)
+            record["thread"] = threading.Thread(target=self._screen_wait_run, args=(link, record),
+                                                name="laserheightprobe-screenlink", daemon=True)
+            self._screen_wait = record
+            record["thread"].start()
+            self._log_line("Touchscreen link: asked the touchscreen for a session; it must be accepted on its screen.")
+            return "waiting", None, ("Accept the request on the touchscreen now: it shows a prompt. Waiting up to "
+                                     "%d s." % round(self.SCREEN_ACCEPT_S))
+
+    def _api_screen_read(self, data):
+        """Read what the touchscreen keeps and compare it with OctoBurn's own: rows of value,
+        touchscreen, OctoBurn, verdict. The first time (and whenever the touchscreen has forgotten
+        the token) the answer is state "waiting": someone must accept the request on the
+        touchscreen, and the page asks again until it is "linked". Moves nothing."""
+        self._screen_idle("read the touchscreen")
+        client = self._screen_client()
+        screen = screenlink.read_calibration(client)             # needs no session: also proves the address
+        state, status, message = self._screen_session()
+        preview = self._screen_preview(screen)
+        return dict(ok=True, state=state, message=message, time=time.time(),
+                    rows=screenlink.compare(status, preview, self._screen_own()), preview=preview)
+
+    def _api_screen_calib_preview(self, data):
+        """The touchscreen's camera calibration, OctoBurn's worked out the same way, and how far
+        apart they are per corner (pixels, and millimetres at the bed). Reads only."""
+        return dict(ok=True, preview=self._screen_preview(screenlink.read_calibration(self._screen_client())))
+
+    def _api_screen_calib_push(self, data):
+        """Write OctoBurn's camera calibration to the touchscreen, for Luban's camera capture. The
+        touchscreen's own is saved first (the data folder, under the time), then OctoBurn's is
+        written, read back and compared. Only with confirm: true; never by itself."""
+        if data.get("confirm") is not True:
+            raise ValueError("this replaces the camera calibration the touchscreen holds: send confirm: true")
+        self._screen_idle("push the camera calibration")
+        client = self._screen_client()
+        screen = screenlink.read_calibration(client)
+        preview = self._screen_preview(screen)
+        if preview["error"]:
+            raise ValueError(preview["error"])
+        try:
+            backup = screenlink.save_backup(self._screen_folder(), screen, "before a push")
+        except Exception as exception:                       # noqa: BLE001
+            raise ValueError("the touchscreen's own calibration could not be saved first (%s): nothing was sent"
+                             % exception)
+        own = screenlink.clean_calibration(preview["octoburn"])
+        now = screenlink.write_calibration(client, own)
+        self._log_line("Touchscreen link: OctoBurn's camera calibration was written to the touchscreen and read back. "
+                       "What it held before is saved as %s." % backup)
+        return dict(ok=True, backup=backup, restorable=screen is not None, preview=self._screen_preview(now))
+
+    def _api_screen_calib_restore(self, data):
+        """Write a saved calibration back to the touchscreen: the named one (name), else the
+        newest. What the touchscreen holds now is saved first, so a restore can itself be undone.
+        Only with confirm: true."""
+        if data.get("confirm") is not True:
+            raise ValueError("this replaces the camera calibration the touchscreen holds: send confirm: true")
+        self._screen_idle("restore the touchscreen's camera calibration")
+        name = data.get("name")
+        if name is not None and not isinstance(name, str):
+            raise ValueError("name must be the name of a saved calibration")
+        folder = self._screen_folder()
+        name, saved = screenlink.load_backup(folder, name)
+        client = self._screen_client()
+        screen = screenlink.read_calibration(client)
+        if screen is not None and screenlink.same_calibration(screen, saved):
+            return dict(ok=True, restored=name, changed=False, backup=None, preview=self._screen_preview(screen))
+        try:
+            backup = screenlink.save_backup(folder, screen, "before a restore")
+        except Exception as exception:                       # noqa: BLE001
+            raise ValueError("what the touchscreen holds now could not be saved first (%s): nothing was sent" % exception)
+        now = screenlink.write_calibration(client, saved)
+        self._log_line("Touchscreen link: the saved camera calibration %s was written back to the touchscreen and read "
+                       "back. What it held before is saved as %s." % (name, backup))
+        return dict(ok=True, restored=name, changed=True, backup=backup, preview=self._screen_preview(now))
 
     def _bed_plane_proven(self, at, source):
         """The focus was just proven at machine (x, y) with the slope not followed (a focus

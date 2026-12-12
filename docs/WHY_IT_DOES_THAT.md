@@ -22,6 +22,7 @@ Contents:
 - [LightBurn is refused or ignored](#lightburn-is-refused-or-ignored)
 - [Photos and close-ups](#photos-and-close-ups)
 - [The red dot](#the-red-dot)
+- [The touchscreen](#the-touchscreen)
 - [The rotary](#the-rotary)
 - [My print was cancelled, or a line was not sent](#my-print-was-cancelled-or-a-line-was-not-sent)
 - [The filament pause](#the-filament-pause)
@@ -384,6 +385,20 @@ your bed's height and your **Module gap**: 88 mm on the first machine (focus at 
 - **Change it:** the heights are fixed. If nothing as tall as **Tallest object** is on the bed,
   lower that setting to the height the message names. It does not know what is really on the bed:
   the setting is your word for it.
+
+## The touchscreen
+
+| What you see | The rule | Why | Change it |
+|---|---|---|---|
+| The touchscreen asks whether to accept a connection when I press **Read the touchscreen** | The first read asks the touchscreen for a session, and someone must accept it there within 90 seconds | The touchscreen gives its focus height and work origin only to a program it has accepted. The camera calibration needs no acceptance | Fixed. Accepted once, it is not asked again |
+| The touchscreen leaves the page it was on for a few seconds at each read | A session shows the touchscreen's remote page. OctoBurn ends the session as soon as it has the answer | That is how the touchscreen shows any program that is connected to it | Fixed. Do not read while you are in the middle of something on the touchscreen |
+| **Read the touchscreen** is refused during a job | Not while a routine, a print or a LightBurn job runs | The touchscreen changes page, and a job is no time to change what Luban will use | Fixed |
+| "the touchscreen is busy with another connection" | The touchscreen holds one session at a time | Luban is connected, or a request still waits on its screen | Close Luban's connection |
+| A focus 0.6 mm apart is called "They agree" | Within 1.0 mm | The touchscreen keeps its focus height in whole millimetres | Fixed |
+| The camera row says the two differ by about 5 mm, and nothing was changed | The touchscreen's photo position is machine X, Y, Z as numbers. With its Quick Swap Kit setting on, the same numbers are a place 15 mm higher | A calibration made before the setting no longer fits the photo | **Push OctoBurn's camera calibration to the touchscreen**, or run the touchscreen's own camera calibration again |
+| A file appears in the data folder at each push or restore | What the touchscreen held is saved first, the last 20 | The touchscreen keeps one calibration and no history | Fixed |
+| Pressing **Restore** twice brings the pushed calibration back | A restore saves what it replaces, and the newest saved one is what Restore writes | So a restore can be undone | Fixed |
+| OctoBurn never changes the touchscreen's focus height | Only the camera calibration can be written | The touchscreen as delivered takes nothing else from another program. Use **Touch Platform** on it | Fixed |
 
 ## The rotary
 

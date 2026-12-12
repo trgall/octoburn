@@ -220,6 +220,11 @@ tenths of a millimetre, during every flat job. The Burn pane says so beside the 
 slope first with the focus ladder at three places:
 [the bed slope](CALIBRATION.md#bed-slope-keeping-a-large-job-in-focus).
 
+**Jobs from the touchscreen or from Luban.** They use the touchscreen's own focus height and
+camera calibration, not OctoBurn's. The **Touchscreen** card on the Calibrate pane reads them and
+says where the two differ, and can copy OctoBurn's camera calibration to the touchscreen for
+Luban's camera capture: [the touchscreen](CALIBRATION.md#the-touchscreen-what-it-keeps-for-itself).
+
 ## 4. Seeing the work: overview and close-up
 
 The 10W has a camera in it. The 2W IR does not, so the camera options hide when it is fitted.

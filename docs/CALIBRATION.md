@@ -6,10 +6,12 @@ calibration**, and how to read what the page tells you on the way.
 Everything here happens on the **Calibrate** pane of the OctoBurn tab, in the card **Close-up
 camera and red dot**. Words you do not know are in the [glossary](GLOSSARY.md).
 
-Three sections at the end are not about the camera: the
+Four sections at the end are not about calibrating the camera: the
 [focus ladder](#focus-ladder-finding-the-focus-with-a-burn), which checks the laser's focus height
 with a burn, the [bed slope](#bed-slope-keeping-a-large-job-in-focus), which keeps a large flat job
-in focus on a bed that is not level with the head's travel, and a list of
+in focus on a bed that is not level with the head's travel, the
+[touchscreen](#the-touchscreen-what-it-keeps-for-itself), which compares what the Snapmaker
+touchscreen keeps with what OctoBurn keeps, and a list of
 [every file a calibration needs](#files-a-calibration-needs-and-where-octoburn-serves-them).
 
 > **Safety.** Photographing the board moves the head by itself for about 10 to 25 minutes, down to
@@ -688,6 +690,92 @@ box. `bed_plane_set` with `ax`, `ay` (mm per 100 mm, each within 0.5 either way)
 `confirm: true` stores a slope known from elsewhere. `bed_plane_anchor` with `x`, `y` and
 `confirm: true` is **Set this place**. The status carries `bed_plane`. The
 [README](../README.md#bed-slope-flat-mode-follows-it) has the details.
+
+## The touchscreen: what it keeps for itself
+
+The Snapmaker touchscreen keeps calibrations of its own, apart from OctoBurn's. A job you start
+from the touchscreen, or from Luban, uses the touchscreen's. A job from LightBurn through OctoBurn
+uses OctoBurn's. Nothing keeps the two the same, so after a change on one side (a focus ladder, a
+new camera calibration, the touchscreen's Quick Swap Kit setting) they can be millimetres apart
+without either saying so.
+
+The card **Touchscreen** on the **Calibrate** pane reads the touchscreen's values and lays them
+beside OctoBurn's. It uses the address in **Touchscreen address** (Settings, OctoBurn), the same
+one the head camera's photos come from.
+
+### Reading it
+
+Press **Read the touchscreen**. The first time, the touchscreen shows a request to connect: accept
+it there within 90 seconds. After that it is read without a tap, until the touchscreen forgets
+(a reset, or more than ten other programs accepted since).
+
+Reading moves nothing, fires nothing and changes nothing. It is refused while a job runs. Each
+read makes the touchscreen leave the page it was on for a few seconds:
+[why](WHY_IT_DOES_THAT.md#the-touchscreen).
+
+| Row | Touchscreen | OctoBurn | The verdict |
+|---|---|---|---|
+| **Laser focus on the bare bed** | Its focus height, which it keeps in whole millimetres | Bed height plus the fitted module's focus offset | They agree within 1.0 mm. Beyond that: "A laser job started from the touchscreen would focus N mm too high" (or too low). OctoBurn's own jobs are not affected. To put the touchscreen right, run **Touch Platform** on it |
+| **Work origin** | The origin set on the touchscreen, if any | OctoBurn uses none | With one set, OctoBurn refuses its modes: home from OctoPrint to clear it |
+| **Camera calibration** | Whether it holds one | The calibration in use | How far apart the two are at the bed. See below |
+| **Homed**, **Head fitted**, **Enclosure door** | What it says | What OctoBurn last heard | For information |
+| **Thickness measurement**, **Material thickness** | "not readable from the touchscreen" | | The touchscreen gives no way to read them |
+
+With the rotary module plugged in, the focus row is not compared: the touchscreen then gives the
+focus above the rotary module.
+
+### The camera calibration, and pushing it
+
+Luban's camera capture takes one photo from a fixed head position (on the A350: X232 Y178 Z290)
+and lays it on the bed using four points the touchscreen stores: where the corners of a 100 mm
+square, burned by the touchscreen's own camera calibration, are in that photo. OctoBurn's camera
+calibration knows the same thing more exactly, for any head position. The card works out the same
+four points from it and shows, for each corner, how far the touchscreen's point is from
+OctoBurn's: in pixels of the photo, and in millimetres at the bed.
+
+Up to 1.5 mm they agree: the touchscreen finds its corners no more exactly than that. A
+calibration made on the touchscreen before its Quick Swap Kit setting was switched on is about
+5 mm off afterwards, because the same photo position is 15 mm higher above the bed.
+
+**Push OctoBurn's camera calibration to the touchscreen** replaces the touchscreen's four points
+with OctoBurn's. It asks first. Then:
+
+1. What the touchscreen holds is saved in OctoBurn's data folder, under the time
+   (`screenlink/screen_camera_calibration-<time>.json`). If that fails, nothing is sent.
+2. OctoBurn's points are written to the touchscreen.
+3. They are read back and compared. If the touchscreen does not hold what was sent, the card says
+   what it holds.
+
+It changes where Luban's camera capture places its photo, and nothing else: not the focus, not
+the work origin, not OctoBurn. OctoBurn never pushes by itself.
+
+**Restore what the touchscreen held before** writes the newest saved calibration back, after
+saving what the touchscreen holds at that moment. So a second Restore undoes the first. The last
+20 are kept.
+
+The points are worked out for thin material on the bare bed, as the touchscreen's own
+calibration is. If the photo position is outside the head heights OctoBurn's camera was
+calibrated at, the card says by how much; more than 50 mm outside, it refuses.
+
+| Message | What it means | What to do |
+|---|---|---|
+| "the touchscreen's address is not set ..." | **Touchscreen address** is empty | Fill it in (Settings, OctoBurn) |
+| "the touchscreen at ... did not answer ..." | It is off, off the network, or the address is wrong | Check both, then read again |
+| "the touchscreen is busy with another connection ..." | Luban is connected, or another request waits on its screen | Close that, then read again |
+| "The request was not accepted on the touchscreen ..." | Nobody tapped within 90 seconds, or it was refused there | Press **Read the touchscreen** again |
+| "which Snapmaker this is has not been read from the touchscreen yet ..." | The camera calibration needs the machine's photo position, which comes with the first accepted read | Read, and accept on the touchscreen |
+| "the close-up camera was calibrated ... " (with the machine's travel) | OctoBurn's camera calibration is from before the travel changed | Calibrate the camera again |
+| "the touchscreen does not hold what was sent ..." | The read-back differs | Restore, or push again |
+
+### For the API
+
+`screen_read` answers `state` (`linked`, `waiting` while the request is on the touchscreen,
+`refused`), `rows` (each `key`, `label`, `screen`, `octoburn`, `verdict`, `tone`) and `preview`.
+`screen_calib_preview` answers `preview`: `screen` and `octoburn` (each `points` and `corners`),
+`differences` (per corner `px`, `px_off`, `mm`, `mm_off`), `worst_px`, `worst_mm`, `note`,
+`error`, `backups`. `screen_calib_push` and `screen_calib_restore` (optional `name`) need
+`confirm: true`. The session token is kept in `screenlink_token.json` in the data folder, and is
+in no answer, setting or log.
 
 ## Files a calibration needs, and where OctoBurn serves them
 
