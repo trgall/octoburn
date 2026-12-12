@@ -992,6 +992,61 @@
       <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: slopeMessage, visible: slopeMessage"></p>
     </details>
 
+    <details class="lhp-card lhp-details laserheightprobe-screen" id="lhp-go-screen">
+      <summary><i class="fas fa-tablet-alt"></i> Touchscreen <span class="muted" data-bind="text: screenState"></span></summary>
+      <p class="muted lhp-small">
+        The Snapmaker touchscreen keeps calibrations of its own, apart from OctoBurn's: the laser's focus height, a work origin
+        and the camera calibration that Luban's camera capture uses. A job started from the touchscreen or from Luban uses
+        those, not OctoBurn's. This reads them and lays them beside OctoBurn's own. Reading moves nothing and changes nothing.
+      </p>
+      <p class="muted lhp-small">
+        The first time, the touchscreen shows a request to connect: accept it there. The touchscreen leaves the page it was
+        on for a few seconds each time it is read.
+      </p>
+      <button class="btn btn-small btn-primary" data-bind="click: screenRead, enable: canProbe() && !running() && !screenBusy()"><i class="fas fa-sync"></i> Read the touchscreen</button>
+      <p class="lhp-msg" role="status" aria-live="polite" data-bind="text: screenMessage, visible: screenMessage"></p>
+      <table class="table table-condensed lhp-small lhp-calib-result" data-bind="visible: screenRows().length">
+        <thead>
+          <tr><th scope="col">Value</th><th scope="col">Touchscreen</th><th scope="col">OctoBurn</th><th scope="col">Verdict</th></tr>
+        </thead>
+        <tbody data-bind="foreach: screenRows">
+          <tr>
+            <th scope="row" data-bind="text: label"></th>
+            <td data-bind="text: screen"></td>
+            <td data-bind="text: octoburn"></td>
+            <td data-bind="text: verdict, css: {'text-success': tone === 'good', 'text-warning': tone === 'check' || tone === 'todo', 'muted': tone === 'none'}"></td>
+          </tr>
+        </tbody>
+      </table>
+      <div data-bind="visible: screenPreview">
+        <p><strong>Camera calibration for Luban's camera capture</strong></p>
+        <p class="lhp-small" data-bind="text: screenPreviewText"></p>
+        <table class="table table-condensed lhp-small lhp-calib-result" data-bind="visible: screenPoints().length">
+          <thead>
+            <tr><th scope="col">Corner (machine X, Y)</th><th scope="col">Touchscreen's point</th><th scope="col">OctoBurn's point</th><th scope="col">Apart in the photo</th><th scope="col">Apart at the bed</th></tr>
+          </thead>
+          <tbody data-bind="foreach: screenPoints">
+            <tr>
+              <td data-bind="text: corner"></td>
+              <td data-bind="text: theirs"></td>
+              <td data-bind="text: ours"></td>
+              <td data-bind="text: px"></td>
+              <td data-bind="text: mm"></td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="lhp-preview text-warning" data-bind="visible: screenNote, text: screenNote"></p>
+        <p class="text-warning lhp-small">
+          Pushing replaces the camera calibration the touchscreen holds with the one worked out from OctoBurn's camera
+          calibration. It changes where Luban's camera capture places its photo, and nothing else: not the focus, not OctoBurn.
+          What the touchscreen held is saved first, and Restore puts it back. OctoBurn never pushes by itself.
+        </p>
+        <button class="btn btn-small" data-bind="click: screenPush, enable: canProbe() && !running() && !screenBusy() && screenCanPush()">Push OctoBurn's camera calibration to the touchscreen</button>
+        <button class="btn btn-small" data-bind="click: screenRestore, enable: canProbe() && !running() && !screenBusy() && screenCanRestore()">Restore what the touchscreen held before</button>
+        <p class="muted lhp-small" data-bind="text: screenBackupText"></p>
+      </div>
+    </details>
+
     <!-- ko ifnot: rotaryOn -->
     <details class="lhp-card lhp-details laserheightprobe-calib" id="lhp-go-calib" data-bind="visible: uiHasCamera">
       <summary><i class="fas fa-camera"></i> Close-up camera and red dot <span class="muted" data-bind="text: closeupCalibState"></span></summary>

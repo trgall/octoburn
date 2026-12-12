@@ -59,6 +59,8 @@ def test_every_name_a_binding_uses_exists():
         "offsetText", "zText", "yText", "lengthText", "expected",
         # foreach: slopeRows (the bed slope's readings)
         "xText", "missText", "used", "usedText",
+        # foreach: screenRows and screenPoints (the Touchscreen card)
+        "screen", "octoburn", "verdict", "corner", "theirs", "ours", "px", "mm",
     }
     javascript = {"function", "return", "true", "false", "null", "undefined", "typeof", "new", "this", "var",
                   "Math", "String", "Number", "parseFloat", "parseInt", "window", "document", "event"}
