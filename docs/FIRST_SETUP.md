@@ -348,7 +348,8 @@ means, is in [CALIBRATION.md](CALIBRATION.md). In short:
    56 photos, the card estimates about 25 minutes, and the head comes down to Z40 (with a small
    module gap the lowest photos are taken higher, and the message under the buttons says from where).
 4. Press **Solve the lens**.
-5. Take the board off, tape plain paper down, burn the four crosses from LightBurn, tick the box
+5. Take the board off, tape plain paper down, burn the crosses from LightBurn (anywhere on the
+   paper: [step 4 of the calibration guide](CALIBRATION.md#step-4-burn-the-crosses)), tick the box
    again, press **Photograph the crosses (about 7 min)**, then **Line the camera up with the
    laser**.
 6. Read the result table. If the verdict is good, press **Use this calibration**.

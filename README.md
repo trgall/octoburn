@@ -1257,12 +1257,17 @@ bare bed, tick that the bed holds nothing else, **Photograph the board** (56 pho
 25 min), **Solve the lens**. Under the button, **How the photos are solved** has three boxes
 (place every printed corner from the photos; also work out each corner's height, for a board that
 does not lie flat; measure the print's size and the bed's slope from the head's moves): they
-start the way that board is normally solved. Take the board off and burn the four crosses (16 mm
-across, centred at LightBurn (60, 100), (200, 100), (60, 250), (200, 250)) on paper taped to the
-bed: the card has them as an SVG to import into LightBurn (`closeup_crosses.svg`). Its blue
-outline is the bed and must lie on LightBurn's work area, with that layer's output switched off;
-OctoBurn never burns them itself. **Photograph the crosses** (about 7 min), **Line the camera up
-with the laser**. The card's title says which calibration is in use
+start the way that board is normally solved. Take the board off and burn three or more crosses (four are better) from
+LightBurn, anywhere on paper taped to the bed: the bridge keeps the laser-on lines of the last
+flat burn (`last_burn.json`), and the crosses step finds the crosses among them (two lines 8 to
+30 mm long, along X and Y, crossing in their middles, nothing else burned within 12 mm; spread
+out, not on one line). **Find the paper** reads the overview photo and says where the paper is in
+LightBurn's coordinates, or that it cannot tell. The card has four 16 mm crosses as an SVG to
+import into LightBurn and drag onto the paper (`closeup_crosses.svg`; at (60, 100), (200, 100),
+(60, 250), (200, 250) when its blue bed outline lies on the work area; switch that layer's output
+off). When the last burn was not a set of crosses the photos go to those four fixed places, as
+before. OctoBurn never burns them itself. **Photograph the crosses** (about 7 min), **Line the
+camera up with the laser**. The card's title says which calibration is in use
 and whether a new one is waiting. The new one is shown as a short table (camera fit, your print's
 measured size, bed slope, camera to laser) with a verdict for each row and one for the whole;
 good is 0.3 mm or less for the held-back photos and for the crosses, and the full numbers are
@@ -1287,7 +1292,10 @@ Letter sheets starts at Z80. The Camera pane shows the range beside its Stand-of
 setting is outside it, the pane and the calibration card say so and offer a button that sets it to
 the nearest height that works (nothing changes it without that button), and the refusal itself
 says what to set. The same steps are API commands:
-`closeup_calib_capture` with `clear: true`, `closeup_calib_solve`, `closeup_calib_tie`,
+`closeup_calib_capture` with `clear: true` (for `stage: "cross"`, `positions: "burn"` or
+`"fixed"` picks the last burn's crosses or the file's places; left out, the last burn's when it
+was a set of crosses), `closeup_calib_paper` (with `photo: true` to take a fresh overview when
+the last is older than 15 min), `closeup_calib_solve`, `closeup_calib_tie`,
 `closeup_calib_accept`, `closeup_calib_discard`, `closeup_calib_restore`, and `closeup_standoff`
 with `value` for the Stand-off button.
 The photos keep which board they are of and the thickness you gave for it: **Solve the lens**

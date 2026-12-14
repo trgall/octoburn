@@ -123,6 +123,12 @@ BED_PLANE_FILE = "bed_plane.json"       # the bed's slope that Flat mode may fol
 SESSION_NAME = re.compile(r"[0-9][0-9_-]{0,31}")
 # The tick box on the Calibrate tab's camera card that the calibration photos and the red dot need.
 CALIB_CLEAR_BOX = "The bed holds nothing but the board (or the crosses' paper)"
+# The paper check before the crosses are burned reads the overview photo: one this old or newer is
+# used as it is, an older one is taken again first (only when asked: photo true).
+PAPER_PHOTO_S = 15 * 60.0
+# A recorded cross is checked against the paper in the overview photo when that photo was taken no
+# longer than this before the burn (or any time after it): an older photo may show another sheet.
+PAPER_BEFORE_S = 2 * 3600.0
 # flat mode's lift on long moves (the setting flat_hop): its box beside Arm the laser, and the warning while it is off
 LIFT_BOX = "Lift the head on long moves"
 NO_LIFT = "No lift on long moves: keep the bed clear of anything taller than the work"
@@ -469,6 +475,7 @@ class LaserHeightProbePlugin(
         "closeup_clear": "PROBE",
         "burns_clear": "PROBE",
         "closeup_calib_capture": "PROBE",
+        "closeup_calib_paper": "PROBE",                      # may take the overview photo (the head moves)
         "closeup_calib_solve": "PROBE",
         "closeup_calib_tie": "PROBE",
         "closeup_calib_accept": "PROBE",
@@ -5748,7 +5755,148 @@ class LaserHeightProbePlugin(
     def _calib_status(self):
         found = self._calib_sessions()
         return dict(board=found.get("board"), cross=found.get("cross"), photos=self._calib_photos(found.get("board")),
-                    candidate=self._calib_candidate(), previous=self._model_previous())
+                    candidate=self._calib_candidate(), previous=self._model_previous(),
+                    burn=self._part("the crosses in the last burn", self._calib_burn_status))
+
+    # -- the crosses, wherever LightBurn burned them (crosses.py) ---------------------------------
+    def _last_burn_record(self):
+        """The last burn's record (burns.last_record: when, how it ended, a flat job's burned
+        lines), from memory or last_burn.json; None before any burn through the bridge."""
+        record = getattr(self, "_last_burn", None)
+        if record is None:
+            from . import burns
+            record = self._last_burn = self._read_json(burns.LAST_FILE)
+        return record if isinstance(record, dict) else None
+
+    def _calib_burn(self):
+        """The crosses in the last burn (crosses.usable), worked out once for each burn."""
+        from . import crosses
+        record = self._last_burn_record()
+        key = (record.get("time"), record.get("end")) if record else None
+        cached = getattr(self, "_calib_burn_cache", None)
+        if cached is None or cached[0] != key:
+            cached = self._calib_burn_cache = (key, dict(crosses.usable(record), time=(record or {}).get("time")))
+        return cached[1]
+
+    def _calib_burn_status(self):
+        """For the card: whether the last burn was a set of crosses, where they are and when they
+        were burned, and any that are off the paper seen in the overview photo. None before any
+        burn through the bridge."""
+        from . import crosses
+        found = self._calib_burn()
+        if found["time"] is None:
+            return None
+        marks = found["crosses"]
+        if marks:
+            text = "%d crosses found in the last burn, at LightBurn %s." % (len(marks), crosses.places(marks))
+        else:
+            text = ("The last burn cannot be used for the crosses: %s. Until crosses are burned, the photos are taken "
+                    "at the fixed places %s." % (found["why"], crosses.places([dict(x=x, y=y) for x, y in self.CROSSES_LB])))
+        notes = [n + "." for n in found["notes"]]
+        off = self._calib_off_paper(found) if marks else []
+        if off:
+            notes.append("The cross%s at %s %s not wholly on the paper seen in the overview photo: check the paper "
+                         "before photographing." % ("" if len(off) == 1 else "es", crosses.places(off),
+                                                    "is" if len(off) == 1 else "are"))
+        return dict(time=found["time"], usable=bool(marks), crosses=[[c["x"], c["y"]] for c in marks],
+                    sizes=[c["size"] for c in marks], text=text, notes=notes, off_paper=[[c["x"], c["y"]] for c in off])
+
+    def _calib_off_paper(self, found):
+        """The recorded crosses that are not on the paper in the overview photo, when there is a
+        photo from about the time of the burn and the paper can be found in it; else []."""
+        from . import crosses
+        pose = self._overview_pose()
+        if (not pose or not pose.get("time") or pose["time"] < found["time"] - PAPER_BEFORE_S
+                or str(self._config().get("closeup_base") or "").strip().lower() == "usb"):
+            return []
+        try:
+            paper = self._paper()
+        except Exception:                                    # noqa: BLE001 - a warning only: never the status' business
+            return []
+        return crosses.off_paper(paper["polygon"], found["crosses"]) if paper.get("found") else []
+
+    def _paper(self):
+        """The sheet of paper in the overview photo, in LightBurn mm (cvio.find_paper through the
+        camera's calibration), worked out once for each photo: dict(found, text, time, rough and,
+        when found, polygon, bounds, safe, margin, clipped). With no calibration in use the
+        candidate or the nominal camera places it, to about 15 mm (rough). Moves nothing."""
+        from . import compositor, crosses, cvio
+        pose, jpeg = self._overview_pose(), self._headcam_bytes()
+        if not pose or not jpeg:
+            raise ValueError("there is no overview photo yet")
+        model, rough = self._closeup_model(), False
+        if model is None:
+            model, rough = self._read_candidate() or self._calib_guess(), True
+        key = (pose.get("time"), model.created, rough)
+        cached = getattr(self, "_paper_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        config = self._checked_loose()
+        o = self._beam_offset(config, config_module.find_module(config["laser_modules"], "10W"))
+        platform, bed = self._platform(config), self._bed_z(config)
+        if bed is None:
+            raise ValueError(config_module.NO_BED_HEIGHT)
+        out = dict(found=False, time=pose.get("time"), rough=rough)
+        dz = self._closeup_bed(model)[1](pose["x"], pose["y"]) if pose.get("mesh") else 0.0
+        head, d_bed = (pose["x"], pose["y"], pose["z"] + dz), self._d_bed(bed, platform, model)
+        # only the work area is looked at: the enclosure's floor beside the bed is often as light as paper
+        w, h, steps = compositor.BED_W, compositor.BED_H, [i / 8.0 for i in range(8)]
+        area = ([(w * a, 0.0) for a in steps] + [(w, h * a) for a in steps]
+                + [(w * (1 - a), h) for a in steps] + [(0.0, h * (1 - a)) for a in steps])
+        try:
+            keep = model.project(head, [[x + o[0], y + o[1], 0.0] for x, y in area], d_bed)
+            seen = cvio.find_paper(cvio.decode(jpeg), keep)
+        except CloseupError as exception:
+            out["text"] = ("The paper could not be found reliably: %s. Nothing is guessed: check by eye that the paper "
+                           "covers where the crosses will be burned." % exception)
+        else:
+            plane = model.to_plane(head, seen["polygon"], 0.0, d_bed)
+            polygon = [[round(float(x - o[0]), 1), round(float(y - o[1]), 1)] for x, y in plane]
+            margin = crosses.PAPER_MARGIN_ROUGH if rough else crosses.PAPER_MARGIN
+            box, safe = crosses.bounds(polygon), crosses.safe_box(polygon, margin)
+            text = "Paper found: it covers LightBurn X %.0f to %.0f, Y %.0f to %.0f. " % (box[0], box[2], box[1], box[3])
+            if safe is None:
+                text += "It is too small to keep the crosses %g mm inside its edges." % margin
+            else:
+                safe = [round(v, 1) for v in safe]
+                text += ("Keep the crosses' centres inside X %.0f to %.0f, Y %.0f to %.0f (%g mm in from its edges)."
+                         % (math.ceil(safe[0]), math.floor(safe[2]), math.ceil(safe[1]), math.floor(safe[3]), margin))
+            if seen["edges"]:
+                text += " The paper runs off the edge of the photo, so on that side it reaches farther than the photo shows."
+            if rough:
+                text += (" No camera calibration is in use yet, so these places are good to about 15 mm only: stay well "
+                         "inside.")
+            out.update(found=True, polygon=polygon, bounds=box, safe=safe, margin=margin, clipped=bool(seen["edges"]),
+                       text=text)
+        self._paper_cache = (key, out)
+        return out
+
+    def _api_closeup_calib_paper(self, data):
+        """Where the paper is, before the crosses are burned: the light sheet on the darker bed
+        in the overview photo, in LightBurn mm, so the crosses can be dragged onto it. An overview
+        no older than PAPER_PHOTO_S is used as it is and nothing moves; an older one (or none) is
+        refused unless photo is true, which takes the ordinary overview photo first (head_photo:
+        the same move, the same refusals). found false, with the reason in text, when the paper
+        cannot be told from the bed: never a guess."""
+        from . import crosses
+        if str(self._config().get("closeup_base") or "").strip().lower() == "usb":
+            raise ValueError("the paper check reads the 10W's own overview photo, and the overview is set to come from "
+                             "the bed camera (closeup_base): check the paper by eye")
+        pose = self._overview_pose()
+        age = time.time() - pose["time"] if pose and pose.get("time") and self._headcam_bytes() else None
+        if age is None or age > PAPER_PHOTO_S:
+            if (data or {}).get("photo") is not True:
+                raise ValueError("%s: take the overview photo again first (Camera tab), or send photo: true to have it "
+                                 "taken now" % ("there is no overview photo yet" if age is None else
+                                                "the overview photo is %d min old, and the bed may have changed since"
+                                                % (age // 60)))
+            self._api_head_photo({})
+        out = dict(self._paper(), ok=True)
+        found = self._calib_burn()
+        if out["found"] and found["crosses"]:
+            out["off_paper"] = [[c["x"], c["y"]] for c in crosses.off_paper(out["polygon"], found["crosses"])]
+        self._log_line("Paper check: %s" % out["text"])
+        return out
 
     # -- the calibrations that were in use before ------------------------------------------------
     def _models_kept(self):
@@ -5858,9 +6006,14 @@ class LaserHeightProbePlugin(
         when that is lower) down to Z80 and never lower; board "split" (two Letter sheets side
         by side, 13 x 10 and 13 x 6 squares of 20 mm, laid by hand: target is the middle of the
         pair) is photographed the same way. paper_h: the board's thickness (0.1,
-        paper), kept for the solve. stage "cross": the four burned alignment crosses, 16 photos
-        at Z50/60 (higher when the candidate camera was fitted from higher up)."""
+        paper), kept for the solve. stage "cross": the burned alignment crosses, four photos of
+        each at Z50/60 (higher when the candidate camera was fitted from higher up). Where they
+        are: crosses ([[x, y], ...], LightBurn mm) when given; else positions "burn" (found in
+        the last burn sent from LightBurn, refused when that was not a set of crosses), "fixed"
+        (CROSSES_LB, the downloadable file's), or by default the last burn's when it was a set
+        of crosses and the fixed places when not."""
         from . import calib_solve
+        from .crosses import places as crosses_places
         stage = str((data or {}).get("stage") or "")
         name = str((data or {}).get("board") or "a4")
         if name not in calib_solve.BOARDS:
@@ -5919,7 +6072,7 @@ class LaserHeightProbePlugin(
                 raise ValueError("with %g mm on the bed the board would be photographed from up to Z%.0f, above the "
                                  "machine's Z limit (Z%.0f): calibrate on the bare laser platform" % (platform, top, z_max))
         elif stage == "cross":
-            crosses = self._points((data or {}).get("crosses") or self.CROSSES_LB, "crosses", XY_BOX)
+            crosses, positions, note = self._calib_crosses(data or {})
             # a candidate fitted from Z80 up (the large board) is tied from there up, not from below it
             candidate = self._read_candidate()
             if candidate is not None:
@@ -5946,6 +6099,11 @@ class LaserHeightProbePlugin(
             poses = [p for p in reach if p["cross"] in whole]
             if len(whole) < 2:
                 raise ValueError("the camera can reach only %d of the burned crosses: need 2" % len(whole))
+            if positions == "burn" and len(whole) < len(crosses):
+                # the fixed places have always been tied with whichever the camera reaches, without a word
+                gone = [dict(x=c[0], y=c[1]) for n, c in enumerate(crosses) if n not in whole]
+                note = "%s The camera cannot reach the cross%s at %s (it looks from the left of the beam): left out." % (
+                    note, "" if len(gone) == 1 else "es", crosses_places(gone))
         for p in poses:
             if not (minx <= p["x"] <= maxx and miny <= p["y"] <= maxy):
                 raise ValueError("a calibration photo needs the head at X%.1f Y%.1f, outside the machine's "
@@ -5970,7 +6128,8 @@ class LaserHeightProbePlugin(
         self._save_json(os.path.join(CLOSEUP_DIR, "calib", session, "poses.json"),
                          dict(stage=stage, o=list(o), flat_bed_z=bed, platform_height=platform, poses=tiles,
                               guess=aim, mesh=self._mesh_loaded(), board=name, paper_h=paper_h,
-                              frame=ctx.get("frame")))             # where the machine's travel ended for these photos
+                              frame=ctx.get("frame"),              # where the machine's travel ended for these photos
+                              positions=positions if stage == "cross" else None))
         shots = []
 
         def capture(x, y, z, sleep):
@@ -6006,8 +6165,39 @@ class LaserHeightProbePlugin(
                 raise
         if note:
             self._log_line(note)
-        return dict(started=True, session=session, photos=len(tiles), lowest_z=lowest,
-                    highest_z=max(p["z"] for p in poses), note=note)
+        out = dict(started=True, session=session, photos=len(tiles), lowest_z=lowest,
+                   highest_z=max(p["z"] for p in poses), note=note)
+        if stage == "cross":
+            out.update(positions=positions, crosses=sorted(set(tuple(p["lb"]) for p in poses)))
+        return out
+
+    def _calib_crosses(self, data):
+        """Where the cross photos go: (crosses [[x, y], ...] in LightBurn mm, "given", "burn" or
+        "fixed", a note for the user or None). See closeup_calib_capture."""
+        from . import crosses as crosses_mod
+        positions = str(data.get("positions") or "auto").strip().lower()
+        if positions not in ("auto", "burn", "fixed"):
+            raise ValueError("positions must be burn (the crosses found in the last burn), fixed (the downloadable "
+                             "file's places) or left out")
+        if data.get("crosses"):
+            return self._points(data["crosses"], "crosses", XY_BOX), "given", None
+        fixed = [list(c) for c in self.CROSSES_LB]
+        if positions == "fixed":
+            return fixed, "fixed", None
+        found = self._calib_burn()
+        if found["crosses"]:
+            marks = self._points([[c["x"], c["y"]] for c in found["crosses"]], "crosses", XY_BOX)
+            note = "Photographing the %d crosses found in the last burn, at LightBurn %s.%s" % (
+                len(marks), crosses_mod.places(found["crosses"]), "".join(" %s." % n for n in found["notes"]))
+            return marks, "burn", note
+        if positions == "burn":
+            raise ValueError("%s%s: burn the crosses from LightBurn first, or send positions: fixed for the file's places"
+                             % (found["why"][:1].upper(), found["why"][1:]))
+        note = None
+        if found["time"] is not None:
+            note = ("The last burn is not a set of crosses (%s), so the photos are taken at the fixed places %s."
+                    % (found["why"], crosses_mod.places([dict(x=x, y=y) for x, y in fixed])))
+        return fixed, "fixed", note
 
     def _calib_paper(self, value):
         """The calibration board's thickness in mm, checked."""
@@ -6908,6 +7098,7 @@ class LaserHeightProbePlugin(
                 self._burns().update(entry["id"], closeup=dict(entry["closeup"], status="stopped",
                                                                message="Interrupted: OctoPrint restarted during the close-up."))
         self._grbl.burn_watch = self._burns_tracker().move
+        self._grbl.stop_watch = self._burns_tracker().stopped
         threading.Thread(target=self._burns_loop, name="laserheightprobe-burns", daemon=True).start()
 
     def _burns_loop(self):
@@ -6939,6 +7130,9 @@ class LaserHeightProbePlugin(
     def _burns_record(self, job):
         """A finished burn: into the history, then its close-up, or why there is none."""
         from . import burns
+        # kept whole (a flat job's burned lines too), for the crosses step of the camera calibration
+        self._last_burn = burns.last_record(job)
+        self._save_json(burns.LAST_FILE, self._last_burn)
         entry = burns.entry_for(job, self._burns_watts(job))
         if not self._settings.get_boolean(["burn_closeup_after"]):
             closeup = dict(status="off", message="Close-up after a burn is off in the settings.")

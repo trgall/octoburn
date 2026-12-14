@@ -341,6 +341,7 @@ class Bridge(object):
         self.pointer = None                                    # dict(kind, s_max | dx, dy, until)
         self.machine_z = None                                  # where the head is, from M114 at a stop
         self.burn_watch = None                                 # fn(mv, start, context): each burn move (Recent burns)
+        self.stop_watch = None                                 # fn(): a stop that cut moves short (the last burn's record)
 
     # -- context -------------------------------------------------------------
 
@@ -776,6 +777,7 @@ class Bridge(object):
     def _stop_locked(self):
         """Drop everything not yet written to the printer (the glue's sending hook drops lines
         of an old generation that are still in OctoPrint's queue), quickstop, laser off."""
+        cut = bool(self.queue or self.inflight) or self.clock() < self.busy_until
         self.gen += 1
         self.queue.clear()
         self.inflight.clear()
@@ -792,6 +794,12 @@ class Bridge(object):
         if self.emitter is not None:
             self.emitter.laser_off()
             self.emitter.prev = None                           # next motion: preamble, then up
+        if cut and self.stop_watch is not None:
+            try:
+                self.stop_watch()                              # told only; a watcher failure never gets in a stop's way
+            except Exception:                                  # noqa: BLE001
+                if self.log:
+                    self.log.exception("GRBL bridge: stop watcher")
         self.cond.notify_all()
 
     def _soft_stop_locked(self):

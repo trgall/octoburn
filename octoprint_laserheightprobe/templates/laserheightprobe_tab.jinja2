@@ -1119,12 +1119,19 @@
             <label class="checkbox"><input type="checkbox" data-bind="checked: closeupCalibRuler, enable: !running()">
               Measure the print's real size and the bed's slope from the head's own moves (normally on; off takes the print as exactly true size and the bed as level)</label>
           </details></li>
-        <li>Take the board off and tape fresh paper flat on the bed. Burn the four alignment crosses from LightBurn:
+        <li>Take the board off and tape fresh paper flat on the bed. To see where the paper is in LightBurn's coordinates:
+          <button class="btn btn-small" data-bind="click: closeupCalibFindPaper, enable: canProbe() && printerReady() && !running()"
+            title="Finds the light sheet on the dark bed in the overview photo. If that photo is older than 15 minutes the head goes to the photo spot and takes a new one first.">Find the paper (overview photo)</button>
+          <span class="lhp-small" role="status" aria-live="polite" data-bind="text: closeupCalibPaperText, visible: closeupCalibPaperText"></span>
+          Then burn three or more alignment crosses (four are better) from LightBurn, anywhere on the paper: spread them out like the
+          corners of a box, 10 mm or more in from the paper's edges and 25 mm or more apart. Each cross is two lines 8 to 30 mm long, one along X and one along Y,
+          crossing in their middles. To start from a file,
           <a href="plugin/laserheightprobe/closeup_crosses.svg" download="octoburn-crosses.svg"><i class="fas fa-download"></i> download the crosses (SVG)</a>
-          and import the file. Its blue outline is the bed (320 x 350 mm): it must lie exactly on LightBurn's work area, and its layer's
-          output must be switched off so that only the crosses burn. Each cross is 16 mm across; their centres are at LightBurn
-          (60, 100), (200, 100), (60, 250) and (200, 250): check one before you burn. Burn them as thin lines, just dark enough to see.
-          OctoBurn never burns them for you. Then photograph them before anything moves:
+          and import it: four crosses 16 mm across, which you may drag onto the paper. Its blue outline is the bed (320 x 350 mm);
+          its layer's output must be switched off so that only the crosses burn. Burn them as thin lines, just dark enough to see,
+          in flat mode from LightBurn through OctoBurn, which notes where each was burned. OctoBurn never burns them for you.
+          <div class="lhp-small" data-bind="text: closeupCalibBurnText, css: {muted: !(closeupCalibInfo().burn && closeupCalibInfo().burn.notes.length)}"></div>
+          Then photograph them before anything moves:
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('cross'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the crosses (about 7 min)</button>
           <button class="btn btn-small" data-bind="click: closeupCalibTie, enable: canProbe() && !running() && closeupCalibInfo().cross && closeupCalibInfo().candidate">Line the camera up with the laser</button></li>
         <li>For the red dot: draw a box on flat paper on the Camera tab with nothing tall to its right (the dot's light comes in from

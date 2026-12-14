@@ -400,6 +400,8 @@ The tab knows which head is fitted and changes with it.
   red dot calibrations. You rarely need it. Redo the focus offset after a module or head change.
   The camera card's title says which calibration is in use. Its steps give you the board to print
   (a true-size PDF with a 100 mm line to check) and the crosses to burn from LightBurn (an SVG).
+  The crosses may be burned anywhere on the paper: OctoBurn finds them in the last burn LightBurn
+  sent, and **Find the paper** says where the paper is before you burn.
   A new calibration is shown as a short table with a verdict and is not used until you press
   **Use this calibration**, which asks first and keeps the one it replaces. **Go back to the
   previous calibration** undoes it. [CALIBRATION.md](CALIBRATION.md) walks through all of it.

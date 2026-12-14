@@ -28,7 +28,7 @@ The card numbers its own steps 1 to 5. This page splits them further:
 |---|---|
 | 1. Board, and its thickness | [Step 1](#step-1-print-the-board-at-true-size-and-tape-it-down) |
 | 2. The tick box, Photograph the board, Solve the lens | [Steps 2](#step-2-photograph-the-board) and [3](#step-3-solve-the-lens) |
-| 3. The crosses | [Steps 4](#step-4-burn-the-four-crosses) and [5](#step-5-photograph-the-crosses-and-line-the-camera-up-with-the-laser) |
+| 3. The crosses | [Steps 4](#step-4-burn-the-crosses) and [5](#step-5-photograph-the-crosses-and-line-the-camera-up-with-the-laser) |
 | 4. The red dot | After step 6: see [Use this calibration](#step-6-use-this-calibration) |
 | 5. Use this calibration, Go back to the previous calibration | [Step 6](#step-6-use-this-calibration) |
 
@@ -42,7 +42,7 @@ markers and the red dot all need it.
 It has two halves:
 
 1. **The lens.** From photos of a printed board taken from many known head positions.
-2. **Where the camera is against the laser beam.** From photos of four crosses the beam burned at
+2. **Where the camera is against the laser beam.** From photos of crosses the beam burned at
    known places.
 
 **What it buys.** Each figure below was measured on one Snapmaker A350. Yours are in the result
@@ -207,33 +207,57 @@ Under the table, notes from the solve are listed in full, and **Details (the num
 has every figure, for a bug report. **Discard this attempt** throws the new calibration away; the
 one in use and the photos stay, and **Solve the lens** makes a new one from the same photos.
 
-## Step 4. Burn the four crosses
+## Step 4. Burn the crosses
 
 The lens is now known. What is still missing is where the camera sits against the beam. You burn
-four crosses at places OctoBurn knows, and it photographs them.
+crosses from LightBurn, anywhere on the paper, and OctoBurn photographs them. It knows where they
+are because the burn goes through its LightBurn bridge: every line LightBurn burns in flat mode
+is noted, and the crosses are found among the lines of the last burn.
 
-**You need:** fresh plain paper taped flat on the bare bed, covering about X 50 to 210 and Y 90 to
-260 in LightBurn's coordinates. The board is off the bed.
+**You need:** fresh plain paper taped flat on the bare bed. The board is off the bed. Any sheet
+big enough to spread the crosses will do; it no longer has to cover fixed places.
 
-1. In the card press **download the crosses (SVG)** and import the file into LightBurn.
-2. The file holds a **blue outline of the bed** (320 x 350 mm) and **four crosses**, each 16 mm
-   across. Move the import so that the blue outline lies exactly on LightBurn's work area. Then
-   the crosses are centred at (60, 100), (200, 100), (60, 250) and (200, 250). Click one and check
-   its position before you burn.
+1. Press **Find the paper (overview photo)**. If the overview photo is older than 15 minutes the
+   head goes to the photo spot and takes a new one first; otherwise nothing moves. The card then
+   says where the paper is, for example "Paper found: it covers LightBurn X 13 to 229, Y 32 to
+   311. Keep the crosses' centres inside X 23 to 219, Y 42 to 301". When the paper cannot be told
+   from the bed (a light bed, glare, other light things on it) the card says so and guesses
+   nothing: place the crosses by eye.
+2. In the card press **download the crosses (SVG)** and import the file into LightBurn. It holds a
+   **blue outline of the bed** (320 x 350 mm) and **four crosses**, each 16 mm across. With the
+   outline exactly on LightBurn's work area the crosses are centred at (60, 100), (200, 100),
+   (60, 250) and (200, 250). Drag them to wherever the paper is, or draw your own.
 3. **Switch the blue outline's layer off**: in LightBurn's Cuts / Layers list, turn off **Output**
    for that layer. Only the crosses must burn.
-4. Use **Start From: Absolute Coords**. Burn the crosses as thin lines, just dark enough to see.
+4. Use **Start From: Absolute Coords**. Burn the crosses as thin lines (Line mode, not Fill), just
+   dark enough to see.
 5. On the Burn pane set flat mode on the bed with the paper's thickness, arm, and start from
    LightBurn. Disarm afterwards.
 
-OctoBurn never burns the crosses for you. **Do not touch the paper after the burn**: the photos
-must show the crosses exactly where the beam left them.
+What counts as a cross: two lines 8 to 30 mm long, one along X and one along Y (not turned),
+crossing in their middles, with nothing else burned within 12 mm. Burn at least three, and four
+are better; spread them like the corners of a box (at least 40 mm between the two farthest apart,
+and not all on one line), 10 mm or more inside the paper's edges. Other marks elsewhere on the
+paper do not matter. The camera looks from the left of the beam, so a cross within about 60 mm of
+the work area's right edge may be out of its reach; it is then left out, and the card says so.
+
+About ten seconds after the burn the card says what it found, for example "Last burn (...): 4
+crosses found in the last burn, at LightBurn (40, 60), (180, 60), (40, 220) and (180, 220)." If
+the last burn was not a set of crosses it says why, and the photos would then go to the four
+fixed places of the file, as they always did. If a cross lies off the paper seen in the overview
+photo, or the burn was stopped, it says that too.
+
+OctoBurn never burns the crosses for you, and never arms the laser. **Do not touch the paper
+after the burn**: the photos must show the crosses exactly where the beam left them. Burn nothing
+else through LightBurn before the photos: only the last burn is kept (it survives a restart of
+OctoPrint).
 
 ## Step 5. Photograph the crosses and line the camera up with the laser
 
 **You press:** tick the box of step 2 again, then **Photograph the crosses (about 7 min)**.
 
-**What moves:** the head goes over each cross in turn and takes four photos of it: three at Z50,
+**What moves:** the head goes over each cross of the last burn in turn (the four fixed places if
+the last burn was not a set of crosses) and takes four photos of it: three at Z50,
 a little apart, and one at Z60. After the large board or the two sheets they are taken at Z80 and
 Z90. The laser stays off.
 
@@ -790,7 +814,7 @@ a login, like the page itself.
 | Large board | The same, from a printer that takes big paper | step 1: **Tabloid (11 x 17 in) paper**, **A3 paper** | `closeup_board.pdf?board=large`, with `&paper=a3` for A3 |
 | Two Letter sheets | The same, as two sheets laid side by side | step 1: **sheet A**, **sheet B** | `closeup_board.pdf?board=split&sheet=a`, `...&sheet=b` |
 | Any board as a picture | The same pages as PNG images | no link | `closeup_board.png`, with the same `board` and `sheet` |
-| Alignment crosses (SVG) | Import into LightBurn and burn, to line the camera up with the laser ([step 4](#step-4-burn-the-four-crosses)) | step 3: **download the crosses (SVG)** | `closeup_crosses.svg` |
+| Alignment crosses (SVG) | Import into LightBurn and burn, to line the camera up with the laser ([step 4](#step-4-burn-the-crosses)) | step 3: **download the crosses (SVG)** | `closeup_crosses.svg` |
 | Focus ladder (G-code) | Print from OctoPrint's file list, to find the focus ([above](#focus-ladder-finding-the-focus-with-a-burn)). **Fires the laser** | Focus ladder: **Download the G-code** | `focus_ladder.gcode`, with `x`, `y`, `thickness`, `power`, `feed`, `top`, `step`, `count` |
 | Focus ladder, as a table | What the card shows before the download | Focus ladder: **Show the ladder** | `focus_ladder.json`, with the same arguments |
 
