@@ -40,7 +40,11 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_PREFS = os.path.join("~", "Library", "Preferences", "LightBurn", "prefs.ini")
+if os.name == "nt":                   # Windows keeps it under the user's local application data
+    DEFAULT_PREFS = os.path.join(os.environ.get("LOCALAPPDATA", os.path.join("~", "AppData", "Local")),
+                                 "LightBurn", "prefs.ini")
+else:
+    DEFAULT_PREFS = os.path.join("~", "Library", "Preferences", "LightBurn", "prefs.ini")
 DEFAULT_OCTOPRINT = "http://octopi.local"
 STATUS_PATH = "/api/plugin/laserheightprobe"
 CAMERA_NAME = "10W close-up"          # the name the tab and the docs give it
@@ -475,11 +479,15 @@ def read_api_key(path=None):
 
 
 def lightburn_running():
-    """True while LightBurn runs (pgrep). Refuses if that cannot be told."""
+    """True while LightBurn runs (pgrep; tasklist on Windows). Refuses if that cannot be told."""
     try:
+        if os.name == "nt":
+            out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq LightBurn.exe", "/NH"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, check=True).stdout
+            return b"lightburn.exe" in out.lower()
         return subprocess.run(["pgrep", "-x", "LightBurn"], stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL).returncode == 0
-    except OSError as exc:
+    except (OSError, subprocess.CalledProcessError) as exc:
         raise Refused("cannot tell whether LightBurn is running (%s)" % exc)
 
 

@@ -1394,7 +1394,7 @@ OctoBurn measured into LightBurn's settings, so no number is typed by hand. Pyth
 library only. It loads `lightburn_camera.py` from this checkout to build a missing camera.
 
 It reads OctoBurn's status (`GET /api/plugin/laserheightprobe`) and LightBurn's `prefs.ini`, on
-a Mac `~/Library/Preferences/LightBurn/prefs.ini`. The whole file is JSON, with the devices in
+a Mac `~/Library/Preferences/LightBurn/prefs.ini`, on Windows `%LOCALAPPDATA%\\LightBurn\\prefs.ini` (`--prefs` names another). The whole file is JSON, with the devices in
 `DeviceList`. For the selected module, say 10W, it checks:
 
 - **"Snapmaker 10W rotary via OctoPrint"**: rotary diameter and object diameter
@@ -1423,7 +1423,7 @@ Options: `--prefs PATH`, `--octoprint URL` (default `http://octopi.local`, also 
 the camera URL), `--module NAME`, `--skip-rotary` (sync the markers and the camera while the
 measurement is stale), `--backup-dir DIR`.
 
-`--apply` refuses while LightBurn runs (`pgrep -x LightBurn`), because LightBurn rewrites
+`--apply` refuses while LightBurn runs (`pgrep -x LightBurn`; `tasklist` on Windows, untested there), because LightBurn rewrites
 `prefs.ini` while it is open. It first copies `prefs.ini` into
 `backup/octoburn-sync/<YYYYMMDD_HHMMSS>/` in LightBurn's folder (or `--backup-dir`), never a
 `.bak` beside it, then writes a temporary file and renames it over `prefs.ini`. Only the changed
