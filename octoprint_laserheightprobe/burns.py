@@ -3,7 +3,8 @@
 BurnTracker follows the moves the GRBL bridge sends for a real burn (beam on, power above 0;
 never the pointer or a dry run, whose moves reach it with the beam off) and keeps the job's
 burned bounds in LightBurn mm, its times, power, feed and laser dose. Once the bridge has been
-idle for idle_s after a burn, step() hands the finished job over.
+idle for idle_s after a burn, step() hands the finished job over. A flat job's laser-on lines
+are kept too, up to SEGMENTS_MAX (last_record), for finding burned crosses afterwards.
 
 BurnHistory keeps the last KEEP jobs in burns.json in the plugin's data folder, with a crop of
 each job's close-up in burns/<id>.jpg.
@@ -29,6 +30,11 @@ IDLE_S = 10.0                  # the bridge idle this long after a burn: the job
 PAD_MM = 5.0                   # round the burned bounds for the close-up
 S_MAX = 255.0                  # the Snapmaker's laser power scale (S0..S255)
 HISTORY_FILE = "burns.json"
+# The last burn's laser-on lines, kept so the crosses step of the camera calibration can find the
+# crosses wherever they were burned (crosses.py). A set of crosses is a few dozen lines at most;
+# a job with more than SEGMENTS_MAX is marked too large and the rest of its lines are not kept.
+SEGMENTS_MAX = 400
+LAST_FILE = "last_burn.json"
 IMAGE_DIR = "burns"
 CROP_MAX_PX = 1200             # the longest side of a saved crop
 CROP_QUALITY = 85
@@ -69,7 +75,14 @@ class BurnTracker(object):
                 job = self.job = dict(
                     start=self.wall(), end=None, mode=mode, module=getattr(context, "module", None),
                     focus_z=getattr(context, "focus_z", None), area=list(area) if area else None,
-                    box=None, max_power=0.0, burn_mm=0.0, burn_minutes=0.0, duty_s=0.0, moves=0)
+                    box=None, max_power=0.0, burn_mm=0.0, burn_minutes=0.0, duty_s=0.0, moves=0,
+                    segments=[], segments_full=False, stopped=False)
+            if job["mode"] == "flat" and len(points) == 2 and length > 0:
+                # the burned line, LightBurn mm, start to end: for finding the crosses afterwards
+                if len(job["segments"]) < SEGMENTS_MAX:
+                    job["segments"].append([round(points[1][0], 3), round(points[1][1], 3), round(u, 3), round(v, 3)])
+                else:
+                    job["segments_full"] = True
             xs = [p[0] for p in points]
             ys = [p[1] for p in points]
             box = job["box"]
@@ -88,6 +101,14 @@ class BurnTracker(object):
     def busy(self):
         with self.lock:
             return self.job is not None
+
+    def stopped(self):
+        """The bridge dropped lines it had not sent yet, or stopped the head while it still had
+        moves to do (LightBurn's Stop, a disarm, an alarm): the burn in progress, if any, was cut
+        short, so not all of its lines are on the work."""
+        with self.lock:
+            if self.job is not None and "idle_at" not in self.job:   # not a jog stopped after the burn was done
+                self.job["stopped"] = True
 
     def step(self, state):
         """The bridge's state now ("Idle", "Run", ...). Returns the finished job once the bridge
@@ -129,6 +150,17 @@ def entry_for(job, watts):
         feed=round(feed, 1) if feed else None,
         burn_mm=round(job.get("burn_mm") or 0.0, 1),
         focus_z=job.get("focus_z"), alarm=bool(job.get("alarm")))
+
+
+def last_record(job):
+    """What is kept of the last burn (last_burn.json): when, in which mode and at which focus,
+    how it ended, and a flat job's burned lines [[x0, y0, x1, y1], ...] in LightBurn mm
+    (segments_full: there were more than SEGMENTS_MAX, and only the first are here)."""
+    start = job.get("start")
+    return dict(time=start, end=max(job.get("end") or start or 0.0, job.get("idle_at") or 0.0) or start,
+                mode=job.get("mode"), module=job.get("module"), focus_z=job.get("focus_z"),
+                alarm=bool(job.get("alarm")), stopped=bool(job.get("stopped")), moves=job.get("moves"),
+                segments=list(job.get("segments") or []), segments_full=bool(job.get("segments_full")))
 
 
 def closeup_box(box, area=None, pad=PAD_MM):

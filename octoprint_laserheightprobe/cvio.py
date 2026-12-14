@@ -354,6 +354,78 @@ def refine_cross(img, uv, px_per_mm, window_mm=7.0):
     return u, v
 
 
+# -- the paper the crosses are burned on ----------------------------------------------------
+PAPER_WIDTH = 256             # the photo is looked at this many pixels wide
+PAPER_CONTRAST = 40.0         # grey levels the sheet must be lighter than the rest of what is looked at
+PAPER_SHARE = (0.03, 0.9)     # the sheet is between these shares of what is looked at
+PAPER_OPEN = 21               # px of the small photo: light things narrower than this (tape, glints) are not the sheet
+PAPER_SOLID = 0.9             # the sheet fills this share of its own outline (a sheet has straight edges)
+PAPER_SECOND = 0.25           # another light patch this share of the sheet's size: which one is the paper?
+
+
+def find_paper(img, keep=None):
+    """A light sheet of paper on a darker bed, in a photo: dict(polygon, edges, contrast, share).
+
+    keep: the part of the photo to look at, a polygon [[u, v], ...] in photo pixels (the work
+    area as the camera sees it: what lies beside the bed is often light too); None for all of it.
+    polygon: the sheet's outline in photo pixels [[u, v], ...] (convex, a few corners); edges:
+    which of the photo's edges ("left", "right", "top", "bottom") the sheet runs off, so its
+    real edge on that side is not in the photo. The part looked at is split into light and dark
+    at the level that separates them best (Otsu's), light things narrower than about a twelfth
+    of the photo are dropped (tape on the sheet's corners), and the largest light patch left is
+    the sheet. A corner under tape, or a dark printed corner, is cut off rather than guessed.
+
+    CloseupError, saying why, when that cannot be trusted: light and dark too close together,
+    no patch big enough or nearly everything light, two light patches, or a patch that is not
+    the shape of a sheet (glare, a shadow across it, a pale object with holes or notches)."""
+    np, cv2 = _np(), _cv()
+    g = gray(img)
+    k = g.shape[1] / float(PAPER_WIDTH)
+    small = cv2.resize(g, (PAPER_WIDTH, max(8, int(round(g.shape[0] / k)))), interpolation=cv2.INTER_AREA)
+    small = np.clip(cv2.GaussianBlur(small, (0, 0), 1.0), 0, 255).astype(np.uint8)
+    looked = np.ones(small.shape, bool)
+    if keep is not None:
+        area = np.zeros(small.shape, np.uint8)
+        cv2.fillPoly(area, [np.round((np.asarray(keep, float) + 0.5) / k - 0.5).astype(np.int32)], 1)
+        looked = area > 0
+        if looked.sum() < 0.05 * small.size:
+            raise CloseupError("the overview photo shows too little of the work area to look for the paper in")
+    level = cv2.threshold(small[looked].reshape(-1, 1), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[0]
+    on = (small > level) & looked
+    if not on.any() or on.sum() == looked.sum():
+        raise CloseupError("the overview photo is one even brightness: no sheet of paper stands out in it")
+    contrast = float(small[on].mean() - small[looked & ~on].mean())
+    if contrast < PAPER_CONTRAST:
+        raise CloseupError("the paper does not stand out from the bed in the overview photo (the light and dark parts "
+                           "differ by %.0f grey levels of 255, and %.0f are needed)" % (contrast, PAPER_CONTRAST))
+    light = cv2.morphologyEx(on.astype(np.uint8), cv2.MORPH_OPEN, np.ones((PAPER_OPEN, PAPER_OPEN), np.uint8))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(light, connectivity=8)
+    sizes = sorted(((int(stats[i, cv2.CC_STAT_AREA]), i) for i in range(1, count)), reverse=True)
+    share = sizes[0][0] / float(looked.sum()) if sizes else 0.0
+    if share < PAPER_SHARE[0]:
+        raise CloseupError("no sheet of paper found in the overview photo (the largest light patch is %.0f %% of "
+                           "the work area in it)" % (100 * share))
+    if share > PAPER_SHARE[1]:
+        raise CloseupError("nearly all of the work area in the overview photo is light (%.0f %%): the paper's edges "
+                           "cannot be told from the bed" % (100 * share))
+    if len(sizes) > 1 and sizes[1][0] > PAPER_SECOND * sizes[0][0]:
+        raise CloseupError("there is more than one light patch in the overview photo, so which is the paper cannot be "
+                           "told: take everything else off the bed")
+    patch = (labels == sizes[0][1]).astype(np.uint8)
+    contours = cv2.findContours(patch, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]
+    hull = cv2.convexHull(max(contours, key=cv2.contourArea))
+    solid = sizes[0][0] / max(1.0, float(cv2.contourArea(hull)))
+    if solid < PAPER_SOLID:
+        raise CloseupError("the light patch in the overview photo is not the shape of a sheet of paper (it fills %.0f %% "
+                           "of its own outline): glare, a shadow across it, or something lying on it" % (100 * solid))
+    outline = cv2.approxPolyDP(hull, 0.003 * cv2.arcLength(hull, True), True).reshape(-1, 2).astype(float)
+    h, w = small.shape
+    edges = [name for name, off in (("left", outline[:, 0].min()), ("right", w - 1 - outline[:, 0].max()),
+                                    ("top", outline[:, 1].min()), ("bottom", h - 1 - outline[:, 1].max())) if off <= 2.0]
+    polygon = [[float((u + 0.5) * k - 0.5), float((v + 0.5) * k - 0.5)] for u, v in outline]
+    return dict(polygon=polygon, edges=edges, contrast=contrast, share=share)
+
+
 # -- the fixed USB bed camera (bedcam.py) ---------------------------------------------------
 def undistort_points(px, K, dist, P=None):
     """Pixels (N, 2) with the lens distortion taken out: normalised camera coordinates, or

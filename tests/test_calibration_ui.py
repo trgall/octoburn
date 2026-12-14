@@ -107,6 +107,26 @@ def test_the_boards_and_the_crosses_are_files_to_download():
     assert "OctoBurn never burns them for you" in card               # the crosses are burned from LightBurn
 
 
+# -- crosses anywhere on the paper (2026-12-13) ----------------------------------------------------
+# The crosses had to be burned at four fixed places, and paper that did not cover them failed the
+# step with nothing said beforehand. Now the card says where the paper is and where the crosses of
+# the last burn were found; the photos go there without the page sending any positions.
+def test_the_card_finds_the_paper_and_says_where_the_last_burns_crosses_are():
+    card = _card("laserheightprobe-calib")
+    assert "click: closeupCalibFindPaper" in card and "text: closeupCalibPaperText" in card
+    assert "text: closeupCalibBurnText" in card
+    assert "anywhere on the paper" in card and "three or more alignment crosses" in card
+    button = re.search(r"<button[^>]*closeupCalibFindPaper[^>]*>(.*?)</button>", card, re.S)
+    assert "overview photo" in button.group(1) and "older than 15 minutes the head goes" in button.group(0)   # it may move the head: said on the button
+    source = _source()
+    find = _function(source, "closeupCalibFindPaper")
+    assert 'command("closeup_calib_paper", {photo: true})' in find and "out.text" in find
+    capture = _function(source, "closeupCalibCapture")
+    assert "positions" not in capture and "crosses" not in capture      # the server picks: the last burn's, else the fixed places
+    text = source[source.index("self.closeupCalibBurnText"):source.index("self.closeupCalibPaperText")]
+    assert "b.text" in text and "b.notes" in text and "No burn from LightBurn has been recorded yet" in text
+
+
 # -- layout slips (2026-12-07) ---------------------------------------------------------------------
 def _css():
     with open(os.path.join(os.path.dirname(JS), os.pardir, "css", "laserheightprobe.css")) as handle:

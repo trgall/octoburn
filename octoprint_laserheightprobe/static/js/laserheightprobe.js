@@ -2089,6 +2089,22 @@ $(function () {
                 self.closeupCalibMessage(out.photos + " photos started; the head comes back up at the end." + (out.note ? " " + out.note : ""));
             }).fail(fail(self.closeupCalibMessage));
         };
+        // The crosses may be burned anywhere on the paper: the plugin finds them in the last burn LightBurn sent
+        // (closeupCalibInfo().burn, from the server). Before burning, the paper check says where the paper is.
+        self.closeupCalibBurnText = ko.pureComputed(function () {
+            var b = self.closeupCalibInfo().burn;
+            if (!b) return "No burn from LightBurn has been recorded yet: until one is, the photos are taken at the fixed places.";
+            return "Last burn" + (b.time ? " (" + new Date(b.time * 1000).toLocaleString() + ")" : "") + ": " + b.text +
+                (b.notes && b.notes.length ? " " + b.notes.join(" ") : "");
+        });
+        self.closeupCalibPaperText = ko.observable("");
+        self.closeupCalibFindPaper = function () {
+            self.closeupCalibPaperText("Looking for the paper (an overview photo is taken first if the last one is older than 15 minutes)...");
+            command("closeup_calib_paper", {photo: true}).done(function (out) {
+                self.closeupCalibPaperText(out.text);
+                self.refreshStatus();
+            }).fail(fail(self.closeupCalibPaperText));
+        };
         self.closeupCalibSolve = function () {
             self.closeupCalibMessage("Solving...");
             // only what the user changed is sent: the server solves the photos with the thickness
