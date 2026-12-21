@@ -30,6 +30,7 @@ MIDDLE_MIN = 1.0                   # ... or this many mm, whichever is more
 LINE_TOL = 0.3                     # mm sideways: pieces within this of one line are that line
 GAP_TOL = 0.5                      # mm along the line: pieces this close end to end are one stroke
 CLEAR_MM = 12.0                    # nothing else is burned within this of a cross's centre (the reader's window is 7)
+LINES_MAX = 400                    # a burn with more lines than this is not looked at: crosses are a few dozen
 NEED = 3                           # crosses needed (4 recommended)
 SPREAD_MIN = 40.0                  # mm between the two crosses farthest apart, at least
 OFF_LINE_MIN = 20.0                # mm: at least one cross this far off the line through those two
@@ -182,9 +183,8 @@ def usable(record):
     if record.get("mode") != "flat":
         out["why"] = "the last burn was a %s job, and the crosses are burned in flat mode" % (record.get("mode") or "?")
         return out
-    if record.get("segments_full"):
-        out["why"] = ("the last burn has more than %d burned lines, too many to be the crosses"
-                      % len(record.get("segments") or []))
+    if record.get("segments_full") or len(record.get("segments") or []) > LINES_MAX:
+        out["why"] = "the last burn has more than %d burned lines, too many to be the crosses" % LINES_MAX
         return out
     crosses, other = find(record.get("segments") or [])
     out["other"] = other

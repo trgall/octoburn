@@ -4,7 +4,8 @@ BurnTracker follows the moves the GRBL bridge sends for a real burn (beam on, po
 never the pointer or a dry run, whose moves reach it with the beam off) and keeps the job's
 burned bounds in LightBurn mm, its times, power, feed and laser dose. Once the bridge has been
 idle for idle_s after a burn, step() hands the finished job over. A flat job's laser-on lines
-are kept too, up to SEGMENTS_MAX (last_record), for finding burned crosses afterwards.
+are kept too, up to SEGMENTS_MAX (last_record), for finding the burned calibration markers or
+crosses afterwards; pack() and unpack() keep them small in last_burn.json.
 
 BurnHistory keeps the last KEEP jobs in burns.json in the plugin's data folder, with a crop of
 each job's close-up in burns/<id>.jpg.
@@ -30,10 +31,15 @@ IDLE_S = 10.0                  # the bridge idle this long after a burn: the job
 PAD_MM = 5.0                   # round the burned bounds for the close-up
 S_MAX = 255.0                  # the Snapmaker's laser power scale (S0..S255)
 HISTORY_FILE = "burns.json"
-# The last burn's laser-on lines, kept so the crosses step of the camera calibration can find the
-# crosses wherever they were burned (crosses.py). A set of crosses is a few dozen lines at most;
-# a job with more than SEGMENTS_MAX is marked too large and the rest of its lines are not kept.
-SEGMENTS_MAX = 400
+# The last burn's laser-on lines, kept so the camera calibration can find the markers or crosses
+# wherever they were burned (burnmarkers.py, crosses.py). A set of crosses is a few dozen lines.
+# A filled marker is one line for each run of black cells on each scan line: four 16 mm markers
+# filled at 0.1 mm are about 1,200 lines, cross-hatched at 0.05 mm about 4,500, and four of the
+# largest (30 mm) cross-hatched at 0.05 mm about 8,500. SEGMENTS_MAX leaves room above that. A
+# job with more is not a calibration burn: it is marked too large and none of its lines are kept
+# (they are dropped the moment the limit is passed, so an ordinary engraving costs no memory
+# beyond it: about 4 MB at the limit, for the length of the job).
+SEGMENTS_MAX = 20000
 LAST_FILE = "last_burn.json"
 IMAGE_DIR = "burns"
 CROP_MAX_PX = 1200             # the longest side of a saved crop
@@ -76,13 +82,17 @@ class BurnTracker(object):
                     start=self.wall(), end=None, mode=mode, module=getattr(context, "module", None),
                     focus_z=getattr(context, "focus_z", None), area=list(area) if area else None,
                     box=None, max_power=0.0, burn_mm=0.0, burn_minutes=0.0, duty_s=0.0, moves=0,
-                    segments=[], segments_full=False, stopped=False)
+                    segments=[], segments_full=False, lines=0, stopped=False)
             if job["mode"] == "flat" and len(points) == 2 and length > 0:
                 # the burned line, LightBurn mm, start to end: for finding the crosses afterwards
-                if len(job["segments"]) < SEGMENTS_MAX:
+                job["lines"] += 1
+                if job["segments_full"]:
+                    pass
+                elif len(job["segments"]) < SEGMENTS_MAX:
                     job["segments"].append([round(points[1][0], 3), round(points[1][1], 3), round(u, 3), round(v, 3)])
                 else:
-                    job["segments_full"] = True
+                    job["segments_full"] = True              # too large to be a calibration burn: nothing of it is kept
+                    job["segments"] = []
             xs = [p[0] for p in points]
             ys = [p[1] for p in points]
             box = job["box"]
@@ -155,12 +165,69 @@ def entry_for(job, watts):
 def last_record(job):
     """What is kept of the last burn (last_burn.json): when, in which mode and at which focus,
     how it ended, and a flat job's burned lines [[x0, y0, x1, y1], ...] in LightBurn mm
-    (segments_full: there were more than SEGMENTS_MAX, and only the first are here)."""
+    (segments_full: there were more than SEGMENTS_MAX (lines_max), and none are kept; lines:
+    how many there were)."""
     start = job.get("start")
     return dict(time=start, end=max(job.get("end") or start or 0.0, job.get("idle_at") or 0.0) or start,
                 mode=job.get("mode"), module=job.get("module"), focus_z=job.get("focus_z"),
                 alarm=bool(job.get("alarm")), stopped=bool(job.get("stopped")), moves=job.get("moves"),
-                segments=list(job.get("segments") or []), segments_full=bool(job.get("segments_full")))
+                segments=list(job.get("segments") or []), segments_full=bool(job.get("segments_full")),
+                lines=job.get("lines", len(job.get("segments") or [])), lines_max=SEGMENTS_MAX)
+
+
+def _num(value):
+    return ("%.3f" % value).rstrip("0").rstrip(".")
+
+
+def pack(record):
+    """The record as it is written to last_burn.json: the burned lines as "runs", one short
+    string for each row of lines instead of four numbers on four lines of the file each. A fill's
+    lines along X that follow each other at one Y are "h Y x0 x1 x0 x1 ..."; lines along Y at one
+    X are "v X y0 y1 ..."; any other line is "s x0 y0 x1 y1". Each line keeps its direction and
+    its place in the order. About 14 bytes a line: four markers filled at 0.1 mm are 17 kB."""
+    if not record or "segments" not in record:
+        return record
+    runs, kind, at, values = [], None, None, []
+
+    def close():
+        if kind is not None:
+            runs.append(" ".join([kind, _num(at)] + [_num(v) for v in values]) if kind != "s"
+                        else " ".join(["s"] + [_num(v) for v in values]))
+    for x0, y0, x1, y1 in record["segments"]:
+        this = ("h", y0, [x0, x1]) if y0 == y1 else (("v", x0, [y0, y1]) if x0 == x1 else ("s", None, [x0, y0, x1, y1]))
+        if this[0] != "s" and this[0] == kind and this[1] == at:
+            values += this[2]
+            continue
+        close()
+        kind, at, values = this[0], this[1], list(this[2])
+    close()
+    out = dict((k, v) for k, v in record.items() if k != "segments")
+    out["runs"] = runs
+    return out
+
+
+def unpack(data):
+    """pack() undone: the record with its "segments" again. A file written before pack() existed
+    (with "segments" in it) is returned as it is; anything unreadable in the runs gives a record
+    with no lines rather than an error."""
+    if not isinstance(data, dict) or "runs" not in data:
+        return data
+    segments = []
+    try:
+        for run in data["runs"]:
+            parts = run.split()
+            kind, values = parts[0], [float(v) for v in parts[1:]]
+            if kind == "s":
+                segments.append(values[:4])
+            elif kind in ("h", "v"):
+                at, rest = values[0], values[1:]
+                for a, b in zip(rest[0::2], rest[1::2]):
+                    segments.append([a, at, b, at] if kind == "h" else [at, a, at, b])
+    except (AttributeError, IndexError, TypeError, ValueError):
+        segments = []
+    out = dict((k, v) for k, v in data.items() if k != "runs")
+    out["segments"] = segments
+    return out
 
 
 def closeup_box(box, area=None, pad=PAD_MM):

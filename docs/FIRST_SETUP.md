@@ -338,7 +338,7 @@ stays off. LightBurn cannot move the head meanwhile.
 ### Step 7. Calibrate the camera with the A4 board
 
 A photo is only a picture until OctoBurn knows how a pixel maps to a place on the bed. You teach
-it once, with a printed board and four burned crosses. The whole procedure, and what each number
+it once, with a printed board and four small markers the laser burns. The whole procedure, and what each number
 means, is in [CALIBRATION.md](CALIBRATION.md). In short:
 
 1. **Calibrate** pane, open **Close-up camera and red dot**, pick the **A4 board**.
@@ -348,10 +348,12 @@ means, is in [CALIBRATION.md](CALIBRATION.md). In short:
    56 photos, the card estimates about 25 minutes, and the head comes down to Z40 (with a small
    module gap the lowest photos are taken higher, and the message under the buttons says from where).
 4. Press **Solve the lens**.
-5. Take the board off, tape plain paper down, burn the crosses from LightBurn (anywhere on the
-   paper: [step 4 of the calibration guide](CALIBRATION.md#step-4-burn-the-crosses)), tick the box
-   again, press **Photograph the crosses (about 7 min)**, then **Line the camera up with the
-   laser**.
+5. Take the board off, tape plain paper or pale card down, and burn the markers from LightBurn:
+   download the LightBurn project from the card, drag its four markers anywhere on the sheet
+   without rotating them, and try its layer's settings on scrap first (they are untested starting
+   values). [Step 4 of the calibration guide](CALIBRATION.md#step-4-burn-the-markers) has the
+   details, and the older way with crosses. Tick the box again, press **Photograph the markers or
+   crosses (about 7 min)**, then **Line the camera up with the laser**.
 6. Read the result table. If the verdict is good, press **Use this calibration**.
 
 With an air-assist nozzle (a small **Module gap**) the A4 board's lowest photos can come too close
@@ -504,8 +506,8 @@ left of the beam: it is reported with a note, not refused.
 
 After a new calibration, check it against things it never saw:
 
-1. Burn the four crosses again on fresh paper and take a close-up of them. In LightBurn the
-   crosses in the photo should lie on the crosses in the file.
+1. Burn the four markers (or crosses) again on fresh paper and take a close-up of them. In
+   LightBurn the ones in the photo should lie on the ones in the file.
 2. If you use markers, search a marker sheet twice without touching it. The two results should
    agree within a few hundredths of a millimetre.
 3. Run the focus check of step 3d again if anything about the module changed.

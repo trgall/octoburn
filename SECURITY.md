@@ -18,7 +18,8 @@ These gaps are by design. The README covers them under "Access and authenticatio
 Everything else the plugin serves needs a login or an API key:
 
 - The other files under `/plugin/laserheightprobe/` (`closeup_preview.jpg`,
-  `closeup_board.png`, `closeup_board.pdf`, `closeup_crosses.svg`, `focus_ladder.gcode`,
+  `closeup_board.png`, `closeup_board.pdf`, `closeup_crosses.svg`, `closeup_markers.lbrn2`,
+  `closeup_markers.svg`, `focus_ladder.gcode`,
   `focus_ladder.json`, `closeup_calib/<session>/<n>.jpg`, `markers/<session>/seen.json`,
   `burns/<id>.jpg`) need the plugin's VIEW permission. A session or burn name is checked against
   a strict pattern before any file is looked for; one that does not match is answered 404.

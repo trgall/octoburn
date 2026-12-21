@@ -102,9 +102,10 @@ def test_the_boards_and_the_crosses_are_files_to_download():
     links = re.findall(r'href="plugin/laserheightprobe/([^"]+)"', card)
     assert links == ["closeup_board.pdf", "closeup_board.pdf?paper=letter", "closeup_board.pdf?board=large",
                      "closeup_board.pdf?board=large&amp;paper=a3", "closeup_board.pdf?board=split&amp;sheet=a",
-                     "closeup_board.pdf?board=split&amp;sheet=b", "closeup_crosses.svg"]
+                     "closeup_board.pdf?board=split&amp;sheet=b", "closeup_markers.lbrn2", "closeup_markers.svg",
+                     "closeup_crosses.svg"]
     assert "or their two PDFs" not in card and "600 dpi" not in card
-    assert "OctoBurn never burns them for you" in card               # the crosses are burned from LightBurn
+    assert "OctoBurn never burns them for you" in card               # the markers and crosses are burned from LightBurn
 
 
 # -- crosses anywhere on the paper (2026-12-13) ----------------------------------------------------
@@ -158,3 +159,23 @@ def test_the_burn_pane_says_the_mode_in_sentences():
     said = _function(source, "bridgeDescribeText")
     assert "Flat mode: the laser is in focus with the head at Z" in said and "if (!m) return sentence(line);" in said
     assert "BRIDGE_MODES[b.mode]" in _function(source, "bridgeText")   # "Flat mode · LightBurn connected", not "flat · ..."
+
+
+# -- burned markers instead of crosses (2026-12-20) --------------------------------------------------
+# The camera is lined up with the laser from ArUco markers the laser burns: the card offers them as a
+# LightBurn project whose layer is already set to Fill, says its settings are untested starting values,
+# does not assume paper, and keeps the crosses as the second way.
+def test_the_card_offers_the_markers_first_and_calls_their_settings_untested():
+    card = _card("laserheightprobe-calib")
+    step = card[card.index("Take the board off and tape fresh paper or card"):card.index("For the red dot:")]
+    assert step.index("closeup_markers.lbrn2") < step.index("closeup_markers.svg") < step.index("closeup_crosses.svg")
+    assert 'download="octoburn-markers.lbrn2"' in step and "a layer already set to Fill" in step
+    assert "have not been tested on any material" in step and "scrap of the same material first" in step
+    assert "browns the surface without cutting it" in step
+    assert "Set the material's thickness for flat mode" in step and "Pale material is best" in step
+    assert "no rotation other than quarter turns" in step
+    assert "<summary>Crosses instead of markers</summary>" in step
+    assert "Photograph the markers or crosses (about 7 min)" in step
+    assert "is not found: check by eye then" in step            # a small piece or brown card: the paper check is advice
+    source = _source()
+    assert 'c.cross.targets === "markers"' in source and "m.side_burned" in source and "m.side_seen" in source
