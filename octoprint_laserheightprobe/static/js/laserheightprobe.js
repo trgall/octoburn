@@ -2049,8 +2049,13 @@ $(function () {
             if (c.board && c.board.flatness)
                 t += "Board off flat: " + c.board.flatness.rms_mm.toFixed(2) + " mm rms, " + c.board.flatness.peak_to_peak_mm.toFixed(1) + " mm lowest to highest. ";
             if (c.board && c.board.warning) t += "Note: " + c.board.warning + ". ";
-            if (c.cross) t += "Beam: crosses within " + c.cross.rms_mm.toFixed(2) + " mm (each left out in turn: " +
+            if (c.cross) t += "Beam: " + (c.cross.targets === "markers" ? "marker corners" : "crosses") + " within " +
+                c.cross.rms_mm.toFixed(2) + " mm (each left out in turn: " +
                 (c.cross.loo_max_mm === null ? "?" : c.cross.loo_max_mm.toFixed(2)) + " mm at worst). ";
+            if (c.cross && c.cross.markers && c.cross.markers.length)
+                t += "Markers as burned / as the camera reads them: " + c.cross.markers.map(function (m) {
+                    return m.id + ": " + m.side_burned.toFixed(2) + " / " + m.side_seen.toFixed(2) + " mm";
+                }).join("; ") + ". ";
             if (c.board && c.cross) t += "Good if both are under about 0.3 mm.";
             return t;
         });
@@ -2089,11 +2094,12 @@ $(function () {
                 self.closeupCalibMessage(out.photos + " photos started; the head comes back up at the end." + (out.note ? " " + out.note : ""));
             }).fail(fail(self.closeupCalibMessage));
         };
-        // The crosses may be burned anywhere on the paper: the plugin finds them in the last burn LightBurn sent
-        // (closeupCalibInfo().burn, from the server). Before burning, the paper check says where the paper is.
+        // The markers (or crosses) may be burned anywhere on the sheet: the plugin finds them in the last burn
+        // LightBurn sent (closeupCalibInfo().burn, from the server: its text says which were found, or why the burn
+        // cannot be used). Before burning, the paper check says where the sheet is.
         self.closeupCalibBurnText = ko.pureComputed(function () {
             var b = self.closeupCalibInfo().burn;
-            if (!b) return "No burn from LightBurn has been recorded yet: until one is, the photos are taken at the fixed places.";
+            if (!b) return "No burn from LightBurn has been recorded yet: until one is, the photos are taken at the crosses file's fixed places.";
             return "Last burn" + (b.time ? " (" + new Date(b.time * 1000).toLocaleString() + ")" : "") + ": " + b.text +
                 (b.notes && b.notes.length ? " " + b.notes.join(" ") : "");
         });
@@ -2123,7 +2129,9 @@ $(function () {
         self.closeupCalibTie = function () {
             self.closeupCalibMessage("Lining the camera up with the laser...");
             command("closeup_calib_tie", {}).done(function (out) {
-                self.closeupCalibMessage("Camera lined up with the laser to within " + out.report.rms_mm.toFixed(2) + " mm. " +
+                var sized = out.report.markers || [];
+                self.closeupCalibMessage("Camera lined up with the laser to within " + out.report.rms_mm.toFixed(2) + " mm" +
+                                         (sized.length ? " on the corners of " + sized.length + " burned markers" : "") + ". " +
                                          ((out.summary || {}).verdict || ""));
                 self.refresh();
             }).fail(fail(self.closeupCalibMessage));

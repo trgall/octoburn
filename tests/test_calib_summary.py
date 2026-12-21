@@ -28,7 +28,7 @@ def row(summary, label):
 
 def test_a_solved_lens_without_crosses_says_what_is_next():
     s = cs.summary(board(), None, [80.0, 330.0])
-    assert s["tone"] == "todo" and s["verdict"] == "The lens is solved. Next: the crosses (step 3)."
+    assert s["tone"] == "todo" and s["verdict"] == "The lens is solved. Next: the markers or crosses (step 3)."
     fit = row(s, "Camera fit")
     assert fit["status"] == "Good" and fit["tone"] == "good"
     assert fit["value"] == ("held-back photos within 0.18 mm (0.05 mm with the head at Z80, 0.21 mm at Z330); "

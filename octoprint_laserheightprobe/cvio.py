@@ -131,7 +131,10 @@ def aruco_dictionary(name):
     return cv2.aruco.getPredefinedDictionary(code)
 
 
-def detect_aruco(img, dictionary="DICT_4X4_250"):
+FAINT_MM = 0.15               # detect_aruco's second look: the photo smoothed by this many mm on the work
+
+
+def detect_aruco(img, dictionary="DICT_4X4_250", smooth=0.0):
     """(ids, px (N, 4, 2)) of the single ArUco markers of a predefined dictionary found in a photo,
     corners to a fraction of a pixel and in ArUco's order (the marker's own top-left, top-right,
     bottom-right, bottom-left as printed); ([], empty) if none.
@@ -140,12 +143,24 @@ def detect_aruco(img, dictionary="DICT_4X4_250"):
     A corner refined on its own (cornerSubPix, or the detector's own refinements) lands inside
     the black square, because a blurred corner is rounded: on the head camera's photos that made
     16 mm markers read 15.8 (2026-12-03). cornerSubPix is kept for a marker whose sides cannot
-    be followed."""
+    be followed.
+
+    smooth: for burned markers, which are brown on the material instead of black on white, with
+    soft edges and the fill's lines showing. With smooth (pixels, about FAINT_MM on the work)
+    the markers are looked for in a copy blurred by that much, with OpenCV's local threshold
+    taken over wider windows (up to 53 px, for cells 40 px across) and at 3 grey levels instead
+    of 7; the corners are still fitted on the photo as it is. On rendered photos that reads
+    burns 25 grey levels darker than the material, where the plain search needs about 50."""
     np, cv2 = _np(), _cv()
     g = gray(img)
     g8 = np.ascontiguousarray(np.clip(g, 0, 255).astype(np.uint8))
-    detector = cv2.aruco.ArucoDetector(aruco_dictionary(dictionary), cv2.aruco.DetectorParameters())
-    corners, ids, _ = detector.detectMarkers(g8)
+    parameters, look = cv2.aruco.DetectorParameters(), g8
+    if smooth and smooth > 0:
+        look = cv2.GaussianBlur(g8, (0, 0), float(smooth))
+        parameters.adaptiveThreshWinSizeMax = 53
+        parameters.adaptiveThreshConstant = 3
+    detector = cv2.aruco.ArucoDetector(aruco_dictionary(dictionary), parameters)
+    corners, ids, _ = detector.detectMarkers(look)
     if ids is None or len(ids) == 0:
         return [], np.zeros((0, 4, 2))
     cells = detector.getDictionary().markerSize + 2          # across the marker, with its black border

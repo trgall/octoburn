@@ -351,7 +351,8 @@ def test_one_table_lists_every_file_a_calibration_needs_and_where_it_is_served(m
     table = guide[guide.index("## Files a calibration needs, and where OctoBurn serves them"):]
     assert "under `/plugin/laserheightprobe/`" in table and "needs a login" in table
     served = module.LaserHeightProbePlugin.ROUTE_PERMISSIONS
-    for name in ("closeup_board.pdf", "closeup_board.png", "closeup_crosses.svg", "focus_ladder.gcode", "focus_ladder.json"):
+    for name in ("closeup_board.pdf", "closeup_board.png", "closeup_crosses.svg", "closeup_markers.lbrn2",
+                 "closeup_markers.svg", "focus_ladder.gcode", "focus_ladder.json"):
         assert "`%s" % name in table and served["/" + name] == "VIEW", name
     for address in ("closeup_board.pdf?paper=letter", "closeup_board.pdf?board=large", "closeup_board.pdf?board=split&sheet=a"):
         assert address in table, address

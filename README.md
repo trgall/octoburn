@@ -1234,9 +1234,9 @@ a fresh overview, the photo, the moves and the compose on the OctoPrint host.
 **How it stays right:**
 - The camera model: pinhole with non-square pixels (vertical scale 0.938), radial distortion, a
   small tilt, and its offset from the beam (about 59.7 mm to the -X side), calibrated from a
-  printed ChArUco board photographed from known head positions (stage A) and crosses burned by
-  the beam (stage B). Stage B uses the left-hand crosses, because the camera cannot reach
-  LightBurn X beyond about 260.
+  printed ChArUco board photographed from known head positions (stage A) and ArUco markers (or
+  crosses) burned by the beam (stage B). Stage B uses the ones on the left, because the camera
+  cannot reach LightBurn X beyond about 260.
 - Every photo is reached from the same side (-X, -Y), so that any backlash is taken up the same way each time.
 - The bed is about 1.8 mm uneven: with the height map, the image follows its surface and adds the
   firmware's lift under the head.
@@ -1257,20 +1257,28 @@ bare bed, tick that the bed holds nothing else, **Photograph the board** (56 pho
 25 min), **Solve the lens**. Under the button, **How the photos are solved** has three boxes
 (place every printed corner from the photos; also work out each corner's height, for a board that
 does not lie flat; measure the print's size and the bed's slope from the head's moves): they
-start the way that board is normally solved. Take the board off and burn three or more crosses (four are better) from
-LightBurn, anywhere on paper taped to the bed: the bridge keeps the laser-on lines of the last
-flat burn (`last_burn.json`), and the crosses step finds the crosses among them (two lines 8 to
-30 mm long, along X and Y, crossing in their middles, nothing else burned within 12 mm; spread
-out, not on one line). **Find the paper** reads the overview photo and says where the paper is in
-LightBurn's coordinates, or that it cannot tell. The card has four 16 mm crosses as an SVG to
-import into LightBurn and drag onto the paper (`closeup_crosses.svg`; at (60, 100), (200, 100),
-(60, 250), (200, 250) when its blue bed outline lies on the work area; switch that layer's output
-off). When the last burn was not a set of crosses the photos go to those four fixed places, as
-before. OctoBurn never burns them itself. **Photograph the crosses** (about 7 min), **Line the
-camera up with the laser**. The card's title says which calibration is in use
+start the way that board is normally solved. Take the board off and burn three or more ArUco markers (four are better) from
+LightBurn, anywhere on paper or card taped to the bed (pale material shows a burn best; set its
+thickness for flat mode as usual). The card has four 16 mm markers as a LightBurn project whose
+layer is already set to Fill (`closeup_markers.lbrn2`; its 20 % power, 3000 mm/min and 0.1 mm
+line interval are starting values not tested on any material: try them on scrap first), and
+the same markers as an SVG (`closeup_markers.svg`). The bridge keeps the laser-on lines of the
+last flat burn (`last_burn.json`, up to 20,000 lines), and the step finds the markers among them:
+filled squares 8 to 30 mm across, square to X and Y, read against DICT_4X4_250 whichever way the
+fill's lines run, with nothing else burned within a quarter of their side; spread out, not on one
+line. So they may be dragged and resized, but not rotated. Their four corners each are the points
+the camera is tied to, and the number each photo shows must be the one burned there. Crosses
+still work (two lines 8 to 30 mm long, along X and Y, crossing in their middles, nothing else
+burned within 12 mm; `closeup_crosses.svg` has four, at (60, 100), (200, 100), (60, 250),
+(200, 250) when its blue bed outline lies on the work area; switch that layer's output off): the
+photos go to the last burn's markers, else to its crosses, else to those four fixed places, as
+before. **Find the paper** reads the overview photo and says where a light sheet is in
+LightBurn's coordinates, or that it cannot tell (a small piece, or card no lighter than the bed):
+that check is advice only. OctoBurn never burns any of them itself. **Photograph the markers or
+crosses** (about 7 min), **Line the camera up with the laser**. The card's title says which calibration is in use
 and whether a new one is waiting. The new one is shown as a short table (camera fit, your print's
 measured size, bed slope, camera to laser) with a verdict for each row and one for the whole;
-good is 0.3 mm or less for the held-back photos and for the crosses, and the full numbers are
+good is 0.3 mm or less for the held-back photos and for the markers or crosses (with markers, a row compares their size as burned with what the camera reads), and the full numbers are
 under **Details**. If the verdict is good, **Use this calibration**; **Discard this attempt**
 throws the new one away. Nothing changes until **Use this calibration**, which asks first, says
 what it replaces, and keeps the calibration it replaces (the last five, as

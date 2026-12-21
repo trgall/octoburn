@@ -122,7 +122,7 @@ BED_PLANE_FILE = "bed_plane.json"       # the bed's slope that Flat mode may fol
 # from a request can never leave its folder.
 SESSION_NAME = re.compile(r"[0-9][0-9_-]{0,31}")
 # The tick box on the Calibrate tab's camera card that the calibration photos and the red dot need.
-CALIB_CLEAR_BOX = "The bed holds nothing but the board (or the crosses' paper)"
+CALIB_CLEAR_BOX = "The bed holds nothing but the board (or the markers' or crosses' sheet)"
 # The paper check before the crosses are burned reads the overview photo: one this old or newer is
 # used as it is, an older one is taken again first (only when asked: photo true).
 PAPER_PHOTO_S = 15 * 60.0
@@ -4426,6 +4426,29 @@ class LaserHeightProbePlugin(
         return flask.Response(closeup_plan.crosses_svg(self.CROSSES_LB), mimetype="image/svg+xml",
                               headers={"Content-Disposition": "attachment; filename=octoburn-crosses.svg"})
 
+    @octoprint.plugin.BlueprintPlugin.route("/closeup_markers.lbrn2", methods=["GET"])
+    def closeup_markers_project(self):
+        """The calibration markers as a LightBurn project to open and burn from there
+        (burnmarkers.lbrn2): four markers on a layer already set to Fill, with starting values
+        that are not tested on any material. The plugin never burns them. Needs the VIEW
+        permission."""
+        from . import burnmarkers
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
+        return flask.Response(burnmarkers.lbrn2(), mimetype="application/xml",
+                              headers={"Content-Disposition": "attachment; filename=octoburn-markers.lbrn2"})
+
+    @octoprint.plugin.BlueprintPlugin.route("/closeup_markers.svg", methods=["GET"])
+    def closeup_markers_svg(self):
+        """The same markers as an SVG at true size (burnmarkers.svg), for importing into a
+        LightBurn project of the user's own: its layer must be set to Fill by hand. Needs the
+        VIEW permission."""
+        from . import burnmarkers
+        if not self._allowed("VIEW"):
+            return flask.abort(403)
+        return flask.Response(burnmarkers.svg(), mimetype="image/svg+xml",
+                              headers={"Content-Disposition": "attachment; filename=octoburn-markers.svg"})
+
     # -- the focus ladder on the bed (calibration.bed_ladder) ----------------------------------
     #
     # LightBurn's own Focus Test moves Z, and the bridge's Flat mode takes X and Y only, so the
@@ -5756,7 +5779,7 @@ class LaserHeightProbePlugin(
         found = self._calib_sessions()
         return dict(board=found.get("board"), cross=found.get("cross"), photos=self._calib_photos(found.get("board")),
                     candidate=self._calib_candidate(), previous=self._model_previous(),
-                    burn=self._part("the crosses in the last burn", self._calib_burn_status))
+                    burn=self._part("the markers or crosses in the last burn", self._calib_burn_status))
 
     # -- the crosses, wherever LightBurn burned them (crosses.py) ---------------------------------
     def _last_burn_record(self):
@@ -5765,46 +5788,69 @@ class LaserHeightProbePlugin(
         record = getattr(self, "_last_burn", None)
         if record is None:
             from . import burns
-            record = self._last_burn = self._read_json(burns.LAST_FILE)
+            record = self._last_burn = burns.unpack(self._read_json(burns.LAST_FILE))
         return record if isinstance(record, dict) else None
 
     def _calib_burn(self):
-        """The crosses in the last burn (crosses.usable), worked out once for each burn."""
-        from . import crosses
+        """What the last burn gives the camera-to-laser step, worked out once for each burn:
+        crosses.usable's dict (crosses, why, notes, other), time, and markers:
+        burnmarkers.usable's dict for the burned markers."""
+        from . import burnmarkers, crosses
         record = self._last_burn_record()
         key = (record.get("time"), record.get("end")) if record else None
         cached = getattr(self, "_calib_burn_cache", None)
         if cached is None or cached[0] != key:
-            cached = self._calib_burn_cache = (key, dict(crosses.usable(record), time=(record or {}).get("time")))
+            cached = self._calib_burn_cache = (key, dict(crosses.usable(record), time=(record or {}).get("time"),
+                                                         markers=burnmarkers.usable(record)))
         return cached[1]
 
+    @staticmethod
+    def _calib_burn_why(found):
+        """Why the last burn is neither a set of markers nor of crosses, in one clause: about
+        the markers when it had any (or anything like one) in it, else about the crosses."""
+        return found["markers"]["why"] if found["markers"]["attempt"] else found["why"]
+
     def _calib_burn_status(self):
-        """For the card: whether the last burn was a set of crosses, where they are and when they
-        were burned, and any that are off the paper seen in the overview photo. None before any
-        burn through the bridge."""
-        from . import crosses
+        """For the card: whether the last burn was a set of markers or of crosses, where they
+        are and when they were burned, and any that are off the sheet seen in the overview
+        photo. None before any burn through the bridge."""
+        from . import burnmarkers, crosses
         found = self._calib_burn()
         if found["time"] is None:
             return None
-        marks = found["crosses"]
-        if marks:
+        markers = found["markers"]["markers"]
+        marks = [] if markers else found["crosses"]
+        if markers:
+            sides = sorted(m["side"] for m in markers)
+            text = "%d markers found in the last burn: ids %s, at LightBurn %s, %s mm across." % (
+                len(markers), burnmarkers.ids_text(markers), crosses.places(markers),
+                "%.1f" % sides[0] if sides[-1] - sides[0] < 0.25 else "%.1f to %.1f" % (sides[0], sides[-1]))
+            notes = [n + "." for n in found["markers"]["notes"]]
+        elif marks:
             text = "%d crosses found in the last burn, at LightBurn %s." % (len(marks), crosses.places(marks))
+            notes = [n + "." for n in found["notes"]]
         else:
-            text = ("The last burn cannot be used for the crosses: %s. Until crosses are burned, the photos are taken "
-                    "at the fixed places %s." % (found["why"], crosses.places([dict(x=x, y=y) for x, y in self.CROSSES_LB])))
-        notes = [n + "." for n in found["notes"]]
-        off = self._calib_off_paper(found) if marks else []
+            text = ("The last burn cannot be used for the markers or the crosses: %s. Until either is burned, the photos "
+                    "are taken at the fixed places %s, where the crosses' file puts its crosses."
+                    % (self._calib_burn_why(found), crosses.places([dict(x=x, y=y) for x, y in self.CROSSES_LB])))
+            notes = []
+        off = self._calib_off_paper(found) if (markers or marks) else []
         if off:
-            notes.append("The cross%s at %s %s not wholly on the paper seen in the overview photo: check the paper "
-                         "before photographing." % ("" if len(off) == 1 else "es", crosses.places(off),
-                                                    "is" if len(off) == 1 else "are"))
-        return dict(time=found["time"], usable=bool(marks), crosses=[[c["x"], c["y"]] for c in marks],
-                    sizes=[c["size"] for c in marks], text=text, notes=notes, off_paper=[[c["x"], c["y"]] for c in off])
+            kind = "marker" if markers else "cross"
+            notes.append("The %s%s at %s %s not wholly on the sheet seen in the overview photo: check the sheet "
+                         "before photographing." % (kind, "" if len(off) == 1 else ("s" if markers else "es"),
+                                                    crosses.places(off), "is" if len(off) == 1 else "are"))
+        return dict(time=found["time"], usable=bool(markers or marks), kind="markers" if markers else ("crosses" if marks else None),
+                    crosses=[[c["x"], c["y"]] for c in marks], sizes=[c["size"] for c in marks],
+                    markers=[dict(id=m["id"], x=m["x"], y=m["y"], side=m["side"]) for m in markers],
+                    text=text, notes=notes, off_paper=[[c["x"], c["y"]] for c in off])
 
     def _calib_off_paper(self, found):
-        """The recorded crosses that are not on the paper in the overview photo, when there is a
-        photo from about the time of the burn and the paper can be found in it; else []."""
-        from . import crosses
+        """The recorded markers (or, with none, crosses) that are not on the sheet in the overview
+        photo, when there is a photo from about the time of the burn and the sheet can be found
+        in it; else []. Advice only: a sheet that cannot be found (a small piece, card no
+        lighter than the bed) never holds the photos back."""
+        from . import burnmarkers, crosses
         pose = self._overview_pose()
         if (not pose or not pose.get("time") or pose["time"] < found["time"] - PAPER_BEFORE_S
                 or str(self._config().get("closeup_base") or "").strip().lower() == "usb"):
@@ -5813,7 +5859,11 @@ class LaserHeightProbePlugin(
             paper = self._paper()
         except Exception:                                    # noqa: BLE001 - a warning only: never the status' business
             return []
-        return crosses.off_paper(paper["polygon"], found["crosses"]) if paper.get("found") else []
+        if not paper.get("found"):
+            return []
+        if found["markers"]["markers"]:
+            return burnmarkers.off_paper(paper["polygon"], found["markers"]["markers"])
+        return crosses.off_paper(paper["polygon"], found["crosses"])
 
     def _paper(self):
         """The sheet of paper in the overview photo, in LightBurn mm (cvio.find_paper through the
@@ -5847,8 +5897,11 @@ class LaserHeightProbePlugin(
             keep = model.project(head, [[x + o[0], y + o[1], 0.0] for x, y in area], d_bed)
             seen = cvio.find_paper(cvio.decode(jpeg), keep)
         except CloseupError as exception:
-            out["text"] = ("The paper could not be found reliably: %s. Nothing is guessed: check by eye that the paper "
-                           "covers where the crosses will be burned." % exception)
+            out["text"] = ("The sheet could not be found reliably: %s. Nothing is guessed: check by eye that the paper or "
+                           "card covers where the markers (or crosses) will be burned. The check needs a sheet that is "
+                           "clearly lighter than the bed and covers at least %.0f %% of the work area in the photo (about "
+                           "60 x 60 mm); a smaller piece, or brown card on a bed no darker than it, is not found, and "
+                           "the photos can be taken all the same." % (exception, 100 * cvio.PAPER_SHARE[0]))
         else:
             plane = model.to_plane(head, seen["polygon"], 0.0, d_bed)
             polygon = [[round(float(x - o[0]), 1), round(float(y - o[1]), 1)] for x, y in plane]
@@ -5856,10 +5909,11 @@ class LaserHeightProbePlugin(
             box, safe = crosses.bounds(polygon), crosses.safe_box(polygon, margin)
             text = "Paper found: it covers LightBurn X %.0f to %.0f, Y %.0f to %.0f. " % (box[0], box[2], box[1], box[3])
             if safe is None:
-                text += "It is too small to keep the crosses %g mm inside its edges." % margin
+                text += "It is too small to keep the markers' (or crosses') centres %g mm inside its edges." % margin
             else:
                 safe = [round(v, 1) for v in safe]
-                text += ("Keep the crosses' centres inside X %.0f to %.0f, Y %.0f to %.0f (%g mm in from its edges)."
+                text += ("Keep the centres of the markers (or crosses) inside X %.0f to %.0f, Y %.0f to %.0f (%g mm in "
+                         "from its edges)."
                          % (math.ceil(safe[0]), math.floor(safe[2]), math.ceil(safe[1]), math.floor(safe[3]), margin))
             if seen["edges"]:
                 text += " The paper runs off the edge of the photo, so on that side it reaches farther than the photo shows."
@@ -5872,13 +5926,13 @@ class LaserHeightProbePlugin(
         return out
 
     def _api_closeup_calib_paper(self, data):
-        """Where the paper is, before the crosses are burned: the light sheet on the darker bed
-        in the overview photo, in LightBurn mm, so the crosses can be dragged onto it. An overview
+        """Where the paper or card is, before the markers (or crosses) are burned: the light sheet
+        on the darker bed in the overview photo, in LightBurn mm, so they can be dragged onto it. An overview
         no older than PAPER_PHOTO_S is used as it is and nothing moves; an older one (or none) is
         refused unless photo is true, which takes the ordinary overview photo first (head_photo:
         the same move, the same refusals). found false, with the reason in text, when the paper
         cannot be told from the bed: never a guess."""
-        from . import crosses
+        from . import burnmarkers, crosses
         if str(self._config().get("closeup_base") or "").strip().lower() == "usb":
             raise ValueError("the paper check reads the 10W's own overview photo, and the overview is set to come from "
                              "the bed camera (closeup_base): check the paper by eye")
@@ -5893,7 +5947,9 @@ class LaserHeightProbePlugin(
             self._api_head_photo({})
         out = dict(self._paper(), ok=True)
         found = self._calib_burn()
-        if out["found"] and found["crosses"]:
+        if out["found"] and found["markers"]["markers"]:
+            out["off_paper"] = [[m["x"], m["y"]] for m in burnmarkers.off_paper(out["polygon"], found["markers"]["markers"])]
+        elif out["found"] and found["crosses"]:
             out["off_paper"] = [[c["x"], c["y"]] for c in crosses.off_paper(out["polygon"], found["crosses"])]
         self._log_line("Paper check: %s" % out["text"])
         return out
@@ -5986,6 +6042,8 @@ class LaserHeightProbePlugin(
         if stage == "board":
             keep["heights"] = report.get("heights")          # how well it holds at each head height
             keep["warnings"] = report.get("warnings")
+        if report.get("markers"):
+            keep["markers"] = report["markers"]              # each burned marker's size, burned and as the camera reads it
         if report.get("flatness"):
             keep["flatness"] = report["flatness"]            # the corners' heights, for the tab to show
         elif stage == "board" and "flatness" in report:
@@ -6006,12 +6064,13 @@ class LaserHeightProbePlugin(
         when that is lower) down to Z80 and never lower; board "split" (two Letter sheets side
         by side, 13 x 10 and 13 x 6 squares of 20 mm, laid by hand: target is the middle of the
         pair) is photographed the same way. paper_h: the board's thickness (0.1,
-        paper), kept for the solve. stage "cross": the burned alignment crosses, four photos of
-        each at Z50/60 (higher when the candidate camera was fitted from higher up). Where they
-        are: crosses ([[x, y], ...], LightBurn mm) when given; else positions "burn" (found in
-        the last burn sent from LightBurn, refused when that was not a set of crosses), "fixed"
-        (CROSSES_LB, the downloadable file's), or by default the last burn's when it was a set
-        of crosses and the fixed places when not."""
+        paper), kept for the solve. stage "cross": the burned alignment marks, four photos of
+        each at Z50/60 (higher when the candidate camera was fitted from higher up). What and
+        where they are: crosses ([[x, y], ...], LightBurn mm) when given; else positions
+        "markers" (the ArUco markers found in the last burn sent from LightBurn, refused when it
+        had no usable set), "burn" (the crosses found in the last burn, refused likewise),
+        "fixed" (CROSSES_LB, the crosses file's), or by default the last burn's markers, else
+        its crosses, else the fixed places."""
         from . import calib_solve
         from .crosses import places as crosses_places
         stage = str((data or {}).get("stage") or "")
@@ -6036,7 +6095,7 @@ class LaserHeightProbePlugin(
             for p in poses:
                 p["z"] = closeup_plan._r(p["z"] + platform)
             return poses
-        # the module's lowest point stays min_clearance above the board (or the crosses' paper)
+        # the module's lowest point stays min_clearance above the board (or the markers' or crosses' sheet)
         floor = ctx["hood_touch_z"] + paper_h + ctx["min_clearance"]
         note = None
         if stage == "board":
@@ -6072,7 +6131,7 @@ class LaserHeightProbePlugin(
                 raise ValueError("with %g mm on the bed the board would be photographed from up to Z%.0f, above the "
                                  "machine's Z limit (Z%.0f): calibrate on the bare laser platform" % (platform, top, z_max))
         elif stage == "cross":
-            crosses, positions, note = self._calib_crosses(data or {})
+            crosses, positions, note, burned = self._calib_crosses(data or {})
             # a candidate fitted from Z80 up (the large board) is tied from there up, not from below it
             candidate = self._read_candidate()
             if candidate is not None:
@@ -6089,6 +6148,7 @@ class LaserHeightProbePlugin(
                 p["lb"] = list(crosses[p["cross"]])
         else:
             raise ValueError("stage must be board or cross")
+        mark = "marker" if stage == "cross" and positions == "markers" else "cross"
         (minx, miny), (maxx, maxy) = ctx["limits"]
         if stage == "cross":
             # the camera looks 57 mm to the -X side of the beam, so the crosses near the right
@@ -6098,12 +6158,13 @@ class LaserHeightProbePlugin(
                         if sum(1 for q in reach if q["cross"] == p["cross"]) == len(closeup_plan.CROSS_POSES))
             poses = [p for p in reach if p["cross"] in whole]
             if len(whole) < 2:
-                raise ValueError("the camera can reach only %d of the burned crosses: need 2" % len(whole))
-            if positions == "burn" and len(whole) < len(crosses):
+                raise ValueError("the camera can reach only %d of the burned %s: need 2"
+                                 % (len(whole), "markers" if mark == "marker" else "crosses"))
+            if positions in ("burn", "markers") and len(whole) < len(crosses):
                 # the fixed places have always been tied with whichever the camera reaches, without a word
                 gone = [dict(x=c[0], y=c[1]) for n, c in enumerate(crosses) if n not in whole]
-                note = "%s The camera cannot reach the cross%s at %s (it looks from the left of the beam): left out." % (
-                    note, "" if len(gone) == 1 else "es", crosses_places(gone))
+                note = "%s The camera cannot reach the %s%s at %s (it looks from the left of the beam): left out." % (
+                    note, mark, "" if len(gone) == 1 else ("s" if mark == "marker" else "es"), crosses_places(gone))
         for p in poses:
             if not (minx <= p["x"] <= maxx and miny <= p["y"] <= maxy):
                 raise ValueError("a calibration photo needs the head at X%.1f Y%.1f, outside the machine's "
@@ -6129,7 +6190,9 @@ class LaserHeightProbePlugin(
                          dict(stage=stage, o=list(o), flat_bed_z=bed, platform_height=platform, poses=tiles,
                               guess=aim, mesh=self._mesh_loaded(), board=name, paper_h=paper_h,
                               frame=ctx.get("frame"),              # where the machine's travel ended for these photos
-                              positions=positions if stage == "cross" else None))
+                              positions=positions if stage == "cross" else None,
+                              # the burned markers, in the order of the poses' "cross" numbers
+                              markers=burned if stage == "cross" else None))
         shots = []
 
         def capture(x, y, z, sleep):
@@ -6169,35 +6232,51 @@ class LaserHeightProbePlugin(
                    highest_z=max(p["z"] for p in poses), note=note)
         if stage == "cross":
             out.update(positions=positions, crosses=sorted(set(tuple(p["lb"]) for p in poses)))
+            if burned:
+                out["markers"] = sorted(set(burned[p["cross"]]["id"] for p in poses))
         return out
 
     def _calib_crosses(self, data):
-        """Where the cross photos go: (crosses [[x, y], ...] in LightBurn mm, "given", "burn" or
-        "fixed", a note for the user or None). See closeup_calib_capture."""
-        from . import crosses as crosses_mod
+        """What the photos of the camera-to-laser step are taken of: (places [[x, y], ...] in
+        LightBurn mm, "given", "markers", "burn" or "fixed", a note for the user or None, the
+        burned markers (burnmarkers.find's dicts, one for each place) or None for crosses).
+        See closeup_calib_capture."""
+        from . import crosses as crosses_mod, burnmarkers
         positions = str(data.get("positions") or "auto").strip().lower()
-        if positions not in ("auto", "burn", "fixed"):
-            raise ValueError("positions must be burn (the crosses found in the last burn), fixed (the downloadable "
-                             "file's places) or left out")
+        if positions not in ("auto", "markers", "burn", "fixed"):
+            raise ValueError("positions must be markers (the markers found in the last burn), burn (the crosses found in "
+                             "the last burn), fixed (the crosses file's places) or left out")
         if data.get("crosses"):
-            return self._points(data["crosses"], "crosses", XY_BOX), "given", None
+            return self._points(data["crosses"], "crosses", XY_BOX), "given", None, None
         fixed = [list(c) for c in self.CROSSES_LB]
         if positions == "fixed":
-            return fixed, "fixed", None
+            return fixed, "fixed", None, None
         found = self._calib_burn()
+        markers = found["markers"]
+        if markers["markers"] and positions in ("auto", "markers"):
+            burned = markers["markers"]
+            places = self._points([[m["x"], m["y"]] for m in burned], "markers", XY_BOX)
+            note = "Photographing the %d markers found in the last burn (ids %s), at LightBurn %s.%s" % (
+                len(burned), burnmarkers.ids_text(burned), crosses_mod.places(burned),
+                "".join(" %s." % n for n in markers["notes"]))
+            return places, "markers", note, burned
+        if positions == "markers":
+            raise ValueError("%s%s: burn the markers from LightBurn first, or send positions: burn for crosses or "
+                             "fixed for the crosses file's places" % (markers["why"][:1].upper(), markers["why"][1:]))
         if found["crosses"]:
             marks = self._points([[c["x"], c["y"]] for c in found["crosses"]], "crosses", XY_BOX)
             note = "Photographing the %d crosses found in the last burn, at LightBurn %s.%s" % (
                 len(marks), crosses_mod.places(found["crosses"]), "".join(" %s." % n for n in found["notes"]))
-            return marks, "burn", note
+            return marks, "burn", note, None
         if positions == "burn":
             raise ValueError("%s%s: burn the crosses from LightBurn first, or send positions: fixed for the file's places"
                              % (found["why"][:1].upper(), found["why"][1:]))
         note = None
         if found["time"] is not None:
-            note = ("The last burn is not a set of crosses (%s), so the photos are taken at the fixed places %s."
-                    % (found["why"], crosses_mod.places([dict(x=x, y=y) for x, y in fixed])))
-        return fixed, "fixed", note
+            note = ("The last burn is not a set of %s (%s), so the photos are taken at the fixed places %s."
+                    % ("markers" if markers["attempt"] else "crosses", self._calib_burn_why(found),
+                       crosses_mod.places([dict(x=x, y=y) for x, y in fixed])))
+        return fixed, "fixed", note, None
 
     def _calib_paper(self, value):
         """The calibration board's thickness in mm, checked."""
@@ -6240,11 +6319,14 @@ class LaserHeightProbePlugin(
         return out
 
     def _calib_mark_all(self, session):
+        """The marks of a cross session's photos (marks.json): a cross's centre in each photo,
+        or, for burned markers, the four corners of the marker each photo was taken of."""
         from . import cvio
         info = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "poses.json"))
         model = self._read_candidate() or self._calib_guess()
         o = info["o"]
-        marks = []
+        burned = info.get("markers") if info.get("positions") == "markers" else None
+        marks, missed = [], []
         for p in info["poses"]:
             path = self._calib_path(session, "%03d.jpg" % p["i"])
             if not os.path.exists(path):
@@ -6255,10 +6337,51 @@ class LaserHeightProbePlugin(
             with open(path, "rb") as handle:
                 img = cvio.decode(handle.read())
             px_mm = model.f / (p["z"] + model.e)
-            u, v = cvio.refine_cross(img, guess, px_mm)
-            marks.append(dict(photo=p["i"], head=list(head), px=[u, v], lb=list(lb), auto=True))
+            if burned is None:
+                u, v = cvio.refine_cross(img, guess, px_mm)
+                marks.append(dict(photo=p["i"], head=list(head), px=[u, v], lb=list(lb), auto=True))
+                continue
+            marker = burned[p["cross"]]
+            corners, why = self._calib_marker_seen(img, marker, guess, px_mm)
+            if corners is None:
+                missed.append(dict(photo=p["i"], id=marker["id"], lb=list(lb), why=why))
+                continue
+            for k in range(4):
+                # one tie point for each corner; key groups a marker's points, as a cross's lb does
+                marks.append(dict(photo=p["i"], head=list(head), px=[float(corners[k][0]), float(corners[k][1])],
+                                  lb=list(marker["corners"][k]), key=list(lb), marker=marker["id"], corner=k,
+                                  side=marker["side"], auto=True))
         self._save_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json"), marks)
-        return dict(photos=len(info["poses"]), marked=len(marks))
+        out = dict(photos=len(info["poses"]), marked=len(marks))
+        if burned is not None:
+            self._save_json(os.path.join(CLOSEUP_DIR, "calib", session, "missed.json"), missed)
+            out.update(marked=len(marks) // 4, missed=len(missed), markers=len(set(m["marker"] for m in marks)))
+            for miss in missed[:4]:
+                self._log_line("Calibration photo %d: marker %d was not read (%s)." % (miss["photo"], miss["id"], miss["why"]))
+        return out
+
+    def _calib_marker_seen(self, img, marker, guess, px_mm):
+        """The burned marker's four corners in a photo taken over it, in the marker's own order
+        (cvio.detect_aruco: lines fitted to its sides), or (None, why). The id read from the
+        photo must be the one the burn has at that place; a second look, for a pale or striped
+        burn, is taken when the first finds nothing of that id (cvio.FAINT_MM)."""
+        from . import cvio
+        seen = []
+        for smooth in (0.0, cvio.FAINT_MM * px_mm):
+            ids, px = cvio.detect_aruco(img, smooth=smooth)
+            mine = [c for i, c in zip(ids, px) if i == marker["id"]]
+            if mine:
+                # the camera is aimed to about 15 mm before this step: the sighting nearest where it should be
+                best = min(mine, key=lambda c: math.hypot(c[:, 0].mean() - guess[0], c[:, 1].mean() - guess[1]))
+                h, w = img.shape[:2]
+                if best.min() < 8.0 or best[:, 0].max() > w - 9.0 or best[:, 1].max() > h - 9.0:
+                    return None, "it is cut by the photo's edge"
+                return best, None
+            seen = sorted(set(seen) | set(ids))
+        if seen:
+            return None, "the photo shows marker%s %s there, not the %d that was burned at that place" % (
+                "" if len(seen) == 1 else "s", ", ".join(str(i) for i in seen), marker["id"])
+        return None, "no marker was found in the photo: is it burned dark enough to see against the material?"
 
     def _map_raw(self):
         """The height map's bed height at B-frame points, or None (no map)."""
@@ -6490,6 +6613,15 @@ class LaserHeightProbePlugin(
         if (data or {}).get("remark") and info:
             self._calib_mark_all(session)                    # the automatic marks again
         marks = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json"))
+        by_marker = info.get("positions") == "markers" if info else False
+        if info and by_marker:
+            missed = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "missed.json")) or []
+            read = set(m["marker"] for m in marks or [])
+            if len(read) < 2:
+                raise ValueError("the burned markers were read in the photos of only %d of the %d markers, and 2 are "
+                                 "needed%s. Burn them darker (or on paler material), or burn crosses instead" % (
+                                     len(read), len(info.get("markers") or []),
+                                     ": " + missed[0]["why"] if missed else ""))
         if not info or not marks:
             raise ValueError("no cross marks in session %r" % session)
         if machine_frame.differs(model.frame, info.get("frame")):
@@ -6507,10 +6639,16 @@ class LaserHeightProbePlugin(
             surface = model.bed_surface()                    # no map: the slope stage A fitted, if any
         fit, report = calib_solve.solve_tie(
             model, [dict(head=(m["head"][0], m["head"][1], m["head"][2] + lift(m["head"][0], m["head"][1])),
-                         px=m["px"], lb=tuple(m["lb"])) for m in marks], tuple(info["o"]), surface=surface)
+                         px=m["px"], lb=tuple(m["lb"]),
+                         **dict((k, m[k]) for k in ("key", "marker", "corner", "side", "photo") if k in m))
+                    for m in marks], tuple(info["o"]), surface=surface)
         self._save_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate.json"), fit.to_dict())
-        self._log_line("Close-up calibration stage B: camera at X%+.2f Y%+.2f from the beam, crosses %.3f mm RMS, "
-                       "leave-one-out %.3f mm max." % (fit.t[0], fit.t[1], report["rms_mm"], report["loo_max_mm"] or -1))
+        self._log_line("Close-up calibration stage B: camera at X%+.2f Y%+.2f from the beam, %s %.3f mm RMS, "
+                       "leave-one-out %.3f mm max." % (fit.t[0], fit.t[1], "marker corners" if by_marker else "crosses",
+                                                       report["rms_mm"], report["loo_max_mm"] or -1))
+        for row in report.get("markers") or []:
+            self._log_line("Marker %d: burned %.2f mm across, the camera reads %.2f mm (%+.1f %%)."
+                           % (row["id"], row["side_burned"], row["side_seen"], 100.0 * (row["side_seen"] / row["side_burned"] - 1.0)))
         report["session"] = session
         self._calib_report("cross", report)
         return dict(report=report, model=fit.to_dict(), summary=(self._calib_candidate() or {}).get("summary"))
@@ -6542,7 +6680,7 @@ class LaserHeightProbePlugin(
             raise ValueError("there is no new calibration to use: photograph the board and press Solve the lens first")
         if not model.residuals or "stage_b" not in model.residuals:
             raise ValueError("the new calibration is not lined up with the laser yet, so burns and close-ups would be "
-                             "placed with a guess: burn the crosses, photograph them and press Line the camera up "
+                             "placed with a guess: burn the markers (or crosses), photograph them and press Line the camera up "
                              "with the laser first")
         wrong = model.problems()
         if wrong:
@@ -6579,6 +6717,8 @@ class LaserHeightProbePlugin(
         "/closeup_board.png": "VIEW",
         "/closeup_board.pdf": "VIEW",
         "/closeup_crosses.svg": "VIEW",
+        "/closeup_markers.lbrn2": "VIEW",
+        "/closeup_markers.svg": "VIEW",
         "/focus_ladder.gcode": "VIEW",                       # a file to download: asking for it sends nothing
         "/focus_ladder.json": "VIEW",
         "/closeup_calib/<session>/<int:n>.jpg": "VIEW",
@@ -7130,9 +7270,9 @@ class LaserHeightProbePlugin(
     def _burns_record(self, job):
         """A finished burn: into the history, then its close-up, or why there is none."""
         from . import burns
-        # kept whole (a flat job's burned lines too), for the crosses step of the camera calibration
+        # kept whole (a flat job's burned lines too), for the markers or crosses of the camera calibration
         self._last_burn = burns.last_record(job)
-        self._save_json(burns.LAST_FILE, self._last_burn)
+        self._save_json(burns.LAST_FILE, burns.pack(self._last_burn))
         entry = burns.entry_for(job, self._burns_watts(job))
         if not self._settings.get_boolean(["burn_closeup_after"]):
             closeup = dict(status="off", message="Close-up after a burn is off in the settings.")

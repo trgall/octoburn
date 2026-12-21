@@ -63,6 +63,7 @@ def files(tmp_path):
 def view_routes(p, burn_id):
     return {"/closeup_preview.jpg": (p.closeup_preview,), "/closeup_board.png": (p.closeup_board,),
             "/closeup_board.pdf": (p.closeup_board_pdf,), "/closeup_crosses.svg": (p.closeup_crosses,),
+            "/closeup_markers.lbrn2": (p.closeup_markers_project,), "/closeup_markers.svg": (p.closeup_markers_svg,),
             "/focus_ladder.gcode": (p.focus_ladder_gcode,), "/focus_ladder.json": (p.focus_ladder_table,),
             "/closeup_calib/<session>/<int:n>.jpg": (p.closeup_calib_photo, "20261207-101010", 3),
             "/markers/<session>/seen.json": (p.markers_seen, "20261207-111111"),
@@ -82,7 +83,7 @@ def test_every_route_is_listed_with_the_permission_it_asks_for(module):
     rules = set(re.findall(r'BlueprintPlugin\.route\("([^"]+)"', source))
     rules |= set(re.findall(r'\(r"(/[\w.]+)", HeadcamStream', source))
     listed = module.LaserHeightProbePlugin.ROUTE_PERMISSIONS
-    assert rules == set(listed) and len(rules) == 13
+    assert rules == set(listed) and len(rules) == 15
     assert set(rule for rule, needed in listed.items() if needed is None) == OPEN
     assert set(needed for needed in listed.values() if needed) == {"VIEW"}
     # each route that checks a permission does so before anything else in its body

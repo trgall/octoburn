@@ -31,7 +31,7 @@ Pages of their own:
   what a restart does, where the data is kept, connecting LightBurn.
 - [First-time setup](FIRST_SETUP.md): from a fresh install to a first safe burn, in three levels.
   It includes setting the focus height without the probe.
-- [Camera calibration](CALIBRATION.md): the boards, the crosses, reading the result, going back.
+- [Camera calibration](CALIBRATION.md): the boards, the burned markers (or crosses), reading the result, going back.
 - [3D printing](PRINTING.md): the bed mesh and filament run-out, with what has and has not been
   tried on a machine.
 - [Troubleshooting](TROUBLESHOOTING.md): messages, their causes and what to do.
@@ -399,9 +399,12 @@ The tab knows which head is fitted and changes with it.
 - **Calibrate.** The laser module's focus offset and probe XY offset, and the close-up camera and
   red dot calibrations. You rarely need it. Redo the focus offset after a module or head change.
   The camera card's title says which calibration is in use. Its steps give you the board to print
-  (a true-size PDF with a 100 mm line to check) and the crosses to burn from LightBurn (an SVG).
-  The crosses may be burned anywhere on the paper: OctoBurn finds them in the last burn LightBurn
-  sent, and **Find the paper** says where the paper is before you burn.
+  (a true-size PDF with a 100 mm line to check) and the markers to burn from LightBurn (a
+  LightBurn project with its layer set to Fill, or an SVG; crosses still work too).
+  The markers may be burned anywhere on paper or card, at any size from 8 to 30 mm, as long as
+  they are not rotated: OctoBurn finds them in the last burn LightBurn sent, and **Find the
+  paper** says where a light sheet is before you burn. The project's power and speed are
+  untested starting values: try them on scrap first.
   A new calibration is shown as a short table with a verdict and is not used until you press
   **Use this calibration**, which asks first and keeps the one it replaces. **Go back to the
   previous calibration** undoes it. [CALIBRATION.md](CALIBRATION.md) walks through all of it.

@@ -148,7 +148,7 @@ def test_a_calibration_not_lined_up_with_the_laser_is_not_put_in_use(module, tmp
     p, rig, screen = ready(module, tmp_path)
     old = in_use(tmp_path)
     candidate(tmp_path, tied=False)
-    with pytest.raises(ValueError, match="not lined up with the laser yet.*burn the crosses"):
+    with pytest.raises(ValueError, match="not lined up with the laser yet.*burn the markers"):
         p._api_closeup_calib_accept({})
     assert in_use(tmp_path) == old and kept(tmp_path) == []
     p._api_closeup_calib_discard({})

@@ -17,7 +17,7 @@ touchscreen keeps with what OctoBurn keeps, and a list of
 > **Safety.** Photographing the board moves the head by itself for about 10 to 25 minutes, down to
 > head height Z40 (A4 board; higher with a small module gap) or Z80 (the other boards). The laser stays off, and OctoBurn disarms
 > it when the photos start. Shut the door (the photos stop if it opens) and keep the bed clear of
-> everything but the board. One step asks you to burn four small crosses from LightBurn: you arm
+> everything but the board. One step asks you to burn four small markers from LightBurn: you arm
 > the laser for that yourself, as for any burn, with goggles on.
 
 ![The numbered steps of the Close-up camera and red dot card, with the two Letter sheets picked](img/ui_calibrate_camera_steps.png)
@@ -28,7 +28,7 @@ The card numbers its own steps 1 to 5. This page splits them further:
 |---|---|
 | 1. Board, and its thickness | [Step 1](#step-1-print-the-board-at-true-size-and-tape-it-down) |
 | 2. The tick box, Photograph the board, Solve the lens | [Steps 2](#step-2-photograph-the-board) and [3](#step-3-solve-the-lens) |
-| 3. The crosses | [Steps 4](#step-4-burn-the-crosses) and [5](#step-5-photograph-the-crosses-and-line-the-camera-up-with-the-laser) |
+| 3. The markers (or crosses) | [Steps 4](#step-4-burn-the-markers) and [5](#step-5-photograph-the-markers-and-line-the-camera-up-with-the-laser) |
 | 4. The red dot | After step 6: see [Use this calibration](#step-6-use-this-calibration) |
 | 5. Use this calibration, Go back to the previous calibration | [Step 6](#step-6-use-this-calibration) |
 
@@ -42,8 +42,8 @@ markers and the red dot all need it.
 It has two halves:
 
 1. **The lens.** From photos of a printed board taken from many known head positions.
-2. **Where the camera is against the laser beam.** From photos of crosses the beam burned at
-   known places.
+2. **Where the camera is against the laser beam.** From photos of small square markers (or
+   crosses) the beam burned at places OctoBurn knows from the burn itself.
 
 **What it buys.** Each figure below was measured on one Snapmaker A350. Yours are in the result
 table after your own calibration.
@@ -59,10 +59,10 @@ table after your own calibration.
 In short: about 0.1 mm near the middle of a photo taken from low down, and about 0.2 mm from a
 photo taken from high up. Placing a burn on the bed to 0.1 mm is not realistic on this hardware;
 about 0.5 mm, everything included, is a fair worst case. The card calls a calibration good when
-the photos kept back and the crosses are both within 0.3 mm.
+the photos kept back and the burned markers (or crosses) are both within 0.3 mm.
 
 A calibration cannot be better than what it is tied to: the bed plate must not shift on the
-machine, and the X backlash setting must be the same when the crosses are burned as later.
+machine, and the X backlash setting must be the same when the markers are burned as later.
 
 ## Before you start
 
@@ -135,7 +135,7 @@ Things to know before you choose:
 
 ## Step 2. Photograph the board
 
-**You press:** tick **The bed holds nothing but the board (or the crosses' paper): the head goes
+**You press:** tick **The bed holds nothing but the board (or the markers' or crosses' sheet): the head goes
 down to Z...**. Then **Photograph the board (about 25 min)**, or for the other boards
 **Photograph the board (63 photos, about 10 min)**.
 
@@ -187,7 +187,8 @@ Each row has a name, what was found, and a word: **Good**, **Check**, **Redo** o
 | **Bed slope** | How much the bed under the board slopes, in mm per 100 mm, along X and along Y | **Check** above 0.6 mm per 100 mm: "steep, is the board lying flat?" |
 | **Board flatness** | Only when corner heights were worked out. How far the corners are from flat on average, and lowest to highest | **Check** above 0.2 mm on average. It is allowed for, but tape the board again or use card |
 | **Board thickness** | Only when a calibration is already in use. How thick the board looks to the camera, going by that calibration, beside what you entered | **Check** more than 0.5 mm apart: measure again. **Redo** more than 1 mm apart: correct **Its thickness** and press **Solve the lens** again |
-| **Camera to laser** | **To do** until the crosses are done. Then how far the burned crosses are from where the camera expects them, and the worst case with each cross left out in turn. Good is 0.3 mm or less | **Redo**: burn fresh crosses and photograph them before anything moves |
+| **Camera to laser** | **To do** until the markers (or crosses) are done. Then how far the burned markers' corners (or the crosses) are from where the camera expects them, and the worst case with each marker or cross left out in turn. Good is 0.3 mm or less | **Redo**: burn fresh ones and photograph them before anything moves |
+| **Marker size** | Only with markers. Their side as burned, beside what the camera reads. A burned edge reads a little wide, so 0.1 to 0.2 mm more is usual | **Check** more than 0.5 mm apart: the camera's scale is in doubt. Is the material's thickness set right? |
 
 **Check** means the calibration can be used, but something about the board was unusual: look at it
 before you rely on the result. **Redo** means do not use this one.
@@ -196,10 +197,10 @@ The line beside **New calibration, not in use yet** is the verdict for the whole
 
 | Verdict | Meaning |
 |---|---|
-| "The lens is solved. Next: the crosses (step 3)." | Carry on with the crosses |
+| "The lens is solved. Next: the markers or crosses (step 3)." | Carry on with the markers |
 | "Good enough for close-ups and marker photos with the head from Z... to Z.... Press Use this calibration to start using it." | Both halves are within 0.3 mm |
 | "The camera fit is ... mm and good is 0.3 mm or less: check the board lies flat and is well lit, then photograph it again." | Redo the board photos |
-| "The crosses are ... mm from where the camera expects them and good is 0.3 mm or less: burn fresh crosses and photograph them before anything moves." | Redo the crosses |
+| "The markers' corners are ... mm from where the camera expects them and good is 0.3 mm or less: burn fresh ones and photograph them before anything moves." (or "The crosses are ...") | Redo the markers or crosses |
 | "Not usable as it is: the board's thickness does not match what you entered. Correct it and press Solve the lens again." | Fix the thickness |
 | "Lined up with the laser, but the camera fit could not be checked: photograph the board again for a calibration you can rely on." | No photo could be kept back as a test |
 
@@ -207,22 +208,84 @@ Under the table, notes from the solve are listed in full, and **Details (the num
 has every figure, for a bug report. **Discard this attempt** throws the new calibration away; the
 one in use and the photos stay, and **Solve the lens** makes a new one from the same photos.
 
-## Step 4. Burn the crosses
+## Step 4. Burn the markers
 
 The lens is now known. What is still missing is where the camera sits against the beam. You burn
-crosses from LightBurn, anywhere on the paper, and OctoBurn photographs them. It knows where they
-are because the burn goes through its LightBurn bridge: every line LightBurn burns in flat mode
-is noted, and the crosses are found among the lines of the last burn.
+four small square markers from LightBurn, anywhere on a sheet of paper or card, and OctoBurn
+photographs them. It knows where they are, and how large, because the burn goes through its
+LightBurn bridge: every line LightBurn burns in flat mode is noted, and the markers are found
+among the lines of the last burn. Each marker is a pattern of black and white cells (an ArUco
+marker, as LightBurn's own camera alignment uses) with a number the camera can read, so a photo
+cannot be matched to the wrong one, and each gives four corners to measure from. Crosses, the
+older way, still work: see [Crosses instead of markers](#crosses-instead-of-markers).
 
-**You need:** fresh plain paper taped flat on the bare bed. The board is off the bed. Any sheet
-big enough to spread the crosses will do; it no longer has to cover fixed places.
+**You need:** fresh plain paper or card taped flat on the bare bed. The board is off the bed. Any
+piece big enough to spread the markers will do (about 100 x 100 mm and up). **Pale material is
+best**: the camera sees a brown burn on white far more clearly than a dark burn on brown card.
+Brown card works when the burn is clearly darker than the card.
 
 1. Press **Find the paper (overview photo)**. If the overview photo is older than 15 minutes the
    head goes to the photo spot and takes a new one first; otherwise nothing moves. The card then
-   says where the paper is, for example "Paper found: it covers LightBurn X 13 to 229, Y 32 to
-   311. Keep the crosses' centres inside X 23 to 219, Y 42 to 301". When the paper cannot be told
-   from the bed (a light bed, glare, other light things on it) the card says so and guesses
-   nothing: place the crosses by eye.
+   says where the sheet is, for example "Paper found: it covers LightBurn X 13 to 229, Y 32 to
+   311. Keep the centres of the markers (or crosses) inside X 23 to 219, Y 42 to 301". The check
+   looks for a light sheet on a darker bed. A piece smaller than about 60 x 60 mm, brown card on
+   a bed no darker than it, glare, or other light things on the bed are not found: the card says
+   so and guesses nothing. Place the markers by eye then. Nothing later depends on this check.
+2. In the card press **download the markers (LightBurn project)** and open the file in LightBurn
+   (`octoburn-markers.lbrn2`). It holds four markers, each 16 mm across and 60 mm from the next,
+   on one layer that is already set to **Fill**. Each marker is a group: drag the group, not
+   its parts.
+3. Drag the markers onto the sheet. You may move them apart, and resize them (8 to 30 mm across).
+   Do not rotate them, other than by quarter turns, and do not mirror them.
+4. Look at the layer's settings before you burn. The file sets **20 % power, 3000 mm/min, lines
+   0.1 mm apart, bidirectional**. These are starting values only: **they have not been tested on
+   any material**. A fill puts more heat into the work than a line at the same power and speed.
+   What is wanted is a light engraving that browns the surface without cutting it. Try the
+   settings on a scrap of the same material first, and change them until the marker is clearly
+   darker than the material and the material is not cut through.
+5. Use **Start From: Absolute Coords**. On the Burn pane set flat mode on the bed with the
+   material's thickness, as for any burn (card is often 0.5 mm; measure it), arm, and start from
+   LightBurn. Disarm afterwards.
+
+To put the markers into a project of your own instead, press **download the markers (SVG)** and
+import that file. Its markers are the same, at true size, but you must set their layer to
+**Fill** yourself.
+
+What counts as a marker: a filled square 8 to 30 mm across, lying square to X and Y, that reads
+as a marker of the file's kind (ArUco 4x4; the file uses the numbers 240 to 243), with nothing
+else burned within a quarter of its side (4 mm for a 16 mm marker). Burn at least three, each
+once, and four are better; spread them like the corners of a box (at least 40 mm between the
+centres of the two farthest apart, and not all on one line), with their centres 10 mm or more
+inside the sheet's edges. The fill's lines may run along X, along Y, both ways (cross-hatch) or
+at an angle, up to 0.3 mm apart, with or without an outline pass; lines 0.1 mm apart or closer
+give the camera the most even marker. Other marks elsewhere on the sheet do not matter. The
+camera looks from the left of the beam, so a marker within about 60 mm of the work area's right
+edge may be out of its reach; it is then left out, and the card says so.
+
+About ten seconds after the burn the card says what it found, for example "Last burn (...): 4
+markers found in the last burn: ids 240, 241, 242 and 243, at LightBurn (68, 108), (138, 108),
+(68, 178) and (138, 178), 16.0 mm across." If the last burn cannot be used it says why, for
+example "the filled square at (138, 178) is turned by about 10 degrees: a marker must lie square
+to X and Y" or "was burned as an outline, not filled: put the markers' layer in Fill mode". If a
+marker lies off the sheet seen in the overview photo, or the burn was stopped, it says that too.
+
+OctoBurn never burns the markers for you, and never arms the laser. **Do not touch the sheet
+after the burn**: the photos must show the markers exactly where the beam left them. Burn nothing
+else through LightBurn before the photos: only the last burn is kept (it survives a restart of
+OctoPrint). A burn of more than 20,000 lines is not kept at all; four markers are about 1,200.
+
+**What limits this.** The burned edge of a marker lies about half a beam's width outside the
+drawn edge, on all four sides alike: the marker's centre is not moved, and its side reads 0.1 to
+0.2 mm large in the photo (the **Marker size** row of the result shows it). Scanning in one
+direction only, with a laser that switches on or off late, would shift every edge the same way
+along the scan lines and so shift the result along that axis: keep the fill **bidirectional**, as
+the file sets it. Neither effect is measured or corrected by OctoBurn.
+
+### Crosses instead of markers
+
+Three or more burned crosses do the same job with one point each. Use them if the markers will
+not burn cleanly on your material. Tape the sheet down and find it as in 1 above, then:
+
 2. In the card press **download the crosses (SVG)** and import the file into LightBurn. It holds a
    **blue outline of the bed** (320 x 350 mm) and **four crosses**, each 16 mm across. With the
    outline exactly on LightBurn's work area the crosses are centred at (60, 100), (200, 100),
@@ -241,44 +304,41 @@ and not all on one line), 10 mm or more inside the paper's edges. Other marks el
 paper do not matter. The camera looks from the left of the beam, so a cross within about 60 mm of
 the work area's right edge may be out of its reach; it is then left out, and the card says so.
 
-About ten seconds after the burn the card says what it found, for example "Last burn (...): 4
-crosses found in the last burn, at LightBurn (40, 60), (180, 60), (40, 220) and (180, 220)." If
-the last burn was not a set of crosses it says why, and the photos would then go to the four
-fixed places of the file, as they always did. If a cross lies off the paper seen in the overview
-photo, or the burn was stopped, it says that too.
+When the last burn holds a usable set of markers, the photos are taken of the markers. Otherwise
+they are taken of its crosses, and when it has neither, at the four fixed places of the crosses'
+file, as they always were. The card's line about the last burn says which.
 
-OctoBurn never burns the crosses for you, and never arms the laser. **Do not touch the paper
-after the burn**: the photos must show the crosses exactly where the beam left them. Burn nothing
-else through LightBurn before the photos: only the last burn is kept (it survives a restart of
-OctoPrint).
+## Step 5. Photograph the markers and line the camera up with the laser
 
-## Step 5. Photograph the crosses and line the camera up with the laser
+**You press:** tick the box of step 2 again, then **Photograph the markers or crosses (about 7
+min)**.
 
-**You press:** tick the box of step 2 again, then **Photograph the crosses (about 7 min)**.
+**What moves:** the head goes over each marker (or cross) of the last burn in turn and takes four
+photos of it: three at Z50, a little apart, and one at Z60. After the large board or the two
+sheets they are taken at Z80 and Z90. The laser stays off.
 
-**What moves:** the head goes over each cross of the last burn in turn (the four fixed places if
-the last burn was not a set of crosses) and takes four photos of it: three at Z50,
-a little apart, and one at Z60. After the large board or the two sheets they are taken at Z80 and
-Z90. The laser stays off.
+In each photo the marker's number is read and must be the one the burn has at that place; a
+photo where it is not, or where no marker can be read, is left out and named in the activity
+log. A pale burn gets a second, more careful look by itself.
 
 Then press **Line the camera up with the laser**. Nothing moves.
 
-**You should see:** "Camera lined up with the laser to within ... mm." with the verdict, and the
-**Camera to laser** row filled in.
+**You should see:** "Camera lined up with the laser to within ... mm on the corners of 4 burned
+markers." with the verdict, and the **Camera to laser** and **Marker size** rows filled in.
 
 **If it differs:** see [From Line the camera up with the laser, and Use this
-calibration](#from-line-the-camera-up-with-the-laser-and-use-this-calibration). Crosses more than
-0.3 mm out mean the paper moved, the X backlash setting changed between the board and the crosses,
+calibration](#from-line-the-camera-up-with-the-laser-and-use-this-calibration). Markers more than
+0.3 mm out mean the sheet moved, the X backlash setting changed between the board and the burn,
 or the bed plate has shifted on the machine: check the bed plate's clamps before you calibrate
 again.
 
 ## Step 6. Use this calibration
 
 **You press:** **Use this calibration** (step 5 of the card). It is greyed out until both the lens
-and the crosses are done.
+and the markers (or crosses) are done.
 
 A question shows the new calibration's head heights and where it puts the camera, and the one it
-replaces. It also warns if the verdict is not good, and if the crosses were photographed before the
+replaces. It also warns if the verdict is not good, and if the markers were photographed before the
 board. Answer OK.
 
 **What changes:** every close-up, red-dot reading and marker search is placed with the new
@@ -295,7 +355,7 @@ beam.
 2. **Calibrate the red dot again** (step 4 of the card, described in
    [first-time setup](FIRST_SETUP.md#step-10-calibrate-the-red-dot)). The red dot is read through
    the calibration in use, so do it after **Use this calibration**, whatever its number on the card.
-3. Take a close-up of the crosses. In LightBurn they should lie on the crosses of the file.
+3. Take a close-up of the markers (or crosses). In LightBurn they should lie on the ones in the file.
 
 ### Going back
 
@@ -361,7 +421,7 @@ box, and in the Activity log at the foot of the tab.
 | "The bed height is not set. Type it in Settings > OctoBurn > The bed and the laser module > Bed height, ..." | No bed height | [First-time setup, step 3](FIRST_SETUP.md#step-3-tell-octoburn-where-the-laser-is-in-focus-on-the-bare-bed) |
 | "the 10W focus offset is not set" | No focus offset for the 10W | The same step |
 | "LightBurn is running a job or a jog: wait until it is idle" | LightBurn is moving the head | Wait |
-| "tick \"The bed holds nothing but the board (or the crosses' paper)\" first ..." | The box of step 2 is not ticked | Tick it (it clears itself after each start) |
+| "tick \"The bed holds nothing but the board (or the markers' or crosses' sheet)\" first ..." | The box of step 2 is not ticked | Tick it (it clears itself after each start) |
 | "the enclosure door is open, and the calibration photos moves the head by itself: shut the door first" | Door open | Shut it |
 | "the enclosure door could not be read (M1010: ...), and the calibration photos moves the head by itself: ..." | The printer did not answer about the door | Press **Detect**, then try again |
 | "the large board needs photos from at least 5 heights, and only ... fit between Z80 and the machine's Z limit (Z...): use the A4 board" | Not enough Z travel. With a Z limit below Z334 the highest photos are taken 4 mm under the limit, so this only appears when fewer than five photo heights fit | Use the A4 board |
@@ -394,12 +454,13 @@ box, and in the Activity log at the foot of the tab.
 
 | Message | Cause | What to do |
 |---|---|---|
-| "the camera can reach only ... of the burned crosses: need 2" | The camera sits left of the beam and cannot get over crosses far right | Use the crosses from the card's SVG, placed as in step 4 |
+| "the camera can reach only ... of the burned markers: need 2" (or "crosses") | The camera sits left of the beam and cannot get over marks far right | Burn them more than 60 mm from the work area's right edge |
+| "the burned markers were read in the photos of only ... of the ... markers, and 2 are needed: ..." | The burn is too pale for the camera, or the sheet was changed after the burn | Burn darker, or on paler material; or burn crosses |
 | "the board was photographed with the bed surface at Z... and it is at Z... now (what is on the bed was changed): ..." | **What is on the bed** changed between the board and the crosses | Put it back as it was, or photograph the board again |
 | "solve a board session first (no candidate camera model)" | No new calibration to line up | **Solve the lens** first |
-| "no cross marks in session ..." / "need at least 3 cross photos to tie the camera to the beam" | The crosses were not found | Darker crosses on white paper, then photograph again |
+| "no cross marks in session ..." / "need at least 3 cross photos to tie the camera to the beam" | The markers or crosses were not found | Darker ones on white paper, then photograph again |
 | "there is no new calibration to use: photograph the board and press Solve the lens first" | Nothing to accept | Steps 2 and 3 |
-| "the new calibration is not lined up with the laser yet, ...: burn the crosses, photograph them and press Line the camera up with the laser first" | The crosses are not done | Steps 4 and 5 |
+| "the new calibration is not lined up with the laser yet, ...: burn the markers (or crosses), photograph them and press Line the camera up with the laser first" | The markers are not done | Steps 4 and 5 |
 | "this calibration cannot be right and was not put in use: ... Photograph the board and solve again" | The solve gave numbers no camera could have | Photograph the board again in better light |
 | "The board looks about ... mm thick ... Correct the thickness and press Solve the lens again. If the camera really was moved on the head, confirm that when asked ..." | More than 1 mm between the thickness entered and what the camera sees | Correct the thickness. Only if the camera itself was moved, press **Use this calibration** and answer OK to the second question |
 | "could not keep a copy of the calibration in use (...): nothing was changed" | The disk is full or read-only | Free space on the OctoPrint computer |
@@ -814,10 +875,12 @@ a login, like the page itself.
 | Large board | The same, from a printer that takes big paper | step 1: **Tabloid (11 x 17 in) paper**, **A3 paper** | `closeup_board.pdf?board=large`, with `&paper=a3` for A3 |
 | Two Letter sheets | The same, as two sheets laid side by side | step 1: **sheet A**, **sheet B** | `closeup_board.pdf?board=split&sheet=a`, `...&sheet=b` |
 | Any board as a picture | The same pages as PNG images | no link | `closeup_board.png`, with the same `board` and `sheet` |
-| Alignment crosses (SVG) | Import into LightBurn and burn, to line the camera up with the laser ([step 4](#step-4-burn-the-crosses)) | step 3: **download the crosses (SVG)** | `closeup_crosses.svg` |
+| Alignment markers (LightBurn project) | Open in LightBurn and burn, to line the camera up with the laser ([step 4](#step-4-burn-the-markers)). Its layer is set to Fill, with untested starting values | step 3: **download the markers (LightBurn project)** | `closeup_markers.lbrn2` |
+| Alignment markers (SVG) | The same markers, to import into a project of your own: set the layer to Fill yourself | step 3: **download the markers (SVG)** | `closeup_markers.svg` |
+| Alignment crosses (SVG) | The older way: import into LightBurn and burn ([Crosses instead of markers](#crosses-instead-of-markers)) | step 3, under **Crosses instead of markers**: **download the crosses (SVG)** | `closeup_crosses.svg` |
 | Focus ladder (G-code) | Print from OctoPrint's file list, to find the focus ([above](#focus-ladder-finding-the-focus-with-a-burn)). **Fires the laser** | Focus ladder: **Download the G-code** | `focus_ladder.gcode`, with `x`, `y`, `thickness`, `power`, `feed`, `top`, `step`, `count` |
 | Focus ladder, as a table | What the card shows before the download | Focus ladder: **Show the ladder** | `focus_ladder.json`, with the same arguments |
 
 OctoBurn burns none of these and prints none of them. The boards go to your paper printer, the
-crosses through LightBurn with the laser armed as for any job, and the focus ladder through
+markers and crosses through LightBurn with the laser armed as for any job, and the focus ladder through
 OctoPrint's own Print button.

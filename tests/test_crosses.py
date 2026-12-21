@@ -71,10 +71,12 @@ def test_the_bridge_leaves_the_burned_lines_of_a_flat_job_in_lightburn_mm():
 
 def test_a_big_job_is_marked_too_large_instead_of_growing_without_limit():
     lines = ["(lhp head=10W mode=flat)", "G90", "M4 S0", "G0 X10Y10"]
-    lines += ["G1 X%.1fY%dS100F3000" % (10 + (n % 2) * 50, 10 + n // 2) for n in range(1, burns.SEGMENTS_MAX + 60)]
+    lines += ["G1 X%.1fY%.2fS100F3000" % (10 + (n % 2) * 50, 10 + (n // 2) * 0.01) for n in range(1, burns.SEGMENTS_MAX + 60)]
     record = burned([line.encode() for line in lines + ["M5", "M2"]])
-    assert len(record["segments"]) == burns.SEGMENTS_MAX and record["segments_full"]
+    # none of its lines are kept: it is no calibration burn, and an engraving must not cost memory
+    assert record["segments"] == [] and record["segments_full"] and record["lines"] == burns.SEGMENTS_MAX + 59
     assert "too many to be the crosses" in crosses.usable(record)["why"]
+    assert burns.unpack(burns.pack(record)) == record
 
 
 def test_a_stop_in_the_middle_of_the_burn_is_noted_and_a_stop_after_it_is_not():
@@ -287,7 +289,8 @@ def test_before_any_burn_and_after_a_job_that_is_not_crosses_the_card_says_so(mo
     settle(clock, bridge, p._burns_step)
     burn = p._status()["closeup"]["calib"]["burn"]
     assert not burn["usable"] and burn["crosses"] == []
-    assert "cannot be used for the crosses" in burn["text"] and "fixed places (60, 100)" in burn["text"]
+    assert "cannot be used for the markers or the crosses" in burn["text"] and "fixed places (60, 100)" in burn["text"]
+    assert burn["kind"] is None and burn["markers"] == []
 
 
 def poses_of(tmp_path, session):
@@ -421,7 +424,7 @@ def test_a_recorded_cross_off_the_paper_in_the_overview_is_warned_of(module, tmp
     overview(p, (30.0, 60.0, 140.0, 330.0), now=burnt, age=600.0)   # the paper ends at X 140
     burn = p._status()["closeup"]["calib"]["burn"]
     assert burn["off_paper"] == [[150.0, 90.0], [150.0, 210.0]]
-    assert "The crosses at (150, 90) and (150, 210) are not wholly on the paper" in burn["notes"][-1]
+    assert "The crosses at (150, 90) and (150, 210) are not wholly on the sheet" in burn["notes"][-1]
     assert p._api_closeup_calib_paper({})["off_paper"] == burn["off_paper"]
     overview(p, (30.0, 60.0, 240.0, 330.0), now=burnt + 60)   # a new overview: all four on it
     assert p._status()["closeup"]["calib"]["burn"]["off_paper"] == []

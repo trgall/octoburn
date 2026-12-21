@@ -98,6 +98,11 @@ HEIGHT_LOW = 2.0           # percent: the corners this low are taken to rest on 
 FLAT_WARN = 0.2            # mm rms about their mean: say the board is not flat (taped paper at its best: 0.14)
 STEP_WARN = 0.2            # mm one sheet stands above another, middle or edge: it is not down on the bed
 GOOD_MM = 0.3              # held-back photos, and the crosses: within this a calibration is good (README, and the tab)
+# A burned marker's side as the camera reads it against the side as burned: a burned edge lies about
+# half a beam width outside the stroke (the side reads 0.1 to 0.2 mm large) and a fill's outermost
+# lines may sit a line interval inside the drawn edge. Past this the camera's scale is in doubt
+# (0.5 mm on a 16 mm marker is 3 %: the work 1.5 mm higher or lower than stated, seen from Z50).
+MARKER_SIDE_WARN = 0.5
 
 
 def board_spec(name=None):
@@ -354,14 +359,28 @@ def summary(board, cross=None, z_range=None):
                          "redo" if refused else ("check" if off else "good")))
     if cross is None:
         tie = "todo"
-        rows.append(_row("Camera to laser", "not lined up yet: burn the crosses, photograph them and press "
+        rows.append(_row("Camera to laser", "not lined up yet: burn the markers (or crosses), photograph them and press "
                          "Line the camera up with the laser", tie))
     else:
         tie = "good" if cross["rms_mm"] <= GOOD_MM else "redo"
-        text = "the burned crosses are within %.2f mm of where the camera expects them" % cross["rms_mm"]
+        marks = "marker" if cross.get("targets") == "markers" else "cross"
+        text = "the burned %s are within %.2f mm of where the camera expects them" % (
+            "markers' corners" if marks == "marker" else "crosses", cross["rms_mm"])
         if cross.get("loo_max_mm") is not None:
-            text += " (%.2f mm at worst with each cross left out in turn)" % cross["loo_max_mm"]
+            text += " (%.2f mm at worst with each %s left out in turn)" % (cross["loo_max_mm"], marks)
         rows.append(_row("Camera to laser", text + "; good is %.1f mm or less" % GOOD_MM, tie))
+        sized = [m for m in cross.get("markers") or [] if m.get("side_burned")]
+        if sized:
+            # the camera's scale, checked on something the laser drew: the offset does not enter it
+            off = [m["side_seen"] - m["side_burned"] for m in sized]
+            worst = max(off, key=abs)
+            wide = abs(worst) > MARKER_SIDE_WARN
+            rows.append(_row("Marker size", "burned %.1f mm across, the camera reads %.2f mm on average (%+.2f mm at worst)%s"
+                             % (sum(m["side_burned"] for m in sized) / len(sized),
+                                sum(m["side_seen"] for m in sized) / len(sized), worst,
+                                ": more than a burned edge's width explains; is the material's thickness set right?"
+                                if wide else "; a burned edge reads a little wide"),
+                             "check" if wide else "good"))
     covers = "with the head from Z%.0f to Z%.0f" % tuple(z_range) if z_range else "at the heights photographed"
     if refused:
         tone, verdict = "redo", ("Not usable as it is: the board's thickness does not match what you entered. Correct "
@@ -370,11 +389,11 @@ def summary(board, cross=None, z_range=None):
         tone, verdict = "redo", ("The camera fit is %.2f mm and good is %.1f mm or less: check the board lies flat and is "
                                  "well lit, then photograph it again." % (held, GOOD_MM))
     elif tie == "todo":
-        tone, verdict = "todo", "The lens is solved. Next: the crosses (step 3)."
+        tone, verdict = "todo", "The lens is solved. Next: the markers or crosses (step 3)."
     elif tie == "redo":
-        tone, verdict = "redo", ("The crosses are %.2f mm from where the camera expects them and good is %.1f mm or less: "
-                                 "burn fresh crosses and photograph them before anything moves."
-                                 % (cross["rms_mm"], GOOD_MM))
+        tone, verdict = "redo", ("The %s are %.2f mm from where the camera expects them and good is %.1f mm or less: "
+                                 "burn fresh ones and photograph them before anything moves."
+                                 % ("markers' corners" if marks == "marker" else "crosses", cross["rms_mm"], GOOD_MM))
     elif fit == "check":
         tone, verdict = "check", ("Lined up with the laser, but the camera fit could not be checked: photograph the "
                                   "board again for a calibration you can rely on.")
@@ -1031,24 +1050,52 @@ def solve_tie(model, obs, o_burn, surface=None):
     """Stage B. obs: [{head, px: [u, v], lb: (X, Y)}] for burned crosses at LightBurn (X, Y),
     burned with the bridge offset o_burn; head Z as the camera really was (with any height map
     lift added). surface(x, y): the bed's height at each cross. Returns (model with t and
-    o_burn, report)."""
+    o_burn, report).
+
+    Burned markers give four points each, their corners: such an obs also has key (the marker's
+    centre: what "each left out in turn" leaves out is a whole marker, never one corner), marker
+    (its id), corner (0 to 3), photo and side (mm, as burned). The report then has targets
+    "markers" and markers: for each, the side as burned and as the tied camera reads it (the
+    mean over its photos' four sides), a check of the camera's scale that the offset does not
+    enter. A burned edge lies about half a beam width outside the stroke's end, so the side
+    reads a little large."""
     np = _np()
     if len(obs) < 3:
         raise CloseupError("need at least 3 cross photos to tie the camera to the beam")
     fit = _tie_fit(model, obs, o_burn, surface)
     fit.o_burn = tuple(float(v) for v in o_burn)
     errs = _cross_errors(fit, obs, o_burn, surface)
-    keys = sorted(set(tuple(o["lb"]) for o in obs))
-    crosses, loo = [], []
+    def key_of(o):
+        return tuple(o.get("key") or o["lb"])
+    keys = sorted(set(key_of(o) for o in obs))
+    by_marker = all(o.get("marker") is not None for o in obs)
+    crosses, loo, markers = [], [], []
     for key in keys:
-        mine = [o for o in obs if tuple(o["lb"]) == key]
-        rest = [o for o in obs if tuple(o["lb"]) != key]
+        mine = [o for o in obs if key_of(o) == key]
+        rest = [o for o in obs if key_of(o) != key]
         own = _cross_errors(fit, mine, o_burn, surface)
-        crosses.append(dict(lb=list(key), photos=len(mine), mean_mm=float(np.mean(own))))
+        crosses.append(dict(lb=list(key), photos=len(set(o["photo"] for o in mine)) if by_marker else len(mine),
+                            mean_mm=float(np.mean(own))))
+        if by_marker:
+            sides = []
+            for photo in sorted(set(o["photo"] for o in mine)):
+                quad = dict((o["corner"], o) for o in mine if o["photo"] == photo)
+                if len(quad) == 4:
+                    b = np.array([[quad[k]["lb"][0] + o_burn[0], quad[k]["lb"][1] + o_burn[1]] for k in range(4)])
+                    seen = fit.to_plane(quad[0]["head"], [quad[k]["px"] for k in range(4)], _heights(surface, b, (0.0, 0.0)))
+                    sides.append(float(np.linalg.norm(seen - np.roll(seen, -1, axis=0), axis=1).mean()))
+            if sides:
+                markers.append(dict(id=int(mine[0]["marker"]), lb=list(key), side_burned=float(mine[0]["side"]),
+                                    side_seen=float(np.mean(sides)), photos=len(sides)))
         if len(rest) >= 3:
             loo += _cross_errors(_tie_fit(model, rest, o_burn, surface), mine, o_burn, surface)
     report = dict(t=list(fit.t), rms_mm=float(np.sqrt(np.mean(np.square(errs)))), max_mm=float(max(errs)),
-                  loo_max_mm=float(max(loo)) if loo else None, crosses=crosses, photos=len(obs))
+                  loo_max_mm=float(max(loo)) if loo else None, crosses=crosses,
+                  photos=len(set(o["photo"] for o in obs)) if by_marker else len(obs),
+                  targets="markers" if by_marker else "crosses")
+    if by_marker:
+        report["markers"] = sorted(markers, key=lambda m: m["id"])
+        report["points"] = len(obs)
     residuals = dict(fit.residuals or {})
     residuals["stage_b"] = dict((k, report[k]) for k in ("rms_mm", "max_mm", "loo_max_mm", "photos"))
     fit.residuals = residuals

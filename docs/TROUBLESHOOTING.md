@@ -360,7 +360,7 @@ The messages of the calibration card, with causes and what to do, are in
 
 | Message | What to do |
 |---|---|
-| "tick \"The bed holds nothing but the board (or the crosses' paper)\" first (Calibrate tab, Close-up camera and red dot): the head goes down to Z..." | Tick the box at step 2 of the card. It clears itself after every run |
+| "tick \"The bed holds nothing but the board (or the markers' or crosses' sheet)\" first (Calibrate tab, Close-up camera and red dot): the head goes down to Z..." | Tick the box at step 2 of the card. It clears itself after every run |
 | "only ... calibration photos found the board: need at least 6" (or "... found sheet ... of the board: need at least ...") | The board was not found in the photos. Use better, even light, with no glare. Check you picked the board you printed, and that it is taped flat |
 | "the new calibration is not lined up with the laser yet ..." | Burn the crosses, photograph them, press **Line the camera up with the laser** |
 | "... Correct the thickness and press Solve the lens again. ..." | Measure the board's thickness and correct the field |
