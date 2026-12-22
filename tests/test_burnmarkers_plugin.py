@@ -290,7 +290,8 @@ def test_burned_markers_photographed_through_the_plugin_tie_the_camera_to_the_be
     shown = p._status()["closeup"]["calib"]["candidate"]
     assert shown["cross"]["targets"] == "markers" and len(shown["cross"]["markers"]) == 4
     assert any(row["label"] == "Marker size" and row["tone"] == "good" for row in shown["summary"]["rows"])
-    assert any("Marker 240: burned 15." in line or "Marker 240: burned 16." in line for line in p._log)
+    assert any("Marker 240: 0." in line and "the bed (give or take 0." in line and "; burned 1" in line for line in p._log)
+    assert report["tied_to"] == "candidate" and all(abs(row["lift_mm"]) < 0.3 for row in shown["cross"]["lifts"])
     p._api_closeup_calib_accept({})
     assert p._status()["closeup"]["model"]["t"] == pytest.approx(list(truth.t), abs=0.05)
 
@@ -309,3 +310,115 @@ def test_a_photo_that_shows_another_marker_than_the_burn_has_there_is_left_out(m
     with pytest.raises(ValueError, match="read in the photos of only 0 of the 4 markers.*shows marker 244 there, not the 240"):
         p._api_closeup_calib_tie({})
     assert any("marker 240 was not read" in line for line in p._log)
+
+
+# -- lining the calibration in use up again, with no new board photos ---------------------------------
+
+def markers_session(p, rig, truth, t_was=None):
+    """Four burned markers photographed with truth as the camera; the calibration in use has t_was."""
+    if t_was is not None:
+        used = true_model()
+        used.t = t_was
+        p._save_json(os.path.join("closeup", "camera_model.json"), used.to_dict())
+        p._camera_model = None
+    lines = fill(four(places=PLACES), interval=0.1)
+    p._last_burn = dict(record(lines), time=1.0e9, end=1.0e9 + 60)
+    raster, rgeom = scene(lines)
+    p._headcam_get = SceneScreen(rig.machine, truth, raster, rgeom).get
+    out = p._api_closeup_calib_capture(dict(stage="cross", clear=True))
+    wait(p, 300)
+    assert p._last_error is None, p._last_error
+    return out["session"]
+
+
+def test_with_no_new_lens_the_markers_line_the_calibration_in_use_up_again(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path)
+    truth = true_model()
+    was = (truth.t[0] + 0.4, truth.t[1] - 0.3)                # the camera's place moved since it was calibrated
+    session = markers_session(p, rig, truth, was)
+    assert p._status()["closeup"]["calib"]["candidate"] is None
+    tied = p._api_closeup_calib_tie({})
+    report = tied["report"]
+    assert report["tied_to"] == "in_use" and report["heights"] == "free" and report["session"] == session
+    assert tied["model"]["t"] == pytest.approx(list(truth.t), abs=0.05)
+    assert report["moved"] == pytest.approx([-0.4, 0.3], abs=0.05)
+    # the lens is the one in use, to the last digit; only the camera's place and the tie's record are new
+    used = p._closeup_model().to_dict()
+    for name in ("f", "aspect", "cx", "cy", "k1", "k2", "rvec", "e", "bed_ref", "z_range", "skew"):
+        assert tied["model"][name] == used[name], name
+    assert tied["model"]["created"] > used["created"] and tied["model"]["residuals"]["tied_again"]["session"] == session
+    assert p._closeup_model().t == pytest.approx(was)         # nothing in use has changed
+    shown = p._status()["closeup"]["calib"]["candidate"]
+    rows = dict((row["label"], row) for row in shown["summary"]["rows"])
+    assert "the calibration in use, kept as it is" in rows["Lens"]["value"] and "Camera fit" not in rows
+    assert "-0.4" in rows["Camera's place"]["value"] and rows["Material height"]["tone"] == "good"
+    assert shown["summary"]["tone"] == "good" and "The calibration in use, lined up with the laser again" in shown["summary"]["verdict"]
+    assert any("stage B (the calibration in use, lined up again)" in line for line in p._log)
+    # tied a second time, it is the calibration in use that is tied afresh, not the first result
+    again = p._api_closeup_calib_tie(dict(heights="centred"))["report"]
+    assert again["tied_to"] == "in_use" and again["heights"] == "centred" and again["photos"] == 8
+    assert again["moved"] == pytest.approx([-0.4, 0.3], abs=0.05)
+    with pytest.raises(ValueError, match="heights must be free"):
+        p._api_closeup_calib_tie(dict(heights="guess"))
+    p._api_closeup_calib_accept({})
+    assert p._status()["closeup"]["model"]["t"] == pytest.approx(list(truth.t), abs=0.05)
+    assert p._status()["closeup"]["calib"]["candidate"] is None
+
+
+def test_with_no_calibration_at_all_there_is_nothing_to_line_up(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path, model=False)
+    session = os.path.join("closeup", "calib", "20261222-120000")
+    p._save_json(os.path.join(session, "poses.json"), dict(stage="cross", o=[4.0, -2.5], poses=[], flat_bed_z=13.6))
+    p._save_json(os.path.join(session, "marks.json"), [dict(photo=0, head=[100.0, 100.0, 50.0], px=[512.0, 640.0], lb=[60.0, 100.0])])
+    with pytest.raises(ValueError, match="there is no camera calibration to line up: photograph the board"):
+        p._api_closeup_calib_tie({})
+
+
+def test_a_lens_from_other_machine_coordinates_is_never_tied_to_these_photos(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path)
+    truth = true_model()
+    session = markers_session(p, rig, truth)
+    name = os.path.join("closeup", "calib", session, "poses.json")
+    info = p._read_json(name)
+    assert info["flat_bed_z"] == 13.6 and info["frame"] == [350.0, 330.0]
+    # a board session solved before the machine's heights all moved by 15 mm, from before the travel
+    # was kept with the photos: its bed height says so
+    old = true_model()
+    old.bed_ref, old.e, old.frame = 28.6, truth.e - 15.0, None
+    old.residuals = dict(stage_a=dict(holdout_rms_mm=0.05))
+    p._save_json(os.path.join("closeup", "camera_model_candidate.json"), old.to_dict())
+    with pytest.raises(ValueError, match=r"the board was photographed with the bed surface at Z28\.60 and the markers with "
+                                         r"it at Z13\.60, so the two do not belong together.*press Discard this attempt"):
+        p._api_closeup_calib_tie({})
+    assert p._read_candidate().bed_ref == 28.6                # left as it was
+    p._api_closeup_calib_discard({})
+    assert p._api_closeup_calib_tie({})["report"]["tied_to"] == "in_use"
+    p._api_closeup_calib_discard({})
+    # the other way round: old photos (no travel kept with them, the bed 15 mm off) and the calibration in use
+    p._save_json(name, dict(info, flat_bed_z=28.6, frame=None))
+    with pytest.raises(ValueError, match=r"these photos were taken with the bed surface at Z28\.60 and the calibration in "
+                                         r"use was made with it at Z13\.60.*may be from before its coordinates changed"):
+        p._api_closeup_calib_tie({})
+    # photos that say the travel ended elsewhere than the machine's does now
+    p._save_json(name, dict(info, frame=[365.0, 345.0]))
+    p._soft_limits()
+    with pytest.raises(ValueError, match=r"these markers or crosses were photographed when the machine's travel ended at "
+                                         r"Y365 Z345"):
+        p._api_closeup_calib_tie({})
+    assert p._status()["closeup"]["calib"]["candidate"] is None
+
+
+def test_the_bed_set_a_little_differently_since_the_calibration_is_allowed_for(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path)
+    truth = true_model()
+    session = markers_session(p, rig, truth)
+    flat = p._api_closeup_calib_tie({})["report"]
+    p._api_closeup_calib_discard({})
+    # the same photos, had the bed height been set 0.5 mm higher when they were taken: the camera was
+    # that much nearer the surface than the calibration's own bed, so the markers read 0.5 mm lower
+    name = os.path.join("closeup", "calib", session, "poses.json")
+    p._save_json(name, dict(p._read_json(name), flat_bed_z=14.1))
+    moved = p._api_closeup_calib_tie({})["report"]
+    for a, b in zip(flat["lifts"], moved["lifts"]):
+        assert b["lift_mm"] - a["lift_mm"] == pytest.approx(-0.5, abs=0.02)
+    assert moved["t"] == pytest.approx(flat["t"], abs=0.01)

@@ -150,7 +150,15 @@ def detect_aruco(img, dictionary="DICT_4X4_250", smooth=0.0):
     the markers are looked for in a copy blurred by that much, with OpenCV's local threshold
     taken over wider windows (up to 53 px, for cells 40 px across) and at 3 grey levels instead
     of 7; the corners are still fitted on the photo as it is. On rendered photos that reads
-    burns 25 grey levels darker than the material, where the plain search needs about 50."""
+    burns 25 grey levels darker than the material, where the plain search needs about 50.
+
+    With smooth, a square that OpenCV found and then could not read is read again here
+    (_read_square). OpenCV reads a marker's cells inside the outline it traced, at 4 samples a
+    cell and with no wrong cell allowed in this dictionary; the outline of a soft burn traced on
+    the blurred copy lies up to a quarter of a cell outside the burn, so a lone dark cell between
+    two pale ones falls half on each and the marker is thrown away: 4 of 16 plain photos of
+    burned markers, 2026-12-22. The second reading takes the cells' middles inside the corners
+    fitted to the burn's sides, and takes nothing but a whole, exact marker."""
     np, cv2 = _np(), _cv()
     g = gray(img)
     g8 = np.ascontiguousarray(np.clip(g, 0, 255).astype(np.uint8))
@@ -160,19 +168,76 @@ def detect_aruco(img, dictionary="DICT_4X4_250", smooth=0.0):
         parameters.adaptiveThreshWinSizeMax = 53
         parameters.adaptiveThreshConstant = 3
     detector = cv2.aruco.ArucoDetector(aruco_dictionary(dictionary), parameters)
-    corners, ids, _ = detector.detectMarkers(look)
-    if ids is None or len(ids) == 0:
-        return [], np.zeros((0, 4, 2))
+    corners, ids, rejected = detector.detectMarkers(look)
     cells = detector.getDictionary().markerSize + 2          # across the marker, with its black border
     stop = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 40, 0.01)
-    px = []
-    for c in corners:
+    found, px = [] if ids is None else [int(i) for i in np.asarray(ids).ravel()], []
+    for c in corners if found else ():
         rough = np.asarray(c, float).reshape(4, 2)
         fine = _edge_corners(g, rough, cells)
         if fine is None:
             fine = cv2.cornerSubPix(g8, rough.astype(np.float32).reshape(-1, 1, 2), (3, 3), (-1, -1), stop)
         px.append(np.asarray(fine, float).reshape(4, 2))
-    return [int(i) for i in np.asarray(ids).ravel()], np.asarray(px, float)
+    if smooth and smooth > 0:
+        for c in rejected or ():
+            again = _read_square(look, g, np.asarray(c, float).reshape(4, 2), detector.getDictionary())
+            if again is not None and not any(_same_square(again[1], q) for q in px):
+                found.append(again[0])
+                px.append(again[1])
+    if not found:
+        return [], np.zeros((0, 4, 2))
+    return found, np.asarray(px, float)
+
+
+READ_PX = 8                   # _read_square: samples across a cell; the middle half of them is the cell's value
+READ_CONTRAST = 10.0          # grey levels of 255 between a marker's dark and pale cells, at least
+READ_CLEAR = 0.2              # every cell this far (of that contrast) from the level that splits dark from pale
+
+
+def _same_square(a, b):
+    """Two sightings of one square: their centres closer than a quarter of a side."""
+    np = _np()
+    return float(np.hypot(*(a.mean(0) - b.mean(0)))) < 0.25 * float(np.hypot(*(a[0] - a[1])))
+
+
+def _read_square(look, g, quad, dictionary):
+    """(id, corners (4, 2) in the marker's own order) for a square outline that is a marker of the
+    dictionary, or None. look: the picture the cells are read from (smoothed); g: the photo as it
+    is, which the corners are fitted on (_edge_corners); quad: the outline's rough corners, in
+    order round the square.
+
+    The cells are laid out inside the fitted corners and each is the mean of its middle half, so
+    the soft rim of a burn does not reach it. A marker is taken only whole and exact: every
+    border cell dark, every cell READ_CLEAR clear of the splitting level, the pale cells
+    READ_CONTRAST lighter than the border, and the 16 inner cells one of the dictionary's
+    markers with no cell wrong."""
+    np, cv2 = _np(), _cv()
+    n = dictionary.markerSize + 2
+    fine = _edge_corners(g, quad, n)
+    if fine is None:
+        return None
+    size = n * READ_PX
+    to = np.array([[0, 0], [size, 0], [size, size], [0, size]], np.float32) - 0.5
+    flat = cv2.warpPerspective(look, cv2.getPerspectiveTransform(fine.astype(np.float32), to), (size, size),
+                               flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(float)
+    q = READ_PX // 4
+    cell = flat.reshape(n, READ_PX, n, READ_PX)[:, q:READ_PX - q, :, q:READ_PX - q].mean((1, 3))
+    inner = cell[1:-1, 1:-1]
+    border = np.concatenate([cell[0], cell[-1], cell[1:-1, 0], cell[1:-1, -1]])
+    dark = float(np.median(border))
+    pale = inner[inner > (dark + inner.max()) / 2.0]
+    if pale.size == 0 or pale.mean() - dark < READ_CONTRAST:
+        return None
+    split, clear = (dark + pale.mean()) / 2.0, READ_CLEAR * (pale.mean() - dark)
+    if border.max() > split - clear or (np.abs(inner - split) < clear).any():
+        return None
+    bits = np.ascontiguousarray((inner > split).astype(np.uint8))
+    ok, which, turns = dictionary.identify(bits, 0.0)
+    if not ok:
+        return None
+    # the outline goes round the square as the photo shows it (clockwise or not), from any corner:
+    # put it in the marker's own order, top-left first
+    return int(which), np.roll(fine, int(turns), axis=0)
 
 
 def _edge_corners(g, quad, cells=6, passes=2):

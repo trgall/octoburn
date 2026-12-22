@@ -111,6 +111,7 @@ AIR_STATS_FILE = "purifier_stats.json"   # the purifier fan's running time, kept
 AIR_FILTER_EVERY_S = 600.0              # how often the filter's life is read (only while idle)
 CALIB_PAPER_H = 0.1          # mm: a calibration board printed on paper
 CALIB_PAPER_MAX = 10.0       # card or foam board; nothing thicker lies flat enough
+CALIB_BED_STEP = 1.0         # mm between the bed surface under a board and under its crosses: more is another setup
 # The camera calibrations that were in use before, kept beside the one in use under the time each
 # was replaced (camera_model.replaced-20261207-153012.json), the newest few.
 CAMERA_MODEL_KEPT = re.compile(r"^camera_model\.replaced-(\d{8}-\d{6})\.json$")
@@ -6044,6 +6045,9 @@ class LaserHeightProbePlugin(
             keep["warnings"] = report.get("warnings")
         if report.get("markers"):
             keep["markers"] = report["markers"]              # each burned marker's size, burned and as the camera reads it
+        for part in ("t", "t_sd", "moved", "lifts", "notes"):   # the tie: where the camera is, each target's height
+            if stage == "cross" and report.get(part) is not None:
+                keep[part] = report[part]
         if report.get("flatness"):
             keep["flatness"] = report["flatness"]            # the corners' heights, for the tab to show
         elif stage == "board" and "flatness" in report:
@@ -6137,12 +6141,19 @@ class LaserHeightProbePlugin(
             if candidate is not None:
                 self._frame_file_guard(candidate.frame, "the board was photographed",
                                        "Photograph the board again, then burn and photograph the crosses")
-            if candidate is not None and candidate.bed_ref is not None and abs(bed - candidate.bed_ref) > 1.0:
+            if candidate is not None and candidate.bed_ref is not None and abs(bed - candidate.bed_ref) > CALIB_BED_STEP:
                 raise ValueError("the board was photographed with the bed surface at Z%.2f and it is at Z%.2f now (what "
-                                 "is on the bed was changed): photograph the board again, or put the bed back as it was"
+                                 "is on the bed was changed): photograph the board again, put the bed back as it was, "
+                                 "or press Discard this attempt to line up the calibration in use"
                                  % (candidate.bed_ref, bed))
-            lift = max(0.0, math.ceil(candidate.z_range[0] - platform - 1e-6) - closeup_plan.CROSS_Z0) if (
-                candidate is not None and candidate.z_range) else 0.0
+            # with no new attempt the photos are for the calibration in use (closeup_calib_tie): the heights
+            # it covers, which are those over the bed it was calibrated on
+            tied, over = candidate, 0.0
+            if tied is None:
+                tied = self._closeup_model()
+                over = self._d_bed(bed, platform, tied)
+            lift = max(0.0, math.ceil(tied.z_range[0] + over - platform - 1e-6) - closeup_plan.CROSS_Z0) if (
+                tied is not None and tied.z_range) else 0.0
             poses = raised(closeup_plan.calib_poses("cross", [(x + o[0], y + o[1]) for x, y in crosses], guess, lift=lift))
             for p in poses:
                 p["lb"] = list(crosses[p["cross"]])
@@ -6364,7 +6375,8 @@ class LaserHeightProbePlugin(
         """The burned marker's four corners in a photo taken over it, in the marker's own order
         (cvio.detect_aruco: lines fitted to its sides), or (None, why). The id read from the
         photo must be the one the burn has at that place; a second look, for a pale or striped
-        burn, is taken when the first finds nothing of that id (cvio.FAINT_MM)."""
+        burn, is taken when the first finds nothing of that id (cvio.FAINT_MM); in it a square
+        OpenCV found and could not read is read again, exactly (cvio._read_square)."""
         from . import cvio
         seen = []
         for smooth in (0.0, cvio.FAINT_MM * px_mm):
@@ -6602,19 +6614,75 @@ class LaserHeightProbePlugin(
         self._calib_report("board", report)
         return dict(report=report, model=model.to_dict(), summary=(self._calib_candidate() or {}).get("summary"))
 
+    def _calib_tie_model(self, info):
+        """What a cross session is tied to: (camera model, "candidate" or "in_use", d_bed). The
+        new attempt (a board session solved and not yet in use) when there is one, else the
+        calibration in use: lining the camera up with the laser again after something moved
+        needs no new board photos. d_bed: how far the surface the photos were taken over
+        (the session's flat_bed_z) is above the one the model was calibrated on (its bed_ref).
+
+        Never a lens from one set of machine coordinates with photos from another: refused when
+        the two frames are known and differ, and when the bed surface was more than
+        CALIB_BED_STEP from the model's and that cannot be put down to something fitted on the
+        bed (a new attempt is always made on the surface it is tied on; photos that do not say
+        where the machine's travel ended may be from before it changed: on 2026-12-07 it moved
+        every height by 15 mm)."""
+        model, which = self._read_candidate(), "candidate"
+        if model is not None and "tied_again" in (model.residuals or {}):
+            model = None                                     # the calibration in use, tied before: tied afresh
+        if model is None:
+            model, which = self._closeup_model(), "in_use"
+        if model is None:
+            raise ValueError("there is no camera calibration to line up: photograph the board and press Solve the "
+                             "lens first")
+        made = model.frame
+        if which == "in_use" and made is None:
+            made = self._frame_machine                       # as _frame_file_guard takes one that does not say
+        if machine_frame.differs(made, info.get("frame")):
+            if which == "candidate":
+                raise ValueError(machine_frame.file_message(
+                    "the board was photographed", model.frame, info.get("frame"),
+                    "The crosses were photographed after the change: photograph the board again and solve it, then "
+                    "line the camera up with these crosses"))
+            raise ValueError(machine_frame.file_message(
+                "these markers or crosses were photographed", info.get("frame"), made,
+                "Photograph them again, then line the camera up with the laser"))
+        bed = info.get("flat_bed_z")
+        d_bed = 0.0 if bed is None or model.bed_ref is None else float(bed) - model.bed_ref
+        if abs(d_bed) > CALIB_BED_STEP:
+            if which == "candidate":
+                raise ValueError("the board was photographed with the bed surface at Z%.2f and the %s with it at Z%.2f, "
+                                 "so the two do not belong together: photograph the board again and solve it, or "
+                                 "press Discard this attempt to line up the calibration in use"
+                                 % (model.bed_ref, "markers" if info.get("positions") == "markers" else "crosses", bed))
+            if machine_frame.clean(info.get("frame")) is None:
+                raise ValueError("these photos were taken with the bed surface at Z%.2f and the calibration in use was "
+                                 "made with it at Z%.2f, and the photos do not say where the machine's travel ended "
+                                 "then, so they may be from before its coordinates changed: photograph the markers "
+                                 "or crosses again" % (bed, model.bed_ref))
+        return model, which, d_bed
+
     def _api_closeup_calib_tie(self, data):
-        """Stage B: tie the candidate camera to the beam with a cross session's marks."""
+        """Stage B: tie a camera model to the beam with a cross session's marks. The model is the
+        new attempt when there is one, else the calibration in use (_calib_tie_model); either
+        way the result is the new attempt, in use only once accepted. heights: "free" (the
+        default: each marker or cross at its own fitted height above the bed), "centred" or
+        "bed" (calib_solve.solve_tie)."""
         from . import calib_solve
         session = self._calib_session(data, "cross")
-        model = self._read_candidate()
-        if model is None:
-            raise ValueError("solve a board session first (no candidate camera model)")
+        heights = str((data or {}).get("heights") or "free").strip().lower()
+        if heights not in calib_solve.TIE_HEIGHTS:
+            raise ValueError("heights must be free (each marker or cross at its own height above the bed), centred "
+                             "(centred photos only) or bed (all of them lying on the bed)")
         info = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "poses.json"))
-        if (data or {}).get("remark") and info:
+        if not info:
+            raise ValueError("no cross marks in session %r" % session)
+        model, which, d_bed = self._calib_tie_model(info)
+        if (data or {}).get("remark"):
             self._calib_mark_all(session)                    # the automatic marks again
         marks = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json"))
-        by_marker = info.get("positions") == "markers" if info else False
-        if info and by_marker:
+        by_marker = info.get("positions") == "markers"
+        if by_marker:
             missed = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "missed.json")) or []
             read = set(m["marker"] for m in marks or [])
             if len(read) < 2:
@@ -6622,13 +6690,8 @@ class LaserHeightProbePlugin(
                                  "needed%s. Burn them darker (or on paler material), or burn crosses instead" % (
                                      len(read), len(info.get("markers") or []),
                                      ": " + missed[0]["why"] if missed else ""))
-        if not info or not marks:
+        if not marks:
             raise ValueError("no cross marks in session %r" % session)
-        if machine_frame.differs(model.frame, info.get("frame")):
-            raise ValueError(machine_frame.file_message(
-                "the board was photographed", model.frame, info.get("frame"),
-                "The crosses were photographed after the change: photograph the board again and solve it, then line "
-                "the camera up with these crosses"))
         lift = self._calib_lift(info)
         raw = self._map_raw()
         surface = None
@@ -6637,21 +6700,55 @@ class LaserHeightProbePlugin(
             surface = lambda x, y: raw(x, y) - ref
         elif raw is None:
             surface = model.bed_surface()                    # no map: the slope stage A fitted, if any
-        fit, report = calib_solve.solve_tie(
-            model, [dict(head=(m["head"][0], m["head"][1], m["head"][2] + lift(m["head"][0], m["head"][1])),
-                         px=m["px"], lb=tuple(m["lb"]),
-                         **dict((k, m[k]) for k in ("key", "marker", "corner", "side", "photo") if k in m))
-                    for m in marks], tuple(info["o"]), surface=surface)
+        try:
+            # the camera's height over the surface the photos were taken on: Z + e - d_bed
+            fit, report = calib_solve.solve_tie(
+                model, [dict(head=(m["head"][0], m["head"][1], m["head"][2] + lift(m["head"][0], m["head"][1]) - d_bed),
+                             px=m["px"], lb=tuple(m["lb"]),
+                             **dict((k, m[k]) for k in ("key", "marker", "corner", "side", "photo") if k in m))
+                        for m in marks], tuple(info["o"]), surface=surface, heights=heights)
+        except CloseupError as exception:
+            raise ValueError(str(exception))
+        if which == "in_use":
+            # the calibration in use with the camera's place fitted again: a new attempt of its own
+            fit.created = time.time()
+            # (its board's thickness check was answered when it was put in use: not asked again)
+            fit.residuals = dict(((k, v) for k, v in fit.residuals.items() if k != "thickness"),
+                                 tied_again=dict(lens_from=model.created, session=session))
+            self._calib_forget()                             # no board report of some earlier attempt beside it
         self._save_json(os.path.join(CLOSEUP_DIR, "camera_model_candidate.json"), fit.to_dict())
-        self._log_line("Close-up calibration stage B: camera at X%+.2f Y%+.2f from the beam, %s %.3f mm RMS, "
-                       "leave-one-out %.3f mm max." % (fit.t[0], fit.t[1], "marker corners" if by_marker else "crosses",
-                                                       report["rms_mm"], report["loo_max_mm"] or -1))
+        was = self._closeup_model()
+        moved = None if was is None else [fit.t[0] - was.t[0], fit.t[1] - was.t[1]]
+        self._log_line("Close-up calibration stage B (%s): camera at X%+.2f Y%+.2f from the beam%s, %s %.3f mm RMS, "
+                       "leave-one-out %.3f mm max."
+                       % ("the calibration in use, lined up again" if which == "in_use" else "the new lens",
+                          fit.t[0], fit.t[1],
+                          "" if moved is None else " (%+.2f, %+.2f mm from the calibration in use)" % tuple(moved),
+                          "marker corners" if by_marker else "crosses", report["rms_mm"], report["loo_max_mm"] or -1))
         for row in report.get("markers") or []:
-            self._log_line("Marker %d: burned %.2f mm across, the camera reads %.2f mm (%+.1f %%)."
-                           % (row["id"], row["side_burned"], row["side_seen"], 100.0 * (row["side_seen"] / row["side_burned"] - 1.0)))
-        report["session"] = session
+            self._log_line("Marker %d: %s; burned %.2f mm across, the camera reads %.2f mm (%+.1f %%)."
+                           % (row["id"], self._calib_lift_text(row), row["side_burned"], row["side_seen"],
+                              100.0 * (row["side_seen"] / row["side_burned"] - 1.0)))
+        if not by_marker:
+            for row in report["crosses"]:
+                self._log_line("Cross at X%g Y%g: %s." % (row["lb"][0], row["lb"][1], self._calib_lift_text(row)))
+        for line in report["notes"]:
+            self._log_line("Calibration: %s." % line)
+        report.update(session=session, tied_to=which, moved=moved,
+                      lifts=[dict(lb=row["lb"], lift_mm=row["lift_mm"], lift_sd_mm=row["lift_sd_mm"],
+                                  lift_from=row["lift_from"]) for row in report["crosses"]])
         self._calib_report("cross", report)
         return dict(report=report, model=fit.to_dict(), summary=(self._calib_candidate() or {}).get("summary"))
+
+    @staticmethod
+    def _calib_lift_text(row):
+        """"1.8 mm above the bed (give or take 0.2)", for a tie report's row."""
+        if row["lift_from"] == "fitted":
+            return "%.1f mm %s the bed (give or take %.1f), from how it moves between the photos" % (
+                abs(row["lift_mm"]), "below" if row["lift_mm"] < 0 else "above", row["lift_sd_mm"] or 0.0)
+        if row["lift_from"] == "centred":
+            return "taken as lying on the bed, from its centred photos only"
+        return "taken as lying on the bed"
 
     def _api_closeup_calib_discard(self, data):
         """Throw the candidate away (the calibration in use, and the photos, stay as they are)."""
