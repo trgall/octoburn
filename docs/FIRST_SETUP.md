@@ -284,8 +284,8 @@ for example a 20 mm square, on the device you made in [INSTALL.md](INSTALL.md#in
 - LightBurn stops at the first burn line with "the laser is not armed: arm it in OctoPrint ...":
   arm, then start again.
 - "a burn move arrived outside a job (no Start GCode marker)": if you pressed **Frame**,
-  LightBurn's **Fire** button is on, so it framed with the beam on: switch Fire off and frame
-  again. If you pressed **Start**, the LightBurn device has no job marker in its Start GCode. See
+  LightBurn is framing with the laser on: set its frame (Fire) power to 0 % in the Move window,
+  or switch its **Fire** button off if yours shows one, and frame again. If you pressed **Start**, the LightBurn device has no job marker in its Start GCode. See
   [INSTALL.md](INSTALL.md#in-lightburn).
 - You opened the door or pressed Disarm during the job: the job is stopped and a red **Alarm** bar
   appears. Press **Stop** in LightBurn to clear it (arming does not), arm again, and start the job
@@ -293,8 +293,8 @@ for example a 20 mm square, on the device you made in [INSTALL.md](INSTALL.md#in
 - The line is wide or faint: the focus is off. Do step 3d.
 - The burn is in the wrong place: do step 4.
 - After a flat burn the head moves by itself and takes a photo: the close-up of the burned area
-  (10W, camera set up), shown under **Recent burns**. It takes the mode away and disarms the laser. Switch it off in the
-  settings: **Take a close-up of the burned area after each LightBurn burn**.
+  (10W, camera set up), shown under **Recent burns**. It takes the mode away and disarms the laser. Not after a job
+  you stopped. Switch it off in the settings: **Take a close-up of the burned area after each LightBurn burn**.
 
 **You now have the Minimum level.** For everyday use, read the user guide's
 [A flat burn, start to finish](USER_GUIDE.md#3-a-flat-burn-start-to-finish) and

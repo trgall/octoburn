@@ -7308,7 +7308,8 @@ class LaserHeightProbePlugin(
     # A burn through the LightBurn bridge (beam on, power above 0) is tracked by burns.BurnTracker
     # through the bridge's burn_watch. Once the bridge has been idle burns.IDLE_S after it, the
     # job goes into burns.json and, with burn_closeup_after on, the 10W photographs the burned
-    # area (a normal close-up, which disarms the bridge). A refusal is kept in the entry.
+    # area (a normal close-up, which disarms the bridge). A refusal is kept in the entry. A job
+    # that was stopped or ended in an alarm gets its entry and no close-up.
 
     def _burns(self):
         """The burn history (burns.json in the data folder), read on first use."""
@@ -7375,6 +7376,11 @@ class LaserHeightProbePlugin(
             closeup = dict(status="off", message="Close-up after a burn is off in the settings.")
         elif job.get("alarm"):
             closeup = dict(status="skipped", message="The job ended in an alarm, so no close-up.")
+        elif job.get("stopped"):
+            # Stop in LightBurn, a disconnect, a disarm or an alarm since cleared: whoever stopped it
+            # is at the machine, and the head must not set off by itself ten seconds later (a
+            # close-up also withdraws the mode and the arm)
+            closeup = dict(status="skipped", message="The job was stopped before it finished, so no close-up.")
         elif job.get("mode") != "flat" or not job.get("box"):
             closeup = dict(status="skipped", message="%s job: close-ups are for flat work only."
                            % ("Surface" if job.get("mode") == "surface" else "Rotary"))

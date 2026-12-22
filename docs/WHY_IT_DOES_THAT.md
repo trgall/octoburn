@@ -65,6 +65,25 @@ Contents:
   and an object in it.
 - **Change it:** fixed.
 
+### LightBurn's job waits at its start, and shows Busy while the head comes down
+
+- **What:** while the head travels to the job's start with the laser off, OctoBurn keeps the
+  job's next lines to itself and hands them to the printer only when the travel is about half a
+  second from its end. LightBurn meanwhile gets an answer for one more line about once a second,
+  and its status shows the machine as running.
+- **When:** from a laser-off (`M5`) until the first burning line: the first move of a job after a
+  connect or a Stop (from the home height the way down alone takes 30 seconds), and the travel to
+  a later job's start from where the last one parked. Not between the shapes of one job.
+- **The numbers:** at most 90 of LightBurn's lines are taken ahead like this, on top of the usual
+  24 printer lines; when burning starts the queue goes back to 24 within a few lines. The travel's
+  length is worked out from its distance and speed, which is always a little short of the truth.
+- **Why:** the printer answers nothing while it waits for a travel to end before switching the
+  laser on (`M3`). On 22 December 2026 a fill job started from the home height left LightBurn
+  without an answer for 35 seconds, and LightBurn gave the connection up. Kept back, the lines
+  also leave the printer free to hear a Stop: the head now stops at once on its way down, where
+  before it finished the descent first.
+- **Change it:** fixed. Pressing **Frame** first brings the head down before the job, as before.
+
 ### The head goes up to Z 200 for a photo, and stays there
 
 - **What:** a close-up, calibration photos, a marker search and the bed-camera photo take the head
@@ -85,7 +104,8 @@ Contents:
   LightBurn is refused until it is done.
 - **When:** 10 seconds after a flat burn has finished (the bridge idle, at least one move with the
   beam on). The photographed area is the burned area plus 5 mm all round. Not after a dry run, a
-  Frame, a rotary job, a job that ended in an alarm, with the door open or not known to be shut
+  Frame, a rotary job, a job that was stopped (Stop in LightBurn, a disconnect, a disarm) or
+  ended in an alarm, with the door open or not known to be shut
   (so never on a machine with no enclosure door to read), or when an obstacle on your list is under
   the path. Recent burns says which.
 - **Why:** to keep a picture of each burn in **Recent burns**.

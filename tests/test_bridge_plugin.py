@@ -75,6 +75,8 @@ def test_after_a_head_photo_lightburns_next_move_goes_up_and_across_before_it_co
     assert send(p, "G90", "G0 X10 Y10") == ["ok", "ok"]
     m = rig.machine
     assert (m.x, m.y, m.z) == pytest.approx((15.6, 15.7, 37.7))
+    assert p._grbl.state() == "Run"                          # the bridge counts the travel's time: a photo would be refused
+    p._grbl.busy_until = 0.0                                 # the head has arrived
     screen = HeadcamScreen(m)
     during = []
 

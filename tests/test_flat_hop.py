@@ -126,6 +126,9 @@ def test_the_lift_is_switched_between_jobs_without_setting_the_mode_again():
     clock, sender, bridge, session, written = rig(ctx)
     feed(session, bridge, clock, [b"G90\nG0 X150 Y100\n"])
     emitter, gen = bridge.emitter, bridge.gen
+    with pytest.raises(gb.BridgeError):
+        bridge.set_hop(False)                                    # the head is still on its way down: not idle
+    clock.t += 60.0
     assert bridge.set_hop(False) is True
     assert bridge.emitter is emitter and bridge.gen == gen and bridge.context is ctx   # the same mode, in place
     assert ctx.laser_until is not None and emitter.prev is not None                    # still armed, position kept

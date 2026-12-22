@@ -383,6 +383,7 @@ def test_the_documents_quote_the_bridges_new_words_for_a_burn_move_outside_a_job
     said = "a burn move arrived outside a job (no Start GCode marker)"
     assert said in re.sub(r'"\s*\n\s*"', "", inspect.getsource(gb.Bridge._head_mismatch))
     trouble, setup = _doc("docs", "TROUBLESHOOTING.md"), _doc("docs", "FIRST_SETUP.md")
-    assert ('"%s. If you pressed Frame in LightBurn, its Fire button is on: switch Fire off and frame again. Otherwise send '
-            'the job from the LightBurn device "..."" |' % said) in trouble
-    assert '"%s"' % said in setup and "LightBurn's **Fire** button is on" in setup
+    assert ('"%s. If you pressed Frame, LightBurn is framing with the laser on: set its frame (Fire) power to 0 %% or '
+            'switch its Fire button off, and frame again. Otherwise send the job from the LightBurn device "..."" |'
+            % said) in trouble
+    assert '"%s"' % said in setup and "set its frame (Fire) power to 0 %" in setup

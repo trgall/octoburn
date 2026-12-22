@@ -496,10 +496,11 @@ def test_a_burn_move_with_no_job_marker_names_lightburns_fire_button_before_the_
     refused = [r for t, r in replies if r != "ok"]
     assert refused and refused[0].endswith("error:9")
     said = refused[0]
-    assert ("a burn move arrived outside a job (no Start GCode marker). If you pressed Frame in LightBurn, its Fire "
-            "button is on: switch Fire off and frame again. Otherwise send the job from the LightBurn device "
-            "\"Snapmaker 10W flat via OctoPrint\"") in said
-    assert said.index("Fire button") < said.index("LightBurn device")
+    # the owner's LightBurn shows no Fire latch: what worked there was the frame power at 0 % (2026-12-22)
+    assert ("a burn move arrived outside a job (no Start GCode marker). If you pressed Frame, LightBurn is framing "
+            "with the laser on: set its frame (Fire) power to 0 % or switch its Fire button off, and frame again. "
+            "Otherwise send the job from the LightBurn device \"Snapmaker 10W flat via OctoPrint\"") in said
+    assert said.index("power to 0 %") < said.index("Fire button") < said.index("LightBurn device")
     assert "does not say which laser" not in said
     assert not any(re.search(r" S[1-9]", l) for l, c in sender.lines if l.startswith("G1"))    # and nothing burned
 

@@ -204,6 +204,29 @@ def test_no_close_up_when_it_is_off_or_the_module_has_no_camera(module, tmp_path
     assert p._burns().get(entry["id"]) is not None             # the burn is still in the history
 
 
+@pytest.mark.parametrize("how", ["stop", "alarm cleared"])
+def test_no_close_up_after_a_job_that_was_stopped_or_whose_alarm_was_cleared(module, tmp_path, how):
+    # 2026-12-22: ten seconds after LightBurn's Stop the head set off by itself for a close-up,
+    # which also withdrew the mode and the arm. Whoever stops a job is at the machine.
+    p, rig_, screen, clock, bridge, session = plugin_with_bridge(module, tmp_path)
+    bridge.stop_watch = p._burn_tracker.stopped              # as the plugin sets it (_burns_start)
+    calls = fake_closeup(p)
+    assert all(r == "ok" for t, r in feed(session, bridge, clock, JOB[:6]))
+    if how == "stop":
+        bridge.reset()                                       # LightBurn's Stop, the head still burning
+    else:
+        clock.t = bridge.busy_until + 0.2                    # every line sent has run: nothing left to cut
+        bridge.fault("the printer stopped answering mid-burn")
+        assert bridge.state() == "Alarm"
+        bridge.reset()                                       # cleared in LightBurn before the ten seconds are up
+    assert bridge.state() == "Idle"
+    entry = settle(clock, bridge, p._burns_step)
+    assert calls == [] and not p._running()
+    assert entry["closeup"]["status"] == "skipped" and "stopped before it finished" in entry["closeup"]["message"]
+    assert p._burns().get(entry["id"]) is not None and p._last_burn["stopped"] is True
+    assert bridge.context is not None                        # the mode and the arm were left alone
+
+
 def test_no_close_up_after_a_dry_run(module, tmp_path):
     p, rig_, screen, clock, bridge, session = plugin_with_bridge(module, tmp_path)
     bridge.set_context(gb.FlatContext(22.2, laser_until=None, clock=clock, module="10W", dry_run=True))
