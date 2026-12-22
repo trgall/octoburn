@@ -30,3 +30,11 @@ if "lhp_pkg" not in sys.modules:
     sys.modules["lhp_pkg"] = package
 
 sys.path.insert(0, str(ROOT / "tests"))
+
+# The bridge keeps what follows a long beam-off travel back until the travel is nearly over, by its
+# clock (grbl_bridge.Bridge._held). Most rigs here stop the clock and let a pretend printer take
+# every line at once, where that wait would never end: off for them. The tests that run the bridge
+# against a printer that takes its time (test_bridge_fill.py) ask for it by name (hold_travel=True).
+from lhp_pkg import grbl_bridge as _grbl_bridge  # noqa: E402
+
+_grbl_bridge.Bridge.HOLD_TRAVEL = False

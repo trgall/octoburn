@@ -28,6 +28,21 @@ Safety (with Bridge):
   done, the bridge sends M5 (it waits for the planner, then turns the beam off), and re-arms with
   "M3 S0" before the next burn. Pause does the same at once. This covers a LightBurn or network
   stall, not an OctoPrint or serial one.
+
+A job's start (2026-12-22). The first move after a connect or a stop goes up, across and down to
+the focus height (from the home height: 30 s and more), and a later job starts with a travel from
+where the last one parked. The firmware answers nothing while "M3 S0" waits for that travel to end
+(or once its 16 planner blocks are full), so OctoPrint stood still behind it, the queue here
+filled, and LightBurn got no "ok" for half a minute and gave the connection up. Two things, both
+only while the beam is off (from an M5 written to the printer until the first burning line is):
+- What follows a long G0 travel is kept here until the travel is all but done (its time is
+  worked out from the lines: Bridge._travel_s). The printer then has only the travel and stays
+  free to hear a Stop (M410), which so stops the head at once, and to report its position.
+- While that lasts LightBurn still gets an "ok" about once a second (ok_s), each for one more of
+  its lines kept in the queue here beyond `depth`: at most start_lines of them, and never with
+  more than start_bytes bytes queued. A stop drops them with the rest. Once a burning line has
+  gone out the extra room is given back, one line for every two the printer takes, so the queue
+  is back at `depth` soon after.
 """
 from __future__ import absolute_import, division
 
@@ -70,6 +85,7 @@ SETTINGS = [
 _PARENS = re.compile(r"\([^)]*\)")                 # "( )" comments
 _JOG_WORD = re.compile(r"([XYZAF])\s*(-?\d*\.?\d+)", re.I)
 _MOTION = re.compile(r"[XYZA]\s*-?\d")
+_OUT_WORD = re.compile(r"([XYZBF])\s*(-?\d+(?:\.\d*)?)")   # the axis and feed words of a line written for the printer
 # The job marker each LightBurn device sends at the start of a job (its Start GCode):
 # "(lhp head=10W mode=rotary)". LightBurn drops ";" comments from Start GCode but sends "( )"
 # ones, and only on Start (not Frame or jog).
@@ -329,8 +345,15 @@ class Bridge(object):
     reader(), emitter(), laser_armed() -> (bool, reason), jog_limits, to_lightburn(x, y, z, b).
     """
 
+    # Whether lines wait here for a beam-off travel to end (_held). The wait is on the clock, so a
+    # test rig whose clock stands still while its printer takes every line at once switches it off
+    # (tests/conftest.py); the plugin never does.
+    HOLD_TRAVEL = True
+
     def __init__(self, sender, clock=time.monotonic, logger=None, window=4, depth=24,
-                 starve_s=0.3, low_water_s=0.6, pointer_switch=None, camera_trigger=None):
+                 starve_s=0.3, low_water_s=0.6, pointer_switch=None, camera_trigger=None,
+                 ok_s=1.0, start_lines=90, start_bytes=262144, travel_lead_s=0.5, tick_s=0.2,
+                 hold_travel=None):
         self.sender = sender
         self.pointer_switch = pointer_switch                   # fn(on): the crosshair macro; ValueError = refused
         self.camera_trigger = camera_trigger                   # fn(variant): M240 (0) / M240 P1 (1); ValueError = refused
@@ -345,6 +368,25 @@ class Bridge(object):
         # queue runs dry (the module notes). A burn that follows re-arms with "M3 S0".
         self.window, self.depth = window, depth
         self.starve_s, self.low_water_s = starve_s, low_water_s
+        # A job's start (the module notes). Only while the beam is off (self.dark): what follows a G0
+        # travel waits here until the travel has travel_lead_s left by the estimate, and meanwhile
+        # LightBurn gets an ok every ok_s, each for one of its lines queued beyond `depth` (self.slack
+        # is the extra room, in the printer's lines: a long line of LightBurn's is cut into several).
+        # At most start_lines of LightBurn's lines each time the beam goes off (90: a minute and a
+        # half; the longest start, from the home height, takes 35 s), and none once start_bytes
+        # bytes are queued (about 6,000 lines).
+        # tick_s: how often a held ok looks again when nothing wakes it.
+        self.ok_s, self.start_lines, self.start_bytes = ok_s, start_lines, start_bytes
+        self.travel_lead_s, self.tick_s = travel_lead_s, tick_s
+        self.hold_travel = self.HOLD_TRAVEL if hold_travel is None else bool(hold_travel)
+        self.dark = False                                      # an M5 has gone out and no burning line since
+        self.slack = 0                                         # queue room beyond depth, given during a dark travel
+        self.ok_at = 0.0                                       # when the last such ok was let through
+        self.given = 0                                         # how many since the beam went off
+        self.paid = 0                                          # lines the printer took since: two give one line back
+        self.travel_until = 0.0                                # when the G0 travel written so far ends (estimate)
+        self.at = [None, None, None, None]                     # machine X, Y, Z, B after the last line queued
+        self.feed = None                                       # the last F written (mm/min)
         self.cond = threading.Condition(threading.RLock())
         self.context = None
         self.reader = self.emitter = None
@@ -656,11 +698,13 @@ class Bridge(object):
         job = self.job or {}
         if need and self.job is None:
             # no marker at all: said in the order a user meets it. LightBurn's Frame with its Fire
-            # button latched sends powered moves with no Start GCode (seen 2026-12-07), which is far
-            # more often the cause than a device without the marker
-            return ("a burn move arrived outside a job (no Start GCode marker). If you pressed Frame in "
-                    "LightBurn, its Fire button is on: switch Fire off and frame again. Otherwise send the job "
-                    "from the LightBurn device \"%s\"" % device_name(module, device))
+            # button latched, or with a frame power above 0 % (it then shows no latch at all: the
+            # owner's, 2026-12-22), sends powered moves with no Start GCode (seen 2026-12-07), which
+            # is far more often the cause than a device without the marker
+            return ("a burn move arrived outside a job (no Start GCode marker). If you pressed Frame, LightBurn "
+                    "is framing with the laser on: set its frame (Fire) power to 0 %% or switch its Fire button "
+                    "off, and frame again. Otherwise send the job from the LightBurn device \"%s\""
+                    % device_name(module, device))
         if need and (not job.get("head") or not job.get("mode")):
             return ("this job does not say which laser and mode it is for: send it from the LightBurn "
                     "device \"%s\"" % device_name(module, device))
@@ -690,6 +734,8 @@ class Bridge(object):
             return []
         self.emitter.start_z = self.machine_z
         self.emitter.laser_off()                               # the preamble's M5: a burn after it re-arms (M3 S0)
+        self.dark = True                                       # nothing queued here burns before that M5
+        self.ok_at, self.given = self.clock(), 0
         return self.emitter.preamble()
 
     def fault(self, message, resync=True, wait=True):
@@ -732,7 +778,7 @@ class Bridge(object):
     def _alarm(self, message):
         """A refusal in the middle of a stream: whatever follows would be drawn from a position
         LightBurn did not mean, so stop, laser off, and refuse everything until a reset."""
-        self._stop_locked()
+        self._stop_locked(cut=True)                            # whatever LightBurn sends next is refused: not finished
         self.error = message
         if self.log:
             self.log.warning("GRBL bridge alarm: %s", message)
@@ -798,10 +844,11 @@ class Bridge(object):
             self.paused = False
             self.cond.notify_all()
 
-    def _stop_locked(self):
+    def _stop_locked(self, cut=False):
         """Drop everything not yet written to the printer (the glue's sending hook drops lines
-        of an old generation that are still in OctoPrint's queue), quickstop, laser off."""
-        cut = bool(self.queue or self.inflight) or self.clock() < self.busy_until
+        of an old generation that are still in OctoPrint's queue), quickstop, laser off.
+        cut: the stream was cut short whatever was queued (an alarm), for the stop watcher."""
+        cut = cut or bool(self.queue or self.inflight) or self.clock() < self.busy_until
         self.gen += 1
         self.queue.clear()
         self.inflight.clear()
@@ -811,6 +858,7 @@ class Bridge(object):
         self.job = None
         self.pointer_lit = False                               # the M5 below puts the Fire button's spot out
         self.busy_until = 0.0
+        self._forget_motion()
         self.sender.urgent(["M410"])
         self.sender.send(["M5"], False)
         if self.reader is not None:
@@ -833,6 +881,7 @@ class Bridge(object):
         self.job = None
         self.pointer_lit = False
         self.busy_until = 0.0
+        self._forget_motion()
         self.sender.send(["M5"], False)
         if self.reader is not None:
             self.reader.reset()
@@ -840,6 +889,14 @@ class Bridge(object):
             self.emitter.laser_off()
             self.emitter.prev = None
         self.cond.notify_all()
+
+    def _forget_motion(self):
+        """After a stop: no travel is waited for, no extra queue room is left, and the head is not
+        where the queued lines would have taken it (the position is read again afterwards)."""
+        self.dark = False
+        self.slack = self.paid = self.given = 0
+        self.travel_until = 0.0
+        self.at = [None, None, None, None]
 
     def reset(self, wait=True):
         """LightBurn's Stop (0x18), or a disconnect. Also clears an alarm and the pointer.
@@ -879,6 +936,7 @@ class Bridge(object):
             # LightBurn's Home button ($H) homes all three axes; 30 s is the bridge's guess of how long
             # that takes, for the Run state it shows LightBurn meanwhile
             self._enqueue(["G28 X Y Z"], None, 30.0, "home")
+            self.at = [None, None, None, None]
             if self.emitter is not None:
                 self.emitter.prev = None
             if self.reader is not None:
@@ -930,6 +988,8 @@ class Bridge(object):
             where = None
         with self.cond:
             self.machine_z = where[2] if where is not None else None
+            if not (self.queue or self.inflight):              # nothing queued from an older position
+                self.at = (list(where[:4]) + [None] * 4)[:4] if where is not None else [None, None, None, None]
             if where is not None and self.context is not None:
                 if self.pointer and self.pointer["kind"] == "cross":
                     # the head sits -dx, -dy off so the cross is where LightBurn put the beam
@@ -940,13 +1000,50 @@ class Bridge(object):
 
     # -- queue ---------------------------------------------------------------
 
+    def _travel_s(self, line):
+        """How long the printer takes over a G0 or G1 line at its feed, in seconds, from where the
+        line before left the head; and the head is then where this line ends. Never more than the
+        move really takes (no acceleration, and the firmware may cap the feed), and 0 for whatever
+        is not known: an axis whose position has not been read, a line with no feed yet. The lines
+        are the emitters' own: absolute machine coordinates."""
+        words = dict((k, float(v)) for k, v in _OUT_WORD.findall(line.split(";", 1)[0][2:].upper()))
+        if "F" in words:
+            self.feed = words["F"]
+        moved = []
+        for n, axis in enumerate("XYZB"):
+            if axis in words:
+                moved.append(None if self.at[n] is None else abs(words[axis] - self.at[n]))
+                self.at[n] = words[axis]
+            else:
+                moved.append(0.0)
+        if not self.feed or self.feed <= 0:
+            return 0.0
+        mm = math.sqrt(sum(d * d for d in moved[:3] if d is not None))
+        if mm < 1e-6:
+            mm = moved[3] or 0.0                               # the rotary alone: F is degrees a minute
+        return min(60.0 * mm / self.feed, 120.0)
+
     def _enqueue_move(self, lines, mv):
-        g1 = [l for l in lines if l.startswith("G1") or l.startswith("G0")]
+        """One move's lines into the queue. A G1 takes its share of the time LightBurn means the
+        move to take; a G0 (the emitters' travels: the first approach, a hop, LightBurn's own G0)
+        the time worked out from its length and feed, so the bridge says Run while the head
+        travels. kind: "travel" a G0, "burn" a G1 with the beam on, "off" an M5."""
+        g1 = [l for l in lines if l.startswith("G1")]
         sec = ((mv.get("minutes") or 0.0) * 60.0) / max(1, len(g1))
+        burns = bool(mv.get("fire")) and (mv.get("power") or 0.0) > 0
         for line in lines:
-            moving = line.startswith("G1") or line.startswith("G0")
+            g0, moving = line.startswith("G0"), line.startswith("G1") or line.startswith("G0")
+            took = self._travel_s(line) if moving else 0.0
+            if g0:
+                kind = "travel"
+            elif line.split(";", 1)[0].strip() == "M5":
+                kind = "off"
+            elif burns and moving:
+                kind = "burn"
+            else:
+                kind = "jog" if self.jogging else "move"
             self.queue.append((line, (mv["u"], mv["v"]) if moving else None,
-                               sec if moving else 0.0, "jog" if self.jogging else "move"))
+                               took if g0 else sec if moving else 0.0, kind))
         self.cond.notify_all()
 
     def _enqueue(self, lines, lb, sec, kind):
@@ -955,20 +1052,57 @@ class Bridge(object):
         self.cond.notify_all()
 
     def _wait_room(self, gen, still_current):
-        while len(self.queue) > self.depth:
+        """Hold this line's ok while the queue is over its depth (LightBurn sends no more than its
+        window without one). During a travel with the beam off an ok is let through every ok_s
+        all the same (_start_ok)."""
+        while len(self.queue) > self.depth + self.slack:
             if gen != self.gen or not still_current():
                 raise Reset()
-            if not self.pump():                                # the pump thread does this too
-                self.cond.wait(0.2)
+            if self.pump() or self._start_ok():                # the pump thread does this too
+                continue
+            wait = self.tick_s
+            if self.dark:
+                wait = min(wait, max(0.001, self.ok_s - (self.clock() - self.ok_at)))
+            self.cond.wait(wait)
         if gen != self.gen:
             raise Reset()
+
+    def _start_ok(self):
+        """Room for one more of LightBurn's lines beyond the depth, at most every ok_s and only
+        while the beam is off: from an M5 written to the printer until the first burning line is
+        (a job's first descent and the travel to its start, with "M3 S0" waiting behind them).
+        Nothing queued then is burning, and a stop drops all of it. Bounded: start_lines of
+        LightBurn's lines since the beam went off, and start_bytes bytes in the queue."""
+        if not self.dark or self.paused:
+            return False
+        now = self.clock()
+        if now - self.ok_at < self.ok_s:
+            return False
+        if self.given >= self.start_lines or sum(len(q[0]) for q in self.queue) > self.start_bytes:
+            return False
+        self.given += 1
+        self.ok_at = now
+        self.slack = len(self.queue) - self.depth
+        return True
+
+    def _held(self):
+        """Whether the next line must wait here for a G0 travel written before it: only with the
+        beam off, and until the travel has travel_lead_s left. The firmware would take the line
+        and then answer nothing until the travel ends ("M3 S0" waits for the planner; so does any
+        line once the 16 planner blocks are full): not the ok OctoPrint waits for, not a Stop's
+        M410, not a position report. Kept here, a Stop stops the head at once."""
+        if not self.hold_travel or not self.dark or self.queue[0][3] == "travel":
+            return False
+        if any(q[3] == "travel" for q in self.inflight):
+            return True                                        # not written yet: its time is not counted yet
+        return self.travel_until - self.clock() > self.travel_lead_s
 
     def pump(self):
         """Move lines from the queue to the sender while there is room. Call often (the glue
         runs it on a thread); returns how many lines went out."""
         sent = 0
         with self.cond:
-            while self.queue and not self.paused and len(self.inflight) < self.window:
+            while self.queue and not self.paused and len(self.inflight) < self.window and not self._held():
                 line, lb, sec, kind = self.queue.popleft()
                 self.inflight.append((line, lb, sec, kind))
                 self.sender.send([line], True, self.gen)
@@ -1001,6 +1135,20 @@ class Bridge(object):
             l, lb, sec, kind = self.inflight.popleft()
             now = self.clock()
             self.busy_until = max(now, self.busy_until) + sec
+            if kind == "travel":
+                self.travel_until = self.busy_until
+            elif kind == "off":
+                if not self.dark:
+                    # LightBurn's M5: beam off until the next burning line
+                    self.dark, self.ok_at, self.given = True, now, 0
+            elif kind in ("burn", "pointer"):
+                self.dark = False                              # the beam is on from here: no more room is given
+            if self.slack:
+                if not self.dark:
+                    self.paid += 1
+                    if self.paid % 2 == 0:
+                        self.slack -= 1                        # the extra room goes back, a line for every two taken
+                self.slack = max(0, min(self.slack, len(self.queue) - self.depth))
             if lb is not None and self.context is not None:
                 self.pos = self.context.lightburn_pos(lb)
             self.cond.notify_all()
