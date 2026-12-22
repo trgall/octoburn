@@ -132,9 +132,17 @@ class Reset(Exception):
 class GrblSession(object):
     """GRBL protocol on one connection. receive() is called from the socket reader with raw
     bytes; real-time bytes act at once, lines go to a worker thread so a full queue (the backend
-    blocks) never delays a "?" or a stop. write(text) sends to LightBurn."""
+    blocks) never delays a "?" or a stop. write(text) sends to LightBurn.
+
+    Nothing in receive() may wait for the printer. A soft reset (LightBurn's Stop) and a jog cancel
+    stop at once there, and the head position is read again on the worker thread, before the next
+    line is handled: the firmware answers nothing while an M3 or M5 waits for its planner (the
+    first move's descent from the home height takes 30 s), and the position read then gives up only
+    after 15 s. Read in receive(), that left LightBurn without the reset's banner and without an
+    answer to any "?" for those 15 s, and its next job waiting unread (2026-12-22)."""
 
     MAX_LINE = 256
+    _REREAD = object()                 # in place of a line: read the head position again (after a stop)
 
     def __init__(self, backend, write, logger=None):
         self.backend = backend
@@ -183,10 +191,12 @@ class GrblSession(object):
                     self.lines.clear()
                     self.buf = b""
                     self.cond.notify_all()
-                self.backend.reset()
+                self.backend.reset(wait=False)                 # stopped, laser off: now
+                self._reread()                                 # where the head stopped: before the next line
                 self.write("\r\n" + BANNER + "\r\n")
             elif ch == 0x85:                                   # jog cancel
-                self.backend.jog_cancel()
+                if self.backend.jog_cancel(wait=False):
+                    self._reread()
             elif ch >= 0x80:
                 # GRBL's real-time overrides (LightBurn's speed and power override sliders): not
                 # supported, and dropped, so a job keeps the speed and power it was sent with.
@@ -211,6 +221,13 @@ class GrblSession(object):
 
     # -- lines ---------------------------------------------------------------
 
+    def _reread(self):
+        """Have the worker read the head position again before it handles the next line, so that
+        whatever LightBurn sends after a stop starts from where the head really is."""
+        with self.cond:
+            self.lines.append((self.gen, self._REREAD))
+            self.cond.notify_all()
+
     def _work(self):
         while True:
             with self.cond:
@@ -221,6 +238,13 @@ class GrblSession(object):
                 gen, line = self.lines.popleft()
                 if gen != self.gen:
                     continue
+            if line is self._REREAD:
+                try:
+                    self.backend.reread()
+                except Exception:                              # noqa: BLE001
+                    if self.log:
+                        self.log.exception("GRBL bridge: reading the head position after a stop")
+                continue
             try:
                 reply = self.handle(line, gen)
             except Reset:
@@ -817,19 +841,34 @@ class Bridge(object):
             self.emitter.prev = None
         self.cond.notify_all()
 
-    def reset(self):
-        """LightBurn's Stop (0x18), or a disconnect. Also clears an alarm and the pointer."""
+    def reset(self, wait=True):
+        """LightBurn's Stop (0x18), or a disconnect. Also clears an alarm and the pointer.
+        wait=False: the stop only, for a caller that must not wait for the printer (the socket
+        reader). The head position is then not known (the next move would start from the safe
+        height) until that caller has reread() called, before LightBurn's next line is handled."""
         with self.cond:
             self._pointer_off_locked()
             self._stop_locked()
             self.error = None
-        self._resync()
+            if not wait:
+                self.machine_z = None
+        if wait:
+            self._resync()
 
-    def jog_cancel(self):
+    def jog_cancel(self, wait=True):
+        """Stop a jog. Returns whether there was one. wait=False: as for reset()."""
         with self.cond:
             if not self.jogging:
-                return
+                return False
             self._stop_locked()
+            if not wait:
+                self.machine_z = None
+        if wait:
+            self._resync()
+        return True
+
+    def reread(self):
+        """Read where the head is, after a reset() or jog_cancel() that did not wait for it."""
         self._resync()
 
     def home(self, still_current=lambda: True):
