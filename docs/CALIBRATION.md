@@ -189,7 +189,8 @@ Each row has a name, what was found, and a word: **Good**, **Check**, **Redo** o
 | **Board thickness** | Only when a calibration is already in use. How thick the board looks to the camera, going by that calibration, beside what you entered | **Check** more than 0.5 mm apart: measure again. **Redo** more than 1 mm apart: correct **Its thickness** and press **Solve the lens** again |
 | **Camera to laser** | **To do** until the markers (or crosses) are done. Then how far the burned markers' corners (or the crosses) are from where the camera expects them, and the worst case with each marker or cross left out in turn. Good is 0.3 mm or less | **Redo**: burn fresh ones and photograph them before anything moves |
 | **Lens** | Only when the calibration in use was lined up again with no new board photos: says that its lens is kept as it is | |
-| **Camera's place** | How far the camera's place from the beam moved from where the calibration in use has it, along X and Y | |
+| **Camera's place** | How far the camera's place from the beam moved from where the calibration in use has it, along X and Y. When the camera's direction was fitted too, the place is where the lens itself sits, 54 mm and more above the work, so it can move by 0.2 mm while a close-up reads the same as before: the row then also says how far what is straight under the camera from the lowest photos moved | |
+| **Camera's direction** | With burned markers: by how much the way the camera looks differs from what the calibration had, in mrad along X and along Y (1 mrad is 0.1 mm for each 100 mm of head height), with how far out a marker straight under the camera read before, and reads now, over the heights photographed | **Check** "not checked, kept as the calibration has it": the photos were all from nearly one height (crosses, or markers whose high photos were not read), so positions read from high photos rest on the calibration's own direction. **Check** with a change above 10 mrad, or more than 0.3 mm still left at some height: the module was knocked or refitted, or the photos are not of this setup; photograph the board again |
 | **Material height** | How far above the bed each marker (or cross) lies, worked out from how it moves between its photos. It is allowed for | **Check** below -0.5 mm or above 5 mm: the material is not lying on the bed, or the bed height is not what the calibration expects |
 | **Centred photos only** | A marker whose height could not be worked out (its off-centre photos were not read) was lined up from its centred photos alone | |
 | **Marker size** | Only with markers. Their side as burned, beside what the camera reads. A burned edge reads a little wide, so 0.1 to 0.2 mm more is usual | **Check** more than 0.5 mm apart: the camera's scale is in doubt. Is the material's thickness set right? |
@@ -321,6 +322,17 @@ min)**.
 photos of it: three at Z50, a little apart, and one at Z60. After the large board or the two
 sheets they are taken at Z80 and Z90. The laser stays off.
 
+Burned markers get four more photos each, from straight above: from the top of the heights the
+calibration covers (Z275 with the A4 board; never higher than 2 mm under the machine's Z limit),
+then Z200, Z150 and Z100. They are what tells which way the camera looks (below). The head goes
+up over a marker once, arrives from the left and the front as for every photo and from 2 mm
+higher, and then only comes straight down, photo by photo, to Z50; the two off-centre photos
+follow. So no two photos of a marker differ by the slack of an axis taken up the other way.
+Four markers are 32 photos and take 5 to 6 minutes (16 photos and about 2 minutes without the
+series; the series adds about a minute a marker, most of it the head coming down 225 mm at the
+slow speed used for every move towards the work; not yet timed on a machine). Crosses keep their four photos: a cross's line is under a pixel wide from
+high up.
+
 In each photo the marker's number is read and must be the one the burn has at that place; a
 photo where it is not, or where no marker can be read, is left out and named in the activity
 log. A pale burn gets a second, more careful look by itself: a soft-edged square that OpenCV
@@ -332,8 +344,32 @@ which calibration it fits: the new one from **Solve the lens** when there is one
 calibration in use (see [Lining up again without the board](#lining-up-again-without-the-board)).
 
 **You should see:** "Camera lined up with the laser to within ... mm on the corners of 4 burned
-markers." with the verdict, and the **Camera to laser**, **Material height** and **Marker size**
-rows filled in.
+markers." with the verdict, and the **Camera to laser**, **Camera's direction**, **Material
+height** and **Marker size** rows filled in.
+
+**Which way the camera looks.** A camera that leans 3 mrad more than its calibration says reads
+what is straight under it 0.16 mm to one side from Z50 and 0.84 mm from Z275. Lining up at Z50
+and Z60 alone takes that up at those heights and leaves it everywhere else: close-ups are right,
+and whatever is read from high photos (finding the paper, the marker search's first look, the
+touchscreen's camera view) is out by most of a millimetre. It happened here: the gantry beam was
+levelled on 2026-12-12 and 13, which tilted the head by about 3 mrad, and on 2026-12-22 markers
+read right from Z50 and 0.2, 0.4, 0.6 and 0.9 mm out from Z100, Z150, Z200 and Z275.
+
+So with the markers' photos from several heights the camera's direction is fitted together with
+its place and the markers' heights: two numbers, how far it leans along X and along Y. On those
+photos the result was -3.5 mrad along X and -1.5 along Y (give or take 0.4), after which a marker
+straight under the camera read within 0.07 mm from every height up to Z200 and 0.17 mm from Z275.
+The row **Camera's direction** and the activity log say what was fitted:
+
+    Camera's direction: changed by -3.5 mrad along X and -1.5 along Y (give or take 0.4); before, a
+    marker straight under the camera read up to 0.91 mm out (from Z275), by +0.33 and +0.21 mm more
+    for each 100 mm of height; now by -0.01 and +0.07.
+
+The lens itself (its focal length, centre and distortion) is not fitted here, and neither is the
+camera's turn about the vertical: the board gives those. The direction is fitted only when the
+centred photos span 100 mm of height or more and give it to 1 mrad or better; otherwise it is
+kept, and the row says "not checked, kept as the calibration has it" with the reason. Photos
+from Z50 and Z60 alone would give it to 8 mrad, which is worse than leaving it.
 
 **The material need not lie perfectly flat.** Paper that is crumpled or curled stands off the
 bed, and a marker lifted 1 mm, photographed from 15 mm to one side with the camera 54 mm up,
@@ -353,7 +389,13 @@ it, and the result says so. A marker with neither is left out.
 **What limits this.** A marker straight under the camera is not moved by its height, and
 "straight under the camera" is where the calibration says it is. If that is 1 mm out, each
 millimetre of lift still moves the result by 0.02 mm. The heights are good to about 0.2 mm with
-four photos of each marker. Material that stands off the bed was also burned out of focus:
+four photos of each marker. The direction is one straight line through the heights: on the test
+machine a marker read from Z275 still sits 0.17 mm along Y from where the line puts it (the same
+on a second set of photos, of another sheet, eight days earlier), so the top of the Z travel is
+good to about 0.2 mm, not 0.05. Only a marker in the middle of the photo is used; 60 mm from
+the middle, from Z150 and higher, the same markers read 0.1 to 0.4 mm out in a pattern that does
+not change with height, which is the lens and the machine's X and Y not being square, and is the
+board's to fit. Material that stands off the bed was also burned out of focus:
 flatten it for a burn that matters.
 
 **If it differs:** see [From Line the camera up with the laser, and Use this
@@ -440,11 +482,16 @@ calibration with the same lens and a new place for the camera, shown with how fa
 moved, and nothing changes until you press **Use this calibration**. The calibration it replaces
 is kept, as always.
 
-This fits one thing only: where the camera sits from the beam, at the heights of the photos (Z50
-and Z60). It cannot tell whether the camera now looks in a slightly different direction, which
-shows as an error that grows with the head's height. After the module or the frame was moved,
-check a close-up from higher up before relying on it there; if it is off, calibrate with the
-board.
+With burned markers this fits where the camera sits from the beam and which way it looks
+([step 5](#step-5-photograph-the-markers-and-line-the-camera-up-with-the-laser)): what a moved
+module or an adjusted frame changes. The row **Camera's direction** says by how much it changed
+and how far out high photos were before. With crosses only the camera's place is fitted, at the
+heights of the photos (Z50 and Z60), and the row says the direction was not checked: a camera
+that now looks in a slightly different direction then shows as an error that grows with the
+head's height. Use markers after the module or the frame was moved.
+
+Photos taken by an earlier build are read again by the build that lines them up, when they are
+still on the disk: marks made by an older detector are not reused.
 
 A lens and photos from different machine coordinates are never put together. Lining up is
 refused when the photos and the calibration say the machine's travel ended at different places,

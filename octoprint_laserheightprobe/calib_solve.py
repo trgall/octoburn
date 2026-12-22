@@ -44,6 +44,7 @@ The solver is a small Levenberg-Marquardt with a numeric Jacobian, Huber reweigh
 from __future__ import absolute_import
 
 import copy
+import math
 
 from .closeup_libs import CloseupError, np as _np
 
@@ -375,9 +376,31 @@ def summary(board, cross=None, z_range=None):
         if cross.get("loo_max_mm") is not None:
             text += " (%.2f mm at worst with each %s left out in turn)" % (cross["loo_max_mm"], marks)
         rows.append(_row("Camera to laser", text + "; good is %.1f mm or less" % GOOD_MM, tie))
+        aim = cross.get("direction") or {}
+        levels = aim.get("by_height") or []
         if cross.get("moved"):
-            rows.append(_row("Camera's place", "%+.2f mm along X, %+.2f mm along Y from where the calibration in use "
-                             "has it" % tuple(cross["moved"]), "good"))
+            text = "%+.2f mm along X, %+.2f mm along Y from where the calibration in use has it" % tuple(cross["moved"])
+            if aim.get("fitted") and again and levels:
+                # t is where the lens is; with a new direction what a close-up reads moves by much less
+                low = levels[0]
+                text += ("; with the camera's new direction, what is straight under it from Z%.0f reads %+.2f and %+.2f mm "
+                         "from where it did" % (low["z"], low["after"][0] - low["before"][0], low["after"][1] - low["before"][1]))
+            rows.append(_row("Camera's place", text, "good"))
+        if aim.get("fitted"):
+            left = max(math.hypot(*r["after"]) for r in levels)
+            far = math.hypot(*aim["lean_mrad"]) > TIE_LEAN_WARN * 1e3 or left > GOOD_MM
+            rows.append(_row("Camera's direction", "changed by %+.1f mrad along X and %+.1f along Y (give or take %.1f; "
+                             "1 mrad is 0.1 mm for each 100 mm of height). Before, what is straight under the camera read "
+                             "up to %.2f mm out (from Z%.0f); now within %.2f mm from every height photographed (Z%.0f to "
+                             "Z%.0f)%s" % (aim["lean_mrad"][0], aim["lean_mrad"][1], max(aim["lean_sd_mrad"]),
+                                           aim["off_before_mm"], aim["off_before_z"], left, levels[0]["z"], levels[-1]["z"],
+                                           ": see the notes" if far else ""), "check" if far else "good"))
+        elif aim:
+            rows.append(_row("Camera's direction", "not checked, kept as the calibration has it: %s. What is read from high "
+                             "photos (finding the paper, the marker search's first look) rests on it%s"
+                             % (aim.get("why") or "it was not fitted",
+                                "" if marks == "marker" else "; burned markers are photographed from more heights and "
+                                "check it"), "check"))
         lifts = cross.get("lifts") or []
         fitted = [r for r in lifts if r.get("lift_from") == "fitted"]
         if fitted:
@@ -1051,6 +1074,17 @@ TIE_HEIGHTS = ("free", "centred", "bed")
 TIE_BASELINE = 5.0            # mm the camera must have moved sideways between a target's photos for its height to be fitted
 TIE_CENTRED = 5.0             # mm: a photo taken from within this of straight above its target is "centred"
 TIE_LIFT_WARN = (-0.5, 5.0)   # a fitted height outside this, mm above the bed, is said in the report's notes
+TIE_DIRECTIONS = ("auto", "keep")
+# Which way the camera looks is fitted only when the centred photos span this much height. A lean
+# of L moves what is straight under the camera by L x the camera's height, and t moves it the same
+# at every height, so the two are told apart only by photos from different heights. On the photos
+# of 2026-12-22 (four markers, each centred from six heights) the lean came out to 0.4 mrad over
+# all 225 mm, 0.55 over 150 mm and 0.8 over 100 mm (0.2 mm at Z275), the three within 0.4 mrad of
+# each other along X; the uncertainty goes as 1 / span, so Z50 and Z60 alone (10 mm) would give it
+# to 8 mrad, 2 mm at Z275: far worse than leaving it alone.
+TIE_LEAN_SPAN = 100.0
+TIE_LEAN_SD = 1.0e-3          # rad: a fitted lean less sure than this is not used (the report's notes say so)
+TIE_LEAN_WARN = 10.0e-3       # rad: a camera that leans this much more than it did was knocked, or the photos are wrong
 
 
 def _tie_key(o):
@@ -1106,15 +1140,18 @@ def _tie_world(obs, o_burn, surface, lift, scale):
     return np.column_stack([xy, _heights(surface, base, (0.0, 0.0)) + up])
 
 
-def _tie_fit(model, obs, o_burn, surface=None, how=None, sized=False):
+def _tie_fit(model, obs, o_burn, surface=None, how=None, sized=False, lean=False, turn=False):
     """t, and for each target whose how is "fitted" its height above the bed, by least squares
     on the pixels. sized: the targets are markers (four corners a photo), and each one's width
     and height are fitted too, so that how big a marker looks never decides how high it is taken
     to be: that comes only from how it moves between photos taken from different places. (Width
     and height apart: the ends of the fill's strokes and the sides of its first and last rows
-    are different edges. On 2026-12-22 markers recorded as 16.2 x 15.9 mm read square.) Returns
-    (model with t, lift {key: mm}, scale {key: (along X, along Y)}, sd dict(t=(sx, sy),
-    lift={key: mm}))."""
+    are different edges. On 2026-12-22 markers recorded as 16.2 x 15.9 mm read square.)
+    lean: the camera's direction is fitted too (CameraModel.leaned: two numbers, along X and
+    along Y); turn: and its turn about the vertical (kept for comparison: solve_tie says why it
+    is not used). Returns (model with t and the direction, lift {key: mm}, scale {key: (along X,
+    along Y)}, sd dict(t=(sx, sy), lift={key: mm}, lean=(sx, sy) or None, turn=s or None),
+    dict(lean=(x, y), turn=radians): the direction's change from the model given)."""
     np = _np()
     how = how or {}
     heads = np.array([o["head"] for o in obs], float)
@@ -1122,30 +1159,84 @@ def _tie_fit(model, obs, o_burn, surface=None, how=None, sized=False):
     keys = sorted(set(_tie_key(o) for o in obs))
     high = [k for k in keys if how.get(k) == "fitted"]
     grown = [k for k in keys if sized and how.get(k, "bed") != "bed"]
+    n_dir = (2 if lean else 0) + (1 if turn else 0)
+    first = 2 + n_dir                            # x: t, the direction, the heights, the sizes
 
     def parts(x):
-        lift = dict(zip(high, x[2:2 + len(high)]))
-        scale = dict(zip(grown, (tuple(v) for v in x[2 + len(high):].reshape(-1, 2))))
+        lift = dict(zip(high, x[first:first + len(high)]))
+        scale = dict(zip(grown, (tuple(v) for v in x[first + len(high):].reshape(-1, 2))))
         return lift, scale
 
-    def resid(x):
+    def aimed(x):
         m = copy.deepcopy(model)
-        m.t = (x[0], x[1])
-        lift, scale = parts(x)
-        return (m.project_many(heads, _tie_world(obs, o_burn, surface, lift, scale)) - px).ravel()
+        if n_dir:
+            m = m.leaned((x[2], x[3]) if lean else (0.0, 0.0), x[first - 1] if turn else 0.0)
+        m.t = (float(x[0]), float(x[1]))
+        return m
 
-    x0 = np.concatenate([np.array(model.t, float), np.zeros(len(high)), np.ones(2 * len(grown))])
-    steps = np.concatenate([[1e-4, 1e-4], np.full(len(high), 1e-3), np.full(2 * len(grown), 1e-5)])
+    def resid(x):
+        lift, scale = parts(x)
+        return (aimed(x).project_many(heads, _tie_world(obs, o_burn, surface, lift, scale)) - px).ravel()
+
+    x0 = np.concatenate([np.array(model.t, float), np.zeros(n_dir + len(high)), np.ones(2 * len(grown))])
+    steps = np.concatenate([[1e-4, 1e-4], np.full(n_dir, 1e-6), np.full(len(high), 1e-3), np.full(2 * len(grown), 1e-5)])
     out = lm(resid, x0, steps, huber=HUBER_PX)
-    m = copy.deepcopy(model)
-    m.t = (float(out["x"][0]), float(out["x"][1]))
-    lift, scale = parts(out["x"])
+    x = out["x"]
+    lift, scale = parts(x)
     # a photo's corners share the head's place, so they are not sightings of their own: the
     # uncertainties are those of as many sightings as there are photos
     shots = len(set((o.get("photo", n), _tie_key(o)) for n, o in enumerate(obs)))
     sd = np.sqrt(np.abs(np.diag(out["cov"])) * len(obs) / max(shots, 1))
-    return (m, dict((k, float(v)) for k, v in lift.items()), dict((k, (float(v[0]), float(v[1]))) for k, v in scale.items()),
-            dict(t=(float(sd[0]), float(sd[1])), lift=dict(zip(high, (float(v) for v in sd[2:2 + len(high)])))))
+    return (aimed(x), dict((k, float(v)) for k, v in lift.items()),
+            dict((k, (float(v[0]), float(v[1]))) for k, v in scale.items()),
+            dict(t=(float(sd[0]), float(sd[1])), lift=dict(zip(high, (float(v) for v in sd[first:first + len(high)]))),
+                 lean=(float(sd[2]), float(sd[3])) if lean else None, turn=float(sd[first - 1]) if turn else None),
+            dict(lean=(float(x[2]), float(x[3])) if lean else (0.0, 0.0), turn=float(x[first - 1]) if turn else 0.0))
+
+
+def _tie_sightings(model, obs, o_burn, surface=None, lift=None, t_from=None):
+    """One row for each photo of each target: dict(key, photo, z (the head's), up (the camera
+    above the target, mm), off (the camera's distance from straight above it, mm), miss (x, y):
+    where the model reads the target's middle less where it was burned, mm). A marker's middle
+    is the mean of its corners, so its size does not enter. t_from: the model whose t says where
+    "straight above" is (the model's own when None)."""
+    np = _np()
+    if not obs:
+        return []
+    world = _tie_world(obs, o_burn, surface, lift or {}, {})
+    groups = {}
+    for n, o in enumerate(obs):
+        groups.setdefault((_tie_key(o), o.get("photo", n) if o.get("marker") is not None else n), []).append(n)
+    at = (t_from or model).t
+    rows = []
+    for (key, photo), members in sorted(groups.items(), key=lambda g: g[1][0]):
+        o = obs[members[0]]
+        w = world[members]
+        seen = model.to_plane(o["head"], [obs[n]["px"] for n in members], w[:, 2])
+        miss = seen.mean(axis=0) - w[:, :2].mean(axis=0)
+        cam = (o["head"][0] + at[0], o["head"][1] + at[1])
+        rows.append(dict(key=key, photo=photo, z=float(o["head"][2]), up=float(o["head"][2] + model.e - w[:, 2].mean()),
+                         off=float(np.hypot(cam[0] - key[0] - o_burn[0], cam[1] - key[1] - o_burn[1])),
+                         miss=(float(miss[0]), float(miss[1]))))
+    return rows
+
+
+def _tie_drift(rows):
+    """From the centred sightings (TIE_CENTRED): the misses' means by head height, [dict(z,
+    photos, x, y)] from low to high, and the straight line through the misses against the
+    camera's height: (along X, along Y) mm per 100 mm, None with fewer than two heights."""
+    np = _np()
+    near = [r for r in rows if r["off"] <= TIE_CENTRED]
+    by = []
+    for z in sorted(set(round(r["z"]) for r in near)):
+        mine = np.array([r["miss"] for r in near if round(r["z"]) == z])
+        by.append(dict(z=float(z), photos=len(mine), x=float(mine[:, 0].mean()), y=float(mine[:, 1].mean())))
+    if len(by) < 2:
+        return by, None
+    up = np.array([r["up"] for r in near])
+    miss = np.array([r["miss"] for r in near])
+    slope = np.polyfit(up, miss, 1)[0] * 100.0
+    return by, (float(slope[0]), float(slope[1]))
 
 
 def _cross_errors(model, obs, o_burn, surface=None, lift=None, scale=None):
@@ -1162,7 +1253,7 @@ def _cross_errors(model, obs, o_burn, surface=None, lift=None, scale=None):
     return out
 
 
-def solve_tie(model, obs, o_burn, surface=None, heights="free"):
+def solve_tie(model, obs, o_burn, surface=None, heights="free", direction="auto"):
     """Stage B. obs: [{head, px: [u, v], lb: (X, Y)}] for burned crosses at LightBurn (X, Y),
     burned with the bridge offset o_burn; head Z as the camera really was (with any height map
     lift added). surface(x, y): the bed's height at each cross. Returns (model with t and
@@ -1193,6 +1284,45 @@ def solve_tie(model, obs, o_burn, surface=None, heights="free"):
     that is d mm out, t is out by d / (the camera's height above the target) for each mm of
     lift: 0.02 mm per mm with d = 1 mm at Z50.
 
+    direction (TIE_DIRECTIONS): "auto" (the default) also fits which way the camera looks, when
+    the centred photos span TIE_LEAN_SPAN of height or more (burned markers are photographed
+    from a series of heights for this: closeup_plan.marker_heights); "keep" never does. Two
+    numbers, the lean along X and along Y (CameraModel.leaned), fitted together with t, the
+    heights and the sizes. Why it is needed: a camera that leans L more than the model says reads
+    what is straight under it L x (its height) to one side. t takes that up at the height of the
+    close photos and leaves it at every other: on 2026-12-22, nine days after the gantry beam was
+    levelled (which tilted the head by about 3 mrad), markers were read right at Z50 and 0.7 mm
+    out from Z275.
+    - It is the camera's rotation (rvec) that is fitted, not the lens centre (cx, cy). The two
+      look nearly alike (a centre moved by f x L), and only one can be fitted; the head tilting
+      turns the whole camera and leaves the lens where it is over the sensor, and cx, cy are also
+      the middle of the lens's distortion, which did not move.
+    - With t: the lean shows only as a miss that grows with height, t as one that does not; over
+      the markers' series t's uncertainty grows by half (0.02 to 0.035 mm), and both are reported.
+      t is where the lens is, so it moves by -(the camera's height) x lean when the lean is fitted
+      (0.19 mm on 2026-12-22) while what a close-up reads stays where it was.
+    - With the heights above the bed (and e): a target's height moves it only in a photo taken
+      from one side, by (how far to the side) / (the camera's height); a lean moves every target
+      alike, centred or not. Neither can pass for the other. e and f are not fitted: a wrong
+      height of the camera scales the view about the point straight below, where the centred
+      targets are.
+    - The camera's turn about the vertical is not fitted. The photos of the marker each was aimed
+      at give it to 1 mrad only (2026-12-22: +1.1, give or take 1.0). The other markers in view
+      from high up would give it to 0.4 mrad, but 60 mm off-centre they also read the bed's X and
+      Y not being square to each other and the photo's scale (there: 1.5 mrad of shear, the same
+      at Z150, Z200 and Z275, against a turn of -0.4), which this fit cannot tell from a turn;
+      and nothing that tilts the head turns the camera about the vertical. The board's fit, with
+      corners over the whole photo, is what gives it. (_tie_fit's turn is there to compare.)
+    - Only the photos of the marker each was aimed at are used, never the other markers in view:
+      see the turn, above.
+    The report's direction: dict(fitted, why (a sentence when not fitted), span_mm (of the
+    centred photos' heights), lean_mrad and lean_sd_mrad [along X, along Y] (the change from the
+    model given; 1 mrad is 0.1 mm for each 100 mm of height), by_height [dict(z, photos, before
+    [x, y], after [x, y])] (the centred targets' mean miss with the model as given and as
+    fitted, mm), drift_before and drift_after [x, y] (mm per 100 mm of height, a line through
+    those misses; None unless the heights span TIE_LEAN_SPAN), off_before_mm and off_before_z
+    (the largest of the by_height misses before, and its height)).
+
     The report's crosses rows (and markers rows) have lift_mm, lift_sd_mm (None unless fitted)
     and lift_from ("fitted", "centred" or "bed"); a markers row has side_seen read at the
     marker's fitted height and scale, its fitted (width, height) over those burned; rms_mm, max_mm and loo_max_mm are measured against the
@@ -1204,12 +1334,45 @@ def solve_tie(model, obs, o_burn, surface=None, heights="free"):
     if len(obs) < 3:
         raise CloseupError("need at least 3 cross photos to tie the camera to the beam")
     by_marker = all(o.get("marker") is not None for o in obs)
+    if direction not in TIE_DIRECTIONS:
+        raise CloseupError("direction must be one of %s" % ", ".join(TIE_DIRECTIONS))
     used, how, notes = _tie_plan(model, obs, o_burn, heights)
     if len(used) < 3:
         raise CloseupError("too few photos are left to tie the camera to the beam: %s" % "; ".join(notes or [
             "none of them was taken from straight above its target"]))
-    fit, lift, scale, sd = _tie_fit(model, used, o_burn, surface, how, by_marker)
+    # the centred photos' heights: enough of a span, and the camera's direction is fitted too
+    ups = [r["up"] for r in _tie_sightings(model, used, o_burn, surface) if r["off"] <= TIE_CENTRED]
+    span = max(ups) - min(ups) if ups else 0.0
+    lean = direction == "auto" and heights != "bed" and span >= TIE_LEAN_SPAN
+    why = None
+    if not lean:
+        why = ("it was asked to be kept" if direction != "auto" else "every photo is used as it is (heights: bed)"
+               if heights == "bed" else
+               "the centred photos were taken from heights %.0f mm apart at most, and %.0f mm are needed to tell "
+               "which way the camera looks from where it sits" % (span, TIE_LEAN_SPAN))
+    fit, lift, scale, sd, turned = _tie_fit(model, used, o_burn, surface, how, by_marker, lean=lean)
+    if lean and max(sd["lean"]) > TIE_LEAN_SD:
+        why = ("the photos give it only to %.1f mrad, and %.1f is needed" % (max(sd["lean"]) * 1e3, TIE_LEAN_SD * 1e3))
+        notes.append("Which way the camera looks was not fitted: %s" % why)
+        lean = False
+        fit, lift, scale, sd, turned = _tie_fit(model, used, o_burn, surface, how, by_marker)
     fit.o_burn = tuple(float(v) for v in o_burn)
+    before, after = (_tie_drift(_tie_sightings(m, used, o_burn, surface, lift, t_from=fit)) for m in (model, fit))
+    wide = span >= TIE_LEAN_SPAN
+    worst = max(before[0], key=lambda r: math.hypot(r["x"], r["y"])) if before[0] else None
+    aim = dict(fitted=lean, why=why, span_mm=float(span),
+               lean_mrad=[v * 1e3 for v in turned["lean"]] if lean else None,
+               lean_sd_mrad=[v * 1e3 for v in sd["lean"]] if lean else None,
+               by_height=[dict(z=b["z"], photos=b["photos"], before=[b["x"], b["y"]], after=[a["x"], a["y"]])
+                          for b, a in zip(before[0], after[0])],
+               drift_before=list(before[1]) if wide and before[1] else None,
+               drift_after=list(after[1]) if wide and after[1] else None,
+               off_before_mm=math.hypot(worst["x"], worst["y"]) if worst else None,
+               off_before_z=worst["z"] if worst else None)
+    if lean and math.hypot(*turned["lean"]) > TIE_LEAN_WARN:
+        notes.append("The camera looks %.0f mrad (%.1f mm for each 100 mm of height) another way than its calibration "
+                     "says: was the module knocked or refitted? Photograph the board again if the check below is not "
+                     "good" % (math.hypot(*turned["lean"]) * 1e3, math.hypot(*turned["lean"]) * 1e2))
     errs = _cross_errors(fit, used, o_burn, surface, lift, scale)
 
     def shots(some):
@@ -1244,16 +1407,18 @@ def solve_tie(model, obs, o_burn, surface=None, heights="free"):
                                     lift_sd_mm=sd["lift"].get(key), lift_from=how[key],
                                     scale=list(scale[key]) if key in scale else None))
         if len(rest) >= 3:
-            loo += _cross_errors(_tie_fit(model, rest, o_burn, surface, how, by_marker)[0], mine, o_burn, surface,
-                                 lift, scale)
+            loo += _cross_errors(_tie_fit(model, rest, o_burn, surface, how, by_marker, lean=lean)[0], mine, o_burn,
+                                 surface, lift, scale)
     report = dict(t=list(fit.t), t_sd=list(sd["t"]), rms_mm=float(np.sqrt(np.mean(np.square(errs)))),
                   max_mm=float(max(errs)), loo_max_mm=float(max(loo)) if loo else None, crosses=crosses,
                   photos=shots(used), photos_taken=shots(obs), heights=heights, notes=notes,
-                  targets="markers" if by_marker else "crosses")
+                  targets="markers" if by_marker else "crosses", direction=aim)
     if by_marker:
         report["markers"] = sorted(markers, key=lambda m: m["id"])
         report["points"] = len(used)
     residuals = dict(fit.residuals or {})
     residuals["stage_b"] = dict((k, report[k]) for k in ("rms_mm", "max_mm", "loo_max_mm", "photos", "heights"))
+    if lean:
+        residuals["stage_b"].update(lean_mrad=aim["lean_mrad"], lean_sd_mrad=aim["lean_sd_mrad"])
     fit.residuals = residuals
     return fit, report

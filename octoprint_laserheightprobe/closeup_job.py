@@ -11,6 +11,10 @@ a disconnect or a print starting stop it like a probe job. The rules:
 - The head must be where it was sent, before and after each photo. The touchscreen moves the
   head itself if it is sent another X, Y, Z, so a moved head fails the tile.
 - Always end at the travel height, whether the job succeeded, was stopped or failed.
+- A tile may ask to be reached from above (tile["z_from_above"] = mm): the head goes that much
+  higher than the tile before it moves across, and comes down onto it. A calibration's column of
+  photos over one marker starts so, and every photo after it is a move straight down, so that no
+  two of them differ by an axis's slack.
 - Compose only once the head is up.
 - A tile may bring its own photo (tile["capture"](sleep), the fixed bed camera's overview with
   the head parked out of its view) and its own approach (tile["approach"] = (ax, ay): the bed
@@ -128,20 +132,23 @@ class CloseupJob(threading.Thread):
             ax, ay = first.get("approach", (a, a))
             self._bridge.run(["G0 X%.1f Y%.1f F%d" % (first["x"] - ax, first["y"] - ay, xyf)], 120.0)
             self._check()
-            self._bridge.run(["G0 Z%.1f F%d" % (first.get("z", low), DESCEND_FEED)], 120.0)
+            # (a first tile to be reached from above: to that much over it here, and the loop brings it down)
+            z_now = first.get("z", low) + float(first.get("z_from_above") or 0.0)
+            self._bridge.run(["G0 Z%.1f F%d" % (z_now, DESCEND_FEED)], 120.0)
             self.phase = "photos"
-            z_now = first.get("z", low)
             for n, tile in enumerate(tiles, 1):
                 self._check()
                 z = tile.get("z", low)
+                over = z + float(tile.get("z_from_above") or 0.0)
                 # a higher pose: up first, then across; a lower one: across, then down
                 # backlash: arrive from -X, -Y every time (from approach_mm away)
                 ax, ay = tile.get("approach", (a, a))
                 moves = (["G0 X%.1f Y%.1f F%d" % (tile["x"] - ax, tile["y"] - ay, TILE_FEED)] if ax > 0 or ay > 0 else [])
                 moves.append("G0 X%.1f Y%.1f F%d" % (tile["x"], tile["y"], TILE_FEED))
-                if z > z_now + 1e-6:
-                    moves.insert(0, "G0 Z%.1f F%d" % (z, zf))
-                elif z < z_now - 1e-6:
+                if over > z_now + 1e-6:
+                    moves.insert(0, "G0 Z%.1f F%d" % (over, zf))
+                    z_now = over
+                if z < z_now - 1e-6:
                     moves.append("G0 Z%.1f F%d" % (z, DESCEND_FEED))
                 lines = self._bridge.run(moves, 120.0)
                 z_now = z

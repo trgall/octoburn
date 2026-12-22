@@ -209,3 +209,52 @@ def test_with_approach_moves_low_xy_moves_still_only_go_between_tiles():
             z = words["Z"]
         if c.startswith("G0") and "X" in words and z < 200.0:
             assert (words["X"], words["Y"]) in allowed, c
+
+
+def test_a_column_of_photos_is_reached_from_above_and_then_only_comes_straight_down():
+    # two markers as the calibration plans them (closeup_plan.calib_poses with a series): each a column from the
+    # top down at one place, then a photo from the side
+    def column(x, y, first):
+        tiles = [dict(x=x, y=y, z=z) for z in (275.0, 200.0, 100.0, 50.0)]
+        tiles[0]["z_from_above"] = 2.0
+        for t in tiles[1:]:
+            t["approach"] = [0.0, 0.0]
+        tiles.append(dict(x=x + 15.0, y=y, z=50.0))
+        return [dict(t, i=first + n) for n, t in enumerate(tiles)]
+    p = dict(head_z=50.0, travel_z=200.0, tiles=column(150.0, 160.0, 0) + column(210.0, 160.0, 5))
+    rig = Rig()
+    cam = Camera(rig.machine)
+    rig.machine.z = 120.0
+    said, stored = [], []
+    job = cj.CloseupJob(rig.bridge, cam, said.append, p, lambda i, jpeg, pose: stored.append(i), lambda: None,
+                        dict(z_feed=1500, xy_feed=4000, approach_mm=2.0), retries=3, sleep=lambda s: None)
+    job.run()
+    assert said[-1]["type"] == "done" and stored == list(range(10))
+    assert [s[0] for s in cam.shots] == [(t["x"], t["y"], t["z"]) for t in p["tiles"]]
+    # how each photo was reached: the last move of each axis before it
+    x = y = z = None
+    last, reached, shot = {}, [], 0
+    moves = [c for c in rig.machine.sent if c.startswith("G0")]
+    plan_at = [(t["x"], t["y"], t["z"]) for t in p["tiles"]]
+    for c in moves:
+        words = dict((w[0], float(w[1:])) for w in c.split()[1:] if w[0] in "XYZ")
+        for axis, now in (("X", x), ("Y", y), ("Z", z)):
+            if axis in words and now is not None and abs(words[axis] - now) > 1e-9:
+                last[axis] = "+" if words[axis] > now else "-"
+        x, y, z = words.get("X", x), words.get("Y", y), words.get("Z", z)
+        if shot < len(plan_at) and (x, y, z) == plan_at[shot]:
+            nxt = moves[moves.index(c) + 1:]
+            if not nxt or shot + 1 == len(plan_at) or plan_at[shot] != plan_at[shot + 1]:
+                reached.append((shot, last.get("X"), last.get("Y"), last.get("Z")))
+                shot += 1
+    assert [r[0] for r in reached] == list(range(10))
+    # every photo was reached moving +X and +Y (from -X, -Y) and coming down: the first of a column too,
+    # although the head came up to it from Z120 (and from Z50 for the second column)
+    assert all(r[1:] == ("+", "+", "-") for r in reached), reached
+    # the top photo: 2 mm over it first, across, then down onto it; in a column no sideways move at all
+    assert moves[:4] == ["G0 Z200.0 F1500", "G0 X148.0 Y158.0 F4000", "G0 Z277.0 F600", "G0 X148.0 Y158.0 F3000"]
+    assert moves[4:6] == ["G0 X150.0 Y160.0 F3000", "G0 Z275.0 F600"]
+    assert moves[6:8] == ["G0 X150.0 Y160.0 F3000", "G0 Z200.0 F600"]
+    second = moves.index("G0 Z277.0 F1500")                   # up from Z50 before crossing to the next marker
+    assert moves[second + 1:second + 4] == ["G0 X208.0 Y158.0 F3000", "G0 X210.0 Y160.0 F3000", "G0 Z275.0 F600"]
+    assert rig.machine.z == 200.0

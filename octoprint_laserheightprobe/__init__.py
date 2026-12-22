@@ -111,6 +111,7 @@ AIR_STATS_FILE = "purifier_stats.json"   # the purifier fan's running time, kept
 AIR_FILTER_EVERY_S = 600.0              # how often the filter's life is read (only while idle)
 CALIB_PAPER_H = 0.1          # mm: a calibration board printed on paper
 CALIB_PAPER_MAX = 10.0       # card or foam board; nothing thicker lies flat enough
+MARKS_BY = "marks_by.json"   # beside a cross session's marks.json: the build and detector that made the marks
 CALIB_BED_STEP = 1.0         # mm between the bed surface under a board and under its crosses: more is another setup
 # The camera calibrations that were in use before, kept beside the one in use under the time each
 # was replaced (camera_model.replaced-20261207-153012.json), the newest few.
@@ -6045,7 +6046,8 @@ class LaserHeightProbePlugin(
             keep["warnings"] = report.get("warnings")
         if report.get("markers"):
             keep["markers"] = report["markers"]              # each burned marker's size, burned and as the camera reads it
-        for part in ("t", "t_sd", "moved", "lifts", "notes"):   # the tie: where the camera is, each target's height
+        # the tie: where the camera is, each target's height, which way the camera looks
+        for part in ("t", "t_sd", "moved", "lifts", "notes", "direction"):
             if stage == "cross" and report.get(part) is not None:
                 keep[part] = report[part]
         if report.get("flatness"):
@@ -6069,7 +6071,10 @@ class LaserHeightProbePlugin(
         by side, 13 x 10 and 13 x 6 squares of 20 mm, laid by hand: target is the middle of the
         pair) is photographed the same way. paper_h: the board's thickness (0.1,
         paper), kept for the solve. stage "cross": the burned alignment marks, four photos of
-        each at Z50/60 (higher when the candidate camera was fitted from higher up). What and
+        each at Z50/60 (higher when the candidate camera was fitted from higher up); burned
+        markers are also photographed centred from Z100, Z150, Z200 and the top of the heights
+        the calibration covers (closeup_plan.marker_heights: four more photos of each, about
+        a minute a marker: 225 mm down at 600 mm/min, back up, and the photos), so that the tie can tell which way the camera looks. What and
         where they are: crosses ([[x, y], ...], LightBurn mm) when given; else positions
         "markers" (the ArUco markers found in the last burn sent from LightBurn, refused when it
         had no usable set), "burn" (the crosses found in the last burn, refused likewise),
@@ -6154,9 +6159,21 @@ class LaserHeightProbePlugin(
                 over = self._d_bed(bed, platform, tied)
             lift = max(0.0, math.ceil(tied.z_range[0] + over - platform - 1e-6) - closeup_plan.CROSS_Z0) if (
                 tied is not None and tied.z_range) else 0.0
-            poses = raised(closeup_plan.calib_poses("cross", [(x + o[0], y + o[1]) for x, y in crosses], guess, lift=lift))
+            # burned markers: more centred photos of each, up to the top of what the calibration covers and
+            # no higher than the machine reaches with the step down onto the first of them
+            series = ()
+            if burned and tied is not None and tied.z_range:
+                # (a Z limit that cannot be read: no higher than the travel height, which every routine goes to)
+                ceiling = (ctx["z_max"] if ctx["z_max"] is not None else closeup_plan.TRAVEL_FLOOR) - closeup_plan.Z_FROM_ABOVE
+                series = closeup_plan.marker_heights(max(z for z, _, _ in closeup_plan.CROSS_POSES) + lift,
+                                                     min(tied.z_range[1] + over, ceiling) - platform)
+            poses = raised(closeup_plan.calib_poses("cross", [(x + o[0], y + o[1]) for x, y in crosses], guess, lift=lift,
+                                                    series=series))
             for p in poses:
                 p["lb"] = list(crosses[p["cross"]])
+            if series:
+                note = "%s Each marker is also photographed from %s, to tell which way the camera looks." % (
+                    note, ", ".join("Z%g" % (z + platform) for z in series))
         else:
             raise ValueError("stage must be board or cross")
         mark = "marker" if stage == "cross" and positions == "markers" else "cross"
@@ -6166,7 +6183,8 @@ class LaserHeightProbePlugin(
             # edge may be out of its reach: tie with the ones it can photograph (two or more)
             reach = [p for p in poses if minx <= p["x"] <= maxx and miny <= p["y"] <= maxy]
             whole = set(p["cross"] for p in reach
-                        if sum(1 for q in reach if q["cross"] == p["cross"]) == len(closeup_plan.CROSS_POSES))
+                        if sum(1 for q in reach if q["cross"] == p["cross"])
+                        == sum(1 for q in poses if q["cross"] == p["cross"]))
             poses = [p for p in reach if p["cross"] in whole]
             if len(whole) < 2:
                 raise ValueError("the camera can reach only %d of the burned %s: need 2"
@@ -6363,6 +6381,7 @@ class LaserHeightProbePlugin(
                                   lb=list(marker["corners"][k]), key=list(lb), marker=marker["id"], corner=k,
                                   side=marker["side"], auto=True))
         self._save_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json"), marks)
+        self._save_json(os.path.join(CLOSEUP_DIR, "calib", session, MARKS_BY), self._calib_marks_by())
         out = dict(photos=len(info["poses"]), marked=len(marks))
         if burned is not None:
             self._save_json(os.path.join(CLOSEUP_DIR, "calib", session, "missed.json"), missed)
@@ -6370,6 +6389,28 @@ class LaserHeightProbePlugin(
             for miss in missed[:4]:
                 self._log_line("Calibration photo %d: marker %d was not read (%s)." % (miss["photo"], miss["id"], miss["why"]))
         return out
+
+    @staticmethod
+    def _calib_marks_by():
+        """What makes a cross session's marks now: this build and its detector (MARKS_BY)."""
+        from . import cvio
+        return dict(build=BUILD, detector=cvio.DETECTOR)
+
+    def _calib_marks(self, session, again=False):
+        """A cross session's marks (marks.json), read from its photos again first when asked
+        to, and when they were made by another build or another detector than this one (or do
+        not say what made them): on 2026-12-22 a tie used the marks of the build before, 12 of
+        16 photos, after the detector had been mended to read all 16. Marks whose photos are
+        gone are kept as they are."""
+        folder = os.path.join(CLOSEUP_DIR, "calib", session)
+        stale = self._read_json(os.path.join(folder, MARKS_BY)) != self._calib_marks_by()
+        info = self._read_json(os.path.join(folder, "poses.json")) or {}
+        there = any(os.path.exists(self._calib_path(session, "%03d.jpg" % p["i"])) for p in info.get("poses") or [])
+        if again or (stale and there):
+            if stale and not again:
+                self._log_line("Calibration photos of %s: read again (their marks were made by another build)." % session)
+            self._calib_mark_all(session)
+        return self._read_json(os.path.join(folder, "marks.json"))
 
     def _calib_marker_seen(self, img, marker, guess, px_mm):
         """The burned marker's four corners in a photo taken over it, in the marker's own order
@@ -6667,7 +6708,10 @@ class LaserHeightProbePlugin(
         new attempt when there is one, else the calibration in use (_calib_tie_model); either
         way the result is the new attempt, in use only once accepted. heights: "free" (the
         default: each marker or cross at its own fitted height above the bed), "centred" or
-        "bed" (calib_solve.solve_tie)."""
+        "bed" (calib_solve.solve_tie). direction: "auto" (the default: which way the camera
+        looks is fitted too when the centred photos span enough height, as the markers' do) or
+        "keep". remark: true reads the photos again first; that is also done without asking
+        when the marks were made by another build or detector (_calib_marks)."""
         from . import calib_solve
         session = self._calib_session(data, "cross")
         heights = str((data or {}).get("heights") or "free").strip().lower()
@@ -6678,9 +6722,12 @@ class LaserHeightProbePlugin(
         if not info:
             raise ValueError("no cross marks in session %r" % session)
         model, which, d_bed = self._calib_tie_model(info)
-        if (data or {}).get("remark"):
-            self._calib_mark_all(session)                    # the automatic marks again
-        marks = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "marks.json"))
+        direction = str((data or {}).get("direction") or "auto").strip().lower()
+        if direction not in calib_solve.TIE_DIRECTIONS:
+            raise ValueError("direction must be auto (which way the camera looks is fitted when the photos span enough "
+                             "height) or keep (never)")
+        # the automatic marks again when asked (remark), and when another build or detector made them
+        marks = self._calib_marks(session, again=bool((data or {}).get("remark")))
         by_marker = info.get("positions") == "markers"
         if by_marker:
             missed = self._read_json(os.path.join(CLOSEUP_DIR, "calib", session, "missed.json")) or []
@@ -6706,7 +6753,7 @@ class LaserHeightProbePlugin(
                 model, [dict(head=(m["head"][0], m["head"][1], m["head"][2] + lift(m["head"][0], m["head"][1]) - d_bed),
                              px=m["px"], lb=tuple(m["lb"]),
                              **dict((k, m[k]) for k in ("key", "marker", "corner", "side", "photo") if k in m))
-                        for m in marks], tuple(info["o"]), surface=surface, heights=heights)
+                        for m in marks], tuple(info["o"]), surface=surface, heights=heights, direction=direction)
         except CloseupError as exception:
             raise ValueError(str(exception))
         if which == "in_use":
@@ -6725,6 +6772,16 @@ class LaserHeightProbePlugin(
                           fit.t[0], fit.t[1],
                           "" if moved is None else " (%+.2f, %+.2f mm from the calibration in use)" % tuple(moved),
                           "marker corners" if by_marker else "crosses", report["rms_mm"], report["loo_max_mm"] or -1))
+        aim = report["direction"]
+        if aim["fitted"]:
+            self._log_line("Camera's direction: changed by %+.1f mrad along X and %+.1f along Y (give or take %.1f); "
+                           "before, a marker straight under the camera read up to %.2f mm out (from Z%.0f), by %+.2f and "
+                           "%+.2f mm more for each 100 mm of height; now by %+.2f and %+.2f."
+                           % (aim["lean_mrad"][0], aim["lean_mrad"][1], max(aim["lean_sd_mrad"]), aim["off_before_mm"],
+                              aim["off_before_z"], aim["drift_before"][0], aim["drift_before"][1],
+                              aim["drift_after"][0], aim["drift_after"][1]))
+        else:
+            self._log_line("Camera's direction: kept as it was (%s)." % aim["why"])
         for row in report.get("markers") or []:
             self._log_line("Marker %d: %s; burned %.2f mm across, the camera reads %.2f mm (%+.1f %%)."
                            % (row["id"], self._calib_lift_text(row), row["side_burned"], row["side_seen"],

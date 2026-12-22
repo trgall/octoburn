@@ -1305,7 +1305,11 @@ says what to set. The same steps are API commands:
 was a set of crosses), `closeup_calib_paper` (with `photo: true` to take a fresh overview when
 the last is older than 15 min), `closeup_calib_solve`, `closeup_calib_tie` (with no new calibration waiting it fits the one in use;
 `heights`: `"free"`, the default, gives each marker or cross its own height above the bed,
-`"centred"` uses centred photos only, `"bed"` takes everything as lying on the bed),
+`"centred"` uses centred photos only, `"bed"` takes everything as lying on the bed; `direction`: `"auto"`, the
+default, also fits which way the camera looks when the centred photos span 100 mm of height, as the burned
+markers' do, and the report's `direction` has the change in mrad and the centred misses by height before and
+after; `"keep"` never does; `remark: true` reads the photos again, which also happens by itself when the marks
+were made by another build),
 `closeup_calib_accept`, `closeup_calib_discard`, `closeup_calib_restore`, and `closeup_standoff`
 with `value` for the Stand-off button.
 The photos keep which board they are of and the thickness you gave for it: **Solve the lens**

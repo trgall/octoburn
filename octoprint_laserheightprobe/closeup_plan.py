@@ -30,6 +30,18 @@ LARGE_MIN_LEVELS = 5
 CROSS_Z0 = 50.0                        # the lowest cross photo
 # Stage B (burned crosses): each cross centred, then moved across the photo, and one higher.
 CROSS_POSES = ((50.0, 0.0, 0.0), (50.0, 15.0, 0.0), (50.0, 0.0, 15.0), (60.0, 0.0, 0.0))
+# Burned markers are also photographed, centred, from a series of heights up to the top of what
+# the camera's calibration covers: which way the camera looks shows only as a miss that grows
+# with height (calib_solve.solve_tie). A 16 mm marker was read in every photo from Z275
+# (2026-12-22: 47 px across); a cross's 0.2 mm line is under a pixel wide there, so crosses keep
+# the four photos above. Heights are the head's, over the bare platform, like CROSS_POSES'.
+MARKER_HEIGHTS = (100.0, 150.0, 200.0)
+MARKER_MIN_GAP = 20.0                  # mm between two heights of the series, and above the highest close photo
+# Each marker's centred photos are one column: the head arrives over the marker once (from -X, -Y,
+# like every photo) and from Z_FROM_ABOVE higher, then only comes down, without moving sideways,
+# from the top of the series to the lowest photo. So within a marker no photo differs from another
+# by the slack of an axis taken up the other way, which would look like the camera leaning.
+Z_FROM_ABOVE = 2.0
 
 
 def _r(value):
@@ -300,7 +312,22 @@ def large_levels(top=None):
     return tuple(levels)
 
 
-def calib_poses(stage, target, model, board="a4", lift=0.0, floor=None, top=None):
+def marker_heights(low, top):
+    """The head heights of the markers' series above their close photos, from the top down:
+    MARKER_HEIGHTS and `top` (the highest the calibration covers and the machine reaches; None:
+    no series), none above `top`, none within MARKER_MIN_GAP of `low` (the highest close photo)
+    or of the one below it."""
+    if top is None:
+        return ()
+    out = []
+    for z in MARKER_HEIGHTS + (float(top),):
+        z = min(z, float(top))
+        if z - (out[-1] if out else low) >= MARKER_MIN_GAP - 1e-9:
+            out.append(z)
+    return tuple(reversed(out))
+
+
+def calib_poses(stage, target, model, board="a4", lift=0.0, floor=None, top=None, series=None):
     """Head positions for calibration photos. stage "board": target is the board's middle in the
     B frame; board "a4" picks the plan, or "large" or "split" (two sheets about as big together:
     the same plan, target the middle of the pair). stage "cross": target is the list of burned
@@ -308,7 +335,11 @@ def calib_poses(stage, target, model, board="a4", lift=0.0, floor=None, top=None
     is tied from Z80 up, not from below what it was fitted at). floor (A4 board): the lowest head
     Z the module may come down to over the board; a level below it is taken from the floor
     instead (rounded up to a whole mm), and levels that then meet are taken once. top (large
-    board and the two sheets): the highest head Z a photo may be taken from (large_levels)."""
+    board and the two sheets): the highest head Z a photo may be taken from (large_levels).
+    series (stage "cross", burned markers): the head heights of more centred photos of each one,
+    from the top down (marker_heights); each marker's centred photos are then one column taken
+    from the top down at one place (a pose's z_from_above and approach say how the job reaches
+    it), and its two off-centre photos follow."""
     if stage == "board" and board in ("large", "split"):
         poses = []
         for z, d in large_levels(top):
@@ -342,6 +373,19 @@ def calib_poses(stage, target, model, board="a4", lift=0.0, floor=None, top=None
     if stage == "cross":
         if lift < 0:
             raise ValueError("cross photos are never taken lower than Z%.0f" % CROSS_Z0)
-        return [_pose(cross, dx, dy, z + lift, model, cross=n, holdout=False)
-                for n, cross in enumerate(target) for z, dx, dy in CROSS_POSES]
+        if not series:
+            return [_pose(cross, dx, dy, z + lift, model, cross=n, holdout=False)
+                    for n, cross in enumerate(target) for z, dx, dy in CROSS_POSES]
+        poses = []
+        for n, cross in enumerate(target):
+            close = [_pose(cross, dx, dy, z + lift, model, cross=n, holdout=False) for z, dx, dy in CROSS_POSES]
+            centred = sorted((p for p in close if not p["dx"] and not p["dy"]), key=lambda p: p["z"])
+            column = [dict(centred[0], z=_r(z)) for z in series] + centred[::-1]
+            for k, p in enumerate(column):
+                # one place over the marker for the whole column (the lowest centred photo's), reached
+                # once and from above; every photo after it is a move straight down
+                p.update(x=centred[0]["x"], y=centred[0]["y"])
+                p.update(dict(z_from_above=Z_FROM_ABOVE) if k == 0 else dict(approach=[0.0, 0.0]))
+            poses += column + [p for p in close if p["dx"] or p["dy"]]
+        return poses
     raise ValueError("unknown calibration stage %r (board or cross)" % (stage,))
