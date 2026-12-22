@@ -131,6 +131,11 @@ def aruco_dictionary(name):
     return cv2.aruco.getPredefinedDictionary(code)
 
 
+# What reads the marks of a calibration's photos (detect_aruco and its second look, refine_cross):
+# a number to raise whenever one of them would read the same photo differently. Marks kept from
+# another number are made again from the photos (the plugin's _calib_marks). 2: a square found
+# and not read is read again from its cells (_read_square, 2026-12-22).
+DETECTOR = 2
 FAINT_MM = 0.15               # detect_aruco's second look: the photo smoothed by this many mm on the work
 
 

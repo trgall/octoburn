@@ -24,6 +24,7 @@ Measured on the A350 (2026-11-20):
 """
 from __future__ import absolute_import
 
+import copy
 import time
 
 from .closeup_libs import CloseupError, np as _np
@@ -47,6 +48,19 @@ def rodrigues(rvec):
     k = r / theta
     kx = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
     return np.eye(3) + np.sin(theta) * kx + (1 - np.cos(theta)) * kx.dot(kx)
+
+
+def rvec_of(rot):
+    """The rotation vector of a rotation matrix (rodrigues() the other way), for turns well
+    short of half a turn: this camera's is a few degrees."""
+    np = _np()
+    r = np.asarray(rot, float)
+    axis = np.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]]) / 2.0
+    s = float(np.linalg.norm(axis))
+    if s < 1e-15:
+        return (0.0, 0.0, 0.0)
+    theta = float(np.arctan2(s, (np.trace(r) - 1.0) / 2.0))
+    return tuple(float(v) for v in axis * (theta / s))
 
 
 class CameraModel(object):
@@ -117,6 +131,29 @@ class CameraModel(object):
     def rotation(self):
         np = _np()
         return rodrigues(self.rvec).dot(np.diag([1.0, -1.0, -1.0]))
+
+    def leaned(self, lean, turn=0.0):
+        """A copy looking in another direction: every ray of the camera, as it leaves the lens
+        towards the bed, turned as one body. lean = (along X, along Y), radians: the ray that
+        went straight down now meets a plane H below the camera H * lean further along +X and
+        +Y (1 mrad: 0.1 mm for each 100 mm of height). turn: radians about the vertical, the
+        view turned anticlockwise seen from above. The lens (f, aspect, cx, cy, k1, k2, skew)
+        and the camera's place (t, e) are not touched: this is the camera tilted on the head,
+        as when the head itself was tilted, not the lens moved over the sensor."""
+        np = _np()
+        m = copy.deepcopy(self)
+        # a ray's direction on the bed's axes is rotation().T . (its direction in the camera);
+        # turned by Rodrigues(a) with a = (lean_y, -lean_x, turn): a x (0, 0, -1) = (lean_x, lean_y, 0).
+        # rotation() = Rodrigues(rvec) . D, D = diag(1, -1, -1), and D . Rodrigues(a).T . D = Rodrigues(-D a)
+        m.rvec = rvec_of(rodrigues(self.rvec).dot(rodrigues(np.array([-lean[1], -lean[0], turn]))))
+        return m
+
+    def down_lean(self):
+        """(along X, along Y), radians: how far the camera's own axis (the ray through the lens
+        centre cx, cy) leans from straight down. Only differences of it mean anything: a lean
+        and a lens centre moved over the sensor look nearly alike in the photos."""
+        axis = self.rotation()[2]                  # the camera's z axis on the bed's axes: it points down
+        return float(-axis[0] / axis[2]), float(-axis[1] / axis[2])
 
     def centre(self, head, d_bed=0.0):
         np = _np()

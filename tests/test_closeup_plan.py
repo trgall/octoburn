@@ -6,7 +6,7 @@ and must find the head already there.
 """
 import pytest
 
-from lhp_pkg import closeup_plan as cp
+from lhp_pkg import camera_model as cm, closeup_plan as cp
 
 
 class Offset(object):
@@ -210,3 +210,45 @@ def test_the_time_estimate_for_many_tiles_matches_the_machine():
     c = ctx(capture_s=25.0, extra_s=25.0, margin_px=(40, 40, 40 + int(0.4 * 1024), 40), shadow=True)
     p = cp.plan((50.0, 90.0, 210.0, 260.0), 0.0, 50.0, c, cam())
     assert 280.0 <= p["seconds"] <= 370.0, (len(p["tiles"]), p["seconds"])   # 15 tiles took 314-326 s
+
+
+# -- the camera-to-laser photos of burned markers: a series of heights ---------------------------------
+
+def test_the_markers_series_of_heights_keeps_to_the_calibration_and_to_its_gaps():
+    assert cp.marker_heights(60.0, 275.0) == (275.0, 200.0, 150.0, 100.0)
+    assert cp.marker_heights(60.0, None) == ()                 # no calibration to say how high: no series
+    assert cp.marker_heights(60.0, 317.0) == (317.0, 200.0, 150.0, 100.0)
+    assert cp.marker_heights(60.0, 210.0) == (200.0, 150.0, 100.0)      # the top is within 20 mm of Z200: not twice
+    assert cp.marker_heights(60.0, 180.0) == (180.0, 150.0, 100.0)      # nothing above the top
+    assert cp.marker_heights(90.0, 275.0) == (275.0, 200.0, 150.0)      # close photos at Z80 and Z90: Z100 is too near
+    assert cp.marker_heights(60.0, 70.0) == ()                 # no room above the close photos
+
+
+def test_a_markers_photos_are_one_column_from_the_top_down_then_the_two_from_the_side():
+    model = cm.CameraModel(t=(-57.0, 6.0), e=5.0, z_range=(45.0, 275.0))
+    targets = [(113.6, 128.7), (173.6, 128.7)]
+    plain = cp.calib_poses("cross", targets, model)
+    poses = cp.calib_poses("cross", targets, model, series=cp.marker_heights(60.0, 275.0))
+    assert len(plain) == 8 and len(poses) == 16
+    assert all("z_from_above" not in p and "approach" not in p for p in plain)      # crosses: as they were
+    assert plain == cp.calib_poses("cross", targets, model, series=())
+    for n in (0, 1):
+        mine = [p for p in poses if p["cross"] == n]
+        assert poses.index(mine[0]) == 8 * n                  # one marker's photos together
+        column, side = mine[:6], mine[6:]
+        assert [p["z"] for p in column] == [275.0, 200.0, 150.0, 100.0, 60.0, 50.0]
+        # one place over the marker for the whole column: that of the lowest centred photo
+        low = [p for p in plain if p["cross"] == n][0]
+        assert all((p["x"], p["y"]) == (low["x"], low["y"]) and p["dx"] == 0.0 and p["dy"] == 0.0 for p in column)
+        # reached once, from 2 mm above (and from -X, -Y: the job's own approach), then only straight down
+        assert column[0]["z_from_above"] == cp.Z_FROM_ABOVE == 2.0 and "approach" not in column[0]
+        assert all(p["approach"] == [0.0, 0.0] and "z_from_above" not in p for p in column[1:])
+        assert [(p["z"], p["dx"], p["dy"]) for p in side] == [(50.0, 15.0, 0.0), (50.0, 0.0, 15.0)]
+        assert all("approach" not in p and "z_from_above" not in p for p in side)    # each from -X, -Y, as ever
+        # every photo is of the marker: it is in the photo with room to spare, from every height
+        for p in mine:
+            u, v = model.project((p["x"], p["y"], p["z"]), [[targets[n][0], targets[n][1], 0.0]])[0]
+            assert 200 < u < model.width - 200 and 200 < v < model.height - 200
+    # a calibration fitted from Z80 up: the close photos at Z80 and Z90, the series above them
+    high = cp.calib_poses("cross", targets[:1], model, lift=30.0, series=cp.marker_heights(90.0, 275.0))
+    assert [p["z"] for p in high] == [275.0, 200.0, 150.0, 90.0, 80.0, 80.0, 80.0]

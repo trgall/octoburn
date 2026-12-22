@@ -2062,6 +2062,16 @@ $(function () {
                         r.lift_mm.toFixed(1) + " mm (give or take " + (r.lift_sd_mm || 0).toFixed(1) + ")" :
                         r.lift_from === "centred" ? "taken as on the bed, centred photos only" : "taken as on the bed");
                 }).join("; ") + ". ";
+            if (c.cross && c.cross.direction && c.cross.direction.fitted) {
+                var aim = c.cross.direction, sign = function (v, n) { return (v < 0 ? "" : "+") + v.toFixed(n); };
+                t += "Camera's direction: " + sign(aim.lean_mrad[0], 2) + " / " + sign(aim.lean_mrad[1], 2) + " mrad along X / Y (give or take " +
+                    Math.max(aim.lean_sd_mrad[0], aim.lean_sd_mrad[1]).toFixed(2) + "). Straight under the camera, before and now: " +
+                    aim.by_height.map(function (r) {
+                        return "Z" + r.z.toFixed(0) + ": " + sign(r.before[0], 2) + ", " + sign(r.before[1], 2) + " and " +
+                            sign(r.after[0], 2) + ", " + sign(r.after[1], 2) + " mm";
+                    }).join("; ") + ". ";
+            } else if (c.cross && c.cross.direction)
+                t += "Camera's direction: kept as it was (" + c.cross.direction.why + "). ";
             if (c.cross && c.cross.tied_to === "in_use")
                 t += "This is the calibration in use with the camera's place fitted again" + (c.cross.moved ?
                     " (" + c.cross.moved.map(function (v) { return (v < 0 ? "" : "+") + v.toFixed(2); }).join(", ") +

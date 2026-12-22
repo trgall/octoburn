@@ -171,7 +171,10 @@ def test_the_photos_go_to_the_markers_before_the_crosses_and_the_fixed_places_la
     p, rig_, screen = burn_markers(module, tmp_path, extra=crosses_too)
     stub_photos(p, module, monkeypatch)
     out = p._api_closeup_calib_capture(dict(stage="cross", clear=True))
-    assert out["positions"] == "markers" and out["markers"] == [240, 241, 242, 243] and out["photos"] == 16
+    # four photos of each at Z50 and Z60, and four more from straight above, up to the top of the calibration's heights
+    assert out["positions"] == "markers" and out["markers"] == [240, 241, 242, 243] and out["photos"] == 32
+    assert out["lowest_z"] == 50.0 and out["highest_z"] == true_model().z_range[1]
+    assert "Each marker is also photographed from Z%g, Z200, Z150, Z100" % true_model().z_range[1] in out["note"]
     assert [c == pytest.approx(want, abs=0.1) for c, want in zip(out["crosses"], [(68.0, 108.0), (68.0, 178.0), (138.0, 108.0), (138.0, 178.0)])] == [True] * 4
     assert "Photographing the 4 markers found in the last burn (ids 240, 241, 242 and 243)" in out["note"]
     info = poses_of(tmp_path, out["session"])
@@ -276,20 +279,27 @@ def test_burned_markers_photographed_through_the_plugin_tie_the_camera_to_the_be
     raster, rgeom = scene(lines, material, burn)
     p._headcam_get = SceneScreen(rig.machine, truth, raster, rgeom).get
     out = p._api_closeup_calib_capture(dict(stage="cross", clear=True))
-    assert out["positions"] == "markers" and out["photos"] == 16
+    assert out["positions"] == "markers" and out["photos"] == 32
     wait(p, 300)
     assert p._last_error is None, p._last_error
     tied = p._api_closeup_calib_tie({})
     report = tied["report"]
     assert tied["model"]["t"] == pytest.approx(list(truth.t), abs=0.05)
-    assert report["targets"] == "markers" and report["photos"] == 16 and report["points"] == 64
+    assert report["targets"] == "markers" and report["photos"] == 32 and report["points"] == 128
+    # the photos from Z100 up to the top were read too, and say the camera looks the way its lens fit has it
+    aim = report["direction"]
+    assert aim["fitted"] and len(aim["by_height"]) == 6 and max(abs(v) for v in aim["lean_mrad"]) < 0.3
+    assert max(aim["lean_sd_mrad"]) < 0.5
     assert report["rms_mm"] <= 0.2 and report["loo_max_mm"] <= 0.3
     assert [m["id"] for m in report["markers"]] == [240, 241, 242, 243]
     for m in report["markers"]:                               # a beam's width wider than the strokes, no more
-        assert 0.0 <= m["side_seen"] - m["side_burned"] <= 0.25 and m["photos"] == 4
+        assert 0.0 <= m["side_seen"] - m["side_burned"] <= 0.25 and m["photos"] == 8
     shown = p._status()["closeup"]["calib"]["candidate"]
     assert shown["cross"]["targets"] == "markers" and len(shown["cross"]["markers"]) == 4
     assert any(row["label"] == "Marker size" and row["tone"] == "good" for row in shown["summary"]["rows"])
+    assert any(row["label"] == "Camera's direction" and row["tone"] == "good" and "changed by" in row["value"]
+               for row in shown["summary"]["rows"])
+    assert shown["cross"]["direction"]["fitted"] and any("Camera's direction: changed by" in line for line in p._log)
     assert any("Marker 240: 0." in line and "the bed (give or take 0." in line and "; burned 1" in line for line in p._log)
     assert report["tied_to"] == "candidate" and all(abs(row["lift_mm"]) < 0.3 for row in shown["cross"]["lifts"])
     p._api_closeup_calib_accept({})
@@ -307,7 +317,7 @@ def test_a_photo_that_shows_another_marker_than_the_burn_has_there_is_left_out(m
     p._api_closeup_calib_capture(dict(stage="cross", clear=True))
     wait(p, 300)
     assert p._last_error is None, p._last_error
-    with pytest.raises(ValueError, match="read in the photos of only 0 of the 4 markers.*shows marker 244 there, not the 240"):
+    with pytest.raises(ValueError, match="read in the photos of only 0 of the 4 markers.*shows markers? 244.* there, not the 240"):
         p._api_closeup_calib_tie({})
     assert any("marker 240 was not read" in line for line in p._log)
 
@@ -344,8 +354,10 @@ def test_with_no_new_lens_the_markers_line_the_calibration_in_use_up_again(modul
     assert report["moved"] == pytest.approx([-0.4, 0.3], abs=0.05)
     # the lens is the one in use, to the last digit; only the camera's place and the tie's record are new
     used = p._closeup_model().to_dict()
-    for name in ("f", "aspect", "cx", "cy", "k1", "k2", "rvec", "e", "bed_ref", "z_range", "skew"):
+    for name in ("f", "aspect", "cx", "cy", "k1", "k2", "e", "bed_ref", "z_range", "skew"):
         assert tied["model"][name] == used[name], name
+    # ... and which way the camera looks, fitted from the markers' photos up to the top: it had not changed
+    assert tied["model"]["rvec"] == pytest.approx(used["rvec"], abs=3e-4) and report["direction"]["fitted"]
     assert tied["model"]["created"] > used["created"] and tied["model"]["residuals"]["tied_again"]["session"] == session
     assert p._closeup_model().t == pytest.approx(was)         # nothing in use has changed
     shown = p._status()["closeup"]["calib"]["candidate"]
@@ -356,7 +368,7 @@ def test_with_no_new_lens_the_markers_line_the_calibration_in_use_up_again(modul
     assert any("stage B (the calibration in use, lined up again)" in line for line in p._log)
     # tied a second time, it is the calibration in use that is tied afresh, not the first result
     again = p._api_closeup_calib_tie(dict(heights="centred"))["report"]
-    assert again["tied_to"] == "in_use" and again["heights"] == "centred" and again["photos"] == 8
+    assert again["tied_to"] == "in_use" and again["heights"] == "centred" and again["photos"] == 24
     assert again["moved"] == pytest.approx([-0.4, 0.3], abs=0.05)
     with pytest.raises(ValueError, match="heights must be free"):
         p._api_closeup_calib_tie(dict(heights="guess"))
@@ -422,3 +434,75 @@ def test_the_bed_set_a_little_differently_since_the_calibration_is_allowed_for(m
     for a, b in zip(flat["lifts"], moved["lifts"]):
         assert b["lift_mm"] - a["lift_mm"] == pytest.approx(-0.5, abs=0.02)
     assert moved["t"] == pytest.approx(flat["t"], abs=0.01)
+
+
+# -- which way the camera looks, and marks from another build -----------------------------------------
+
+def test_a_camera_tilted_since_its_calibration_is_lined_up_with_its_direction(module, tmp_path):
+    p, rig, screen = ready(module, tmp_path)
+    lean = (-0.003, 0.002)                                     # the head was tilted: 0.84 and 0.56 mm from the top
+    truth = true_model().leaned(lean)
+    was = (truth.t[0] - 0.16, truth.t[1] + 0.1)               # ... and lined up at Z50 since, which hid it there
+    session = markers_session(p, rig, truth, was)
+    info = poses_of(tmp_path, session)
+    # each marker: one column from the top down at one place, reached from above; then the two off-centre photos
+    first = [q for q in info["poses"] if q["cross"] == info["poses"][0]["cross"]]
+    assert [q["z"] for q in first] == [true_model().z_range[1], 200.0, 150.0, 100.0, 60.0, 50.0, 50.0, 50.0]
+    assert len(set((q["x"], q["y"]) for q in first[:6])) == 1
+    assert first[0]["z_from_above"] == 2.0 and all(q["approach"] == [0.0, 0.0] for q in first[1:6])
+    tied = p._api_closeup_calib_tie({})
+    aim = tied["report"]["direction"]
+    assert aim["fitted"] and aim["lean_mrad"] == pytest.approx([-3.0, 2.0], abs=0.3)
+    assert aim["off_before_mm"] > 0.6 and max(max(map(abs, r["after"])) for r in aim["by_height"]) < 0.08
+    fit = module.camera_model.CameraModel.from_dict(tied["model"])
+    assert np.subtract(fit.down_lean(), true_model().down_lean()) == pytest.approx(lean, abs=3e-4)
+    assert fit.t == pytest.approx(truth.t, abs=0.05)
+    rows = dict((row["label"], row) for row in p._status()["closeup"]["calib"]["candidate"]["summary"]["rows"])
+    assert rows["Camera's direction"]["tone"] == "good"
+    assert rows["Camera's direction"]["value"].startswith("changed by -3.") and "what is straight under it from Z50 reads" in rows["Camera's place"]["value"]
+    assert any("Camera's direction: changed by -3." in line and "before, a marker straight under the camera read up to 0."
+               in line for line in p._log)
+    # asked to keep it: only the camera's place, as before, and the row says it was not checked
+    kept = p._api_closeup_calib_tie(dict(direction="keep"))
+    assert kept["model"]["rvec"] == p._closeup_model().to_dict()["rvec"] and not kept["report"]["direction"]["fitted"]
+    rows = dict((row["label"], row) for row in kept["summary"]["rows"])
+    assert rows["Camera's direction"]["tone"] == "check" and "it was asked to be kept" in rows["Camera's direction"]["value"]
+    assert any("Camera's direction: kept as it was (it was asked to be kept)." in line for line in p._log)
+    with pytest.raises(ValueError, match="direction must be auto"):
+        p._api_closeup_calib_tie(dict(direction="guess"))
+
+
+def test_marks_made_by_another_build_or_detector_are_made_again_from_the_photos(module, tmp_path, monkeypatch):
+    p, rig, screen = ready(module, tmp_path)
+    truth = true_model()
+    session = markers_session(p, rig, truth, (truth.t[0] + 0.4, truth.t[1] - 0.3))
+    folder = os.path.join("closeup", "calib", session)
+    whole = p._read_json(os.path.join(folder, "marks.json"))
+    assert len(whole) == 128
+    assert p._read_json(os.path.join(folder, "marks_by.json")) == dict(build=module.BUILD, detector=cvio.DETECTOR)
+    part = [m for m in whole if m["photo"] % 4]               # as an older detector left them: 8 photos not read
+
+    def tie(by, **data):
+        p._save_json(os.path.join(folder, "marks.json"), part)
+        if by is None:
+            os.remove(os.path.join(p.get_plugin_data_folder(), folder, "marks_by.json"))
+        else:
+            p._save_json(os.path.join(folder, "marks_by.json"), by)
+        p._log.clear()
+        return p._api_closeup_calib_tie(data)["report"]["photos"]
+
+    now = dict(build=module.BUILD, detector=cvio.DETECTOR)
+    assert tie(now) == 24 and not any("read again" in line for line in p._log)        # this build's own: kept
+    assert tie(now, remark=True) == 32                                                   # ... unless asked
+    assert tie(dict(now, build="2026.12.20.1")) == 32                                    # an older build's
+    assert any("Calibration photos of %s: read again" % session in line for line in p._log)
+    assert p._read_json(os.path.join(folder, "marks_by.json")) == now
+    assert tie(None) == 32                                                               # from before this was recorded
+    assert tie(dict(now, detector=cvio.DETECTOR - 1)) == 32                       # the same build, another detector
+    monkeypatch.setattr(cvio, "DETECTOR", cvio.DETECTOR + 1)
+    assert tie(now) == 32
+    # photos that are gone cannot be read again: the marks are kept as they are
+    for name in os.listdir(os.path.join(p.get_plugin_data_folder(), folder)):
+        if name.endswith(".jpg"):
+            os.remove(os.path.join(p.get_plugin_data_folder(), folder, name))
+    assert tie(dict(build="2026.12.20.1", detector=1)) == 24
