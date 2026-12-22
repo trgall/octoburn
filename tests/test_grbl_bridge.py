@@ -140,7 +140,8 @@ def test_a_soft_reset_drops_queued_lines_without_replies():
     clock2, sender, bridge, session, written = rig(ctx)
     session.receive(b"G0 X10 A0\nG1 X20 S0 F800\n")
     session.receive(b"\x18")
-    assert not session.lines                      # dropped: no "ok" for them
+    # dropped: no "ok" for them. What waits instead is the worker's reading of the head position
+    assert [line for gen, line in session.lines] == [gb.GrblSession._REREAD]
     assert written[-1].strip() == gb.BANNER
     assert sender.urgent_lines == ["M410"] and ("M5", False) in sender.lines
 

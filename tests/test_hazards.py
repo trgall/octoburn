@@ -578,8 +578,8 @@ def session(written):
         def status_report(self):
             return "<Idle|MPos:0.000,0.000,0.000|FS:0,0>"
 
-        def jog_cancel(self):
-            pass
+        def jog_cancel(self, wait=True):
+            return False
     return gb, gb.GrblSession(Backend(), written.append)
 
 
