@@ -319,7 +319,13 @@ def summary(board, cross=None, z_range=None):
     taken from: it promises no accuracy beyond what those say."""
     board = board or {}
     rows, held = [], board.get("holdout_rms_mm")
-    if held is None:
+    again = bool(cross) and cross.get("tied_to") == "in_use"
+    if again:
+        # the calibration in use, tied to the beam again: its lens was not solved here
+        fit = "good"
+        rows.append(_row("Lens", "the calibration in use, kept as it is: only where the camera sits from the laser "
+                         "beam was fitted again", fit))
+    elif held is None:
         fit = "check"
         rows.append(_row("Camera fit", "not checked: no photo was held back to test it", fit))
     else:
@@ -369,6 +375,25 @@ def summary(board, cross=None, z_range=None):
         if cross.get("loo_max_mm") is not None:
             text += " (%.2f mm at worst with each %s left out in turn)" % (cross["loo_max_mm"], marks)
         rows.append(_row("Camera to laser", text + "; good is %.1f mm or less" % GOOD_MM, tie))
+        if cross.get("moved"):
+            rows.append(_row("Camera's place", "%+.2f mm along X, %+.2f mm along Y from where the calibration in use "
+                             "has it" % tuple(cross["moved"]), "good"))
+        lifts = cross.get("lifts") or []
+        fitted = [r for r in lifts if r.get("lift_from") == "fitted"]
+        if fitted:
+            ups = [r["lift_mm"] for r in fitted]
+            odd = min(ups) < TIE_LIFT_WARN[0] or max(ups) > TIE_LIFT_WARN[1]
+            rows.append(_row("Material height", "the %s lie %.1f to %.1f mm above the bed (each told to about %.1f mm "
+                             "from how it moves between the photos): allowed for%s" % (
+                                 "markers" if marks == "marker" else "crosses", min(ups), max(ups),
+                                 max(r.get("lift_sd_mm") or 0.0 for r in fitted),
+                                 "" if not odd else ", but that is not what flat material on the bed gives: see the notes"),
+                             "check" if odd else "good"))
+        flat = [r for r in lifts if r.get("lift_from") == "centred"]
+        if flat and cross.get("heights") != "bed":
+            rows.append(_row("Centred photos only", "%s: taken as lying on the bed, where a centred photo is not moved "
+                             "by a wrong height" % ("every %s" % marks if not fitted else "%d of the %s" % (
+                                 len(flat), "markers" if marks == "marker" else "crosses")), "good"))
         sized = [m for m in cross.get("markers") or [] if m.get("side_burned")]
         if sized:
             # the camera's scale, checked on something the laser drew: the offset does not enter it
@@ -397,10 +422,14 @@ def summary(board, cross=None, z_range=None):
     elif fit == "check":
         tone, verdict = "check", ("Lined up with the laser, but the camera fit could not be checked: photograph the "
                                   "board again for a calibration you can rely on.")
+    elif again:
+        tone, verdict = "good", ("The calibration in use, lined up with the laser again: good enough for close-ups and "
+                                 "marker photos %s. Press Use this calibration to start using it." % covers)
     else:
         tone, verdict = "good", ("Good enough for close-ups and marker photos %s. Press Use this calibration to "
                                  "start using it." % covers)
-    notes = [w[:1].upper() + w[1:] + ("" if w.endswith((".", "?")) else ".") for w in board.get("warnings") or []]
+    notes = [w[:1].upper() + w[1:] + ("" if w.endswith((".", "?")) else ".")
+             for w in list(board.get("warnings") or []) + list((cross or {}).get("notes") or [])]
     return dict(tone=tone, verdict=verdict, rows=rows, notes=notes)
 
 
@@ -1018,35 +1047,122 @@ def solve_board(obs, model0, board0=None, surface=None, t_hint=(0.0, 0.0), board
     return model, pose, report
 
 
-def _tie_fit(model, obs, o_burn, surface=None):
+TIE_HEIGHTS = ("free", "centred", "bed")
+TIE_BASELINE = 5.0            # mm the camera must have moved sideways between a target's photos for its height to be fitted
+TIE_CENTRED = 5.0             # mm: a photo taken from within this of straight above its target is "centred"
+TIE_LIFT_WARN = (-0.5, 5.0)   # a fitted height outside this, mm above the bed, is said in the report's notes
+
+
+def _tie_key(o):
+    return tuple(o.get("key") or o["lb"])
+
+
+def _tie_plan(model, obs, o_burn, heights):
+    """Which sightings a tie uses and which targets' heights it fits. Returns (obs kept, {key:
+    how}, notes): how is "fitted" (the camera moved TIE_BASELINE or more sideways between the
+    target's photos, so its height shows as parallax), "bed" (taken as lying on the bed) or
+    "centred" (taken as on the bed, from its centred photos only, where a wrong height does not
+    move it). A photo is centred when the camera was within TIE_CENTRED of straight above the
+    target's middle."""
     np = _np()
+    keys = sorted(set(_tie_key(o) for o in obs))
+    if heights == "bed":
+        return list(obs), dict((k, "bed") for k in keys), []
+    kept, how, notes = [], {}, []
+    for key in keys:
+        mine = [o for o in obs if _tie_key(o) == key]
+        cam = np.array([[o["head"][0] + model.t[0], o["head"][1] + model.t[1]] for o in mine])
+        off = np.hypot(cam[:, 0] - key[0] - o_burn[0], cam[:, 1] - key[1] - o_burn[1])
+        base = float(np.hypot(*(cam[:, None, :] - cam[None, :, :]).transpose(2, 0, 1)).max())
+        if heights == "free" and base >= TIE_BASELINE:
+            how[key] = "fitted"
+            kept += mine
+            continue
+        near = [o for o, d in zip(mine, off) if d <= TIE_CENTRED]
+        where = "at LightBurn X%g Y%g" % (key[0], key[1])
+        if heights == "free" and near:
+            notes.append("The photos of the target %s were all taken from one place, so its height above the bed "
+                         "cannot be told: it is taken as lying on the bed, from its centred photos only" % where)
+        elif heights == "free":
+            notes.append("The target %s has no centred photo left and too few photos to tell its height above "
+                         "the bed: it is left out" % where)
+        elif not near:
+            notes.append("The target %s has no centred photo: it is left out" % where)
+        if near:
+            how[key] = "centred"
+            kept += near
+    return kept, how, notes
+
+
+def _tie_world(obs, o_burn, surface, lift, scale):
+    """The B-frame points (N, 3) of the sightings: each target lifted by lift[key] above the bed
+    under it, a marker's corners spread about its middle by scale[key] = (along X, along Y)."""
+    np = _np()
+    base = np.array([[o["lb"][0] + o_burn[0], o["lb"][1] + o_burn[1]] for o in obs], float)
+    mid = np.array([[_tie_key(o)[0] + o_burn[0], _tie_key(o)[1] + o_burn[1]] for o in obs], float)
+    grow = np.array([scale.get(_tie_key(o), (1.0, 1.0)) for o in obs], float).reshape(-1, 2)
+    up = np.array([lift.get(_tie_key(o), 0.0) for o in obs], float)
+    xy = mid + grow * (base - mid)
+    return np.column_stack([xy, _heights(surface, base, (0.0, 0.0)) + up])
+
+
+def _tie_fit(model, obs, o_burn, surface=None, how=None, sized=False):
+    """t, and for each target whose how is "fitted" its height above the bed, by least squares
+    on the pixels. sized: the targets are markers (four corners a photo), and each one's width
+    and height are fitted too, so that how big a marker looks never decides how high it is taken
+    to be: that comes only from how it moves between photos taken from different places. (Width
+    and height apart: the ends of the fill's strokes and the sides of its first and last rows
+    are different edges. On 2026-12-22 markers recorded as 16.2 x 15.9 mm read square.) Returns
+    (model with t, lift {key: mm}, scale {key: (along X, along Y)}, sd dict(t=(sx, sy),
+    lift={key: mm}))."""
+    np = _np()
+    how = how or {}
     heads = np.array([o["head"] for o in obs], float)
     px = np.array([o["px"] for o in obs], float)
-    world = np.array([[o["lb"][0] + o_burn[0], o["lb"][1] + o_burn[1], 0.0] for o in obs])
-    world[:, 2] = _heights(surface, world[:, :2], (0.0, 0.0))
+    keys = sorted(set(_tie_key(o) for o in obs))
+    high = [k for k in keys if how.get(k) == "fitted"]
+    grown = [k for k in keys if sized and how.get(k, "bed") != "bed"]
 
-    def resid(t):
+    def parts(x):
+        lift = dict(zip(high, x[2:2 + len(high)]))
+        scale = dict(zip(grown, (tuple(v) for v in x[2 + len(high):].reshape(-1, 2))))
+        return lift, scale
+
+    def resid(x):
         m = copy.deepcopy(model)
-        m.t = (t[0], t[1])
-        return (m.project_many(heads, world) - px).ravel()
+        m.t = (x[0], x[1])
+        lift, scale = parts(x)
+        return (m.project_many(heads, _tie_world(obs, o_burn, surface, lift, scale)) - px).ravel()
 
-    out = lm(resid, np.array(model.t, float), np.array([1e-4, 1e-4]), huber=HUBER_PX)
+    x0 = np.concatenate([np.array(model.t, float), np.zeros(len(high)), np.ones(2 * len(grown))])
+    steps = np.concatenate([[1e-4, 1e-4], np.full(len(high), 1e-3), np.full(2 * len(grown), 1e-5)])
+    out = lm(resid, x0, steps, huber=HUBER_PX)
     m = copy.deepcopy(model)
     m.t = (float(out["x"][0]), float(out["x"][1]))
-    return m
+    lift, scale = parts(out["x"])
+    # a photo's corners share the head's place, so they are not sightings of their own: the
+    # uncertainties are those of as many sightings as there are photos
+    shots = len(set((o.get("photo", n), _tie_key(o)) for n, o in enumerate(obs)))
+    sd = np.sqrt(np.abs(np.diag(out["cov"])) * len(obs) / max(shots, 1))
+    return (m, dict((k, float(v)) for k, v in lift.items()), dict((k, (float(v[0]), float(v[1]))) for k, v in scale.items()),
+            dict(t=(float(sd[0]), float(sd[1])), lift=dict(zip(high, (float(v) for v in sd[2:2 + len(high)])))))
 
 
-def _cross_errors(model, obs, o_burn, surface=None):
+def _cross_errors(model, obs, o_burn, surface=None, lift=None, scale=None):
+    """For each sighting, the mm on the work between where the target is (lifted and sized as
+    given) and where the camera reads it from the photo."""
     np = _np()
+    if not obs:
+        return []
+    world = _tie_world(obs, o_burn, surface, lift or {}, scale or {})
     out = []
-    for o in obs:
-        b = np.array([[o["lb"][0] + o_burn[0], o["lb"][1] + o_burn[1]]])
-        seen = model.to_plane(o["head"], [o["px"]], _heights(surface, b, (0.0, 0.0)))[0]
-        out.append(float(np.hypot(seen[0] - o["lb"][0] - o_burn[0], seen[1] - o["lb"][1] - o_burn[1])))
+    for o, w in zip(obs, world):
+        seen = model.to_plane(o["head"], [o["px"]], w[2:3])[0]
+        out.append(float(np.hypot(seen[0] - w[0], seen[1] - w[1])))
     return out
 
 
-def solve_tie(model, obs, o_burn, surface=None):
+def solve_tie(model, obs, o_burn, surface=None, heights="free"):
     """Stage B. obs: [{head, px: [u, v], lb: (X, Y)}] for burned crosses at LightBurn (X, Y),
     burned with the bridge offset o_burn; head Z as the camera really was (with any height map
     lift added). surface(x, y): the bed's height at each cross. Returns (model with t and
@@ -1058,45 +1174,86 @@ def solve_tie(model, obs, o_burn, surface=None):
     "markers" and markers: for each, the side as burned and as the tied camera reads it (the
     mean over its photos' four sides), a check of the camera's scale that the offset does not
     enter. A burned edge lies about half a beam width outside the stroke's end, so the side
-    reads a little large."""
+    reads a little large.
+
+    heights: what is taken for each target's height above the bed (TIE_HEIGHTS).
+    - "free" (the default): each target has its own height, fitted with t. Paper that is not
+      flat lifts a target, and a photo taken from 15 mm to one side of a target lifted 1 mm,
+      with the camera 54 mm up, reads it 0.28 mm from where it is; the off-centre photos are all
+      taken from the same side, so that does not average out. The height shows only as the
+      target moving between photos taken from different places; a marker's size is fitted
+      apart and never decides it (the burned edge, the camera's scale and the lift all change
+      the size). A target whose photos cannot tell its height (_tie_plan) is taken as on the
+      bed, from its centred photos only, and the report's notes say so.
+    - "centred": every target taken as on the bed, from centred photos only. Straight under the
+      camera a lifted target stays where it is, so t is right whatever the lift.
+    - "bed": every target on the bed, every photo used: the tie as it was before 2026-12-22,
+      kept for comparison.
+    What is left with any of them: "straight under the camera" is where the model says it is. If
+    that is d mm out, t is out by d / (the camera's height above the target) for each mm of
+    lift: 0.02 mm per mm with d = 1 mm at Z50.
+
+    The report's crosses rows (and markers rows) have lift_mm, lift_sd_mm (None unless fitted)
+    and lift_from ("fitted", "centred" or "bed"); a markers row has side_seen read at the
+    marker's fitted height and scale, its fitted (width, height) over those burned; rms_mm, max_mm and loo_max_mm are measured against the
+    targets as fitted (lifted, and a marker at the size the photos show), over the photos used.
+    Each left out in turn: t from the other targets, the left-out one at its own fitted height."""
     np = _np()
+    if heights not in TIE_HEIGHTS:
+        raise CloseupError("heights must be one of %s" % ", ".join(TIE_HEIGHTS))
     if len(obs) < 3:
         raise CloseupError("need at least 3 cross photos to tie the camera to the beam")
-    fit = _tie_fit(model, obs, o_burn, surface)
-    fit.o_burn = tuple(float(v) for v in o_burn)
-    errs = _cross_errors(fit, obs, o_burn, surface)
-    def key_of(o):
-        return tuple(o.get("key") or o["lb"])
-    keys = sorted(set(key_of(o) for o in obs))
     by_marker = all(o.get("marker") is not None for o in obs)
+    used, how, notes = _tie_plan(model, obs, o_burn, heights)
+    if len(used) < 3:
+        raise CloseupError("too few photos are left to tie the camera to the beam: %s" % "; ".join(notes or [
+            "none of them was taken from straight above its target"]))
+    fit, lift, scale, sd = _tie_fit(model, used, o_burn, surface, how, by_marker)
+    fit.o_burn = tuple(float(v) for v in o_burn)
+    errs = _cross_errors(fit, used, o_burn, surface, lift, scale)
+
+    def shots(some):
+        return len(set(o["photo"] for o in some)) if by_marker else len(some)
+
     crosses, loo, markers = [], [], []
-    for key in keys:
-        mine = [o for o in obs if key_of(o) == key]
-        rest = [o for o in obs if key_of(o) != key]
-        own = _cross_errors(fit, mine, o_burn, surface)
-        crosses.append(dict(lb=list(key), photos=len(set(o["photo"] for o in mine)) if by_marker else len(mine),
-                            mean_mm=float(np.mean(own))))
+    for key in sorted(how):
+        mine = [o for o in used if _tie_key(o) == key]
+        rest = [o for o in used if _tie_key(o) != key]
+        own = _cross_errors(fit, mine, o_burn, surface, lift, scale)
+        up = lift.get(key, 0.0)
+        crosses.append(dict(lb=list(key), photos=shots(mine), mean_mm=float(np.mean(own)), lift_mm=float(up),
+                            lift_sd_mm=sd["lift"].get(key), lift_from=how[key]))
+        low, top = TIE_LIFT_WARN
+        if how[key] == "fitted" and not low <= up <= top:
+            notes.append("The target at LightBurn X%g Y%g reads %.1f mm %s the bed: %s" % (
+                key[0], key[1], abs(up), "above" if up > 0 else "below",
+                "is the material lying flat?" if up > 0 else "nothing lies below the bed, so the photos or the "
+                "bed's height are not what the camera's calibration expects"))
         if by_marker:
             sides = []
             for photo in sorted(set(o["photo"] for o in mine)):
                 quad = dict((o["corner"], o) for o in mine if o["photo"] == photo)
                 if len(quad) == 4:
                     b = np.array([[quad[k]["lb"][0] + o_burn[0], quad[k]["lb"][1] + o_burn[1]] for k in range(4)])
-                    seen = fit.to_plane(quad[0]["head"], [quad[k]["px"] for k in range(4)], _heights(surface, b, (0.0, 0.0)))
+                    seen = fit.to_plane(quad[0]["head"], [quad[k]["px"] for k in range(4)],
+                                        _heights(surface, b, (0.0, 0.0)) + up)
                     sides.append(float(np.linalg.norm(seen - np.roll(seen, -1, axis=0), axis=1).mean()))
             if sides:
                 markers.append(dict(id=int(mine[0]["marker"]), lb=list(key), side_burned=float(mine[0]["side"]),
-                                    side_seen=float(np.mean(sides)), photos=len(sides)))
+                                    side_seen=float(np.mean(sides)), photos=len(sides), lift_mm=float(up),
+                                    lift_sd_mm=sd["lift"].get(key), lift_from=how[key],
+                                    scale=list(scale[key]) if key in scale else None))
         if len(rest) >= 3:
-            loo += _cross_errors(_tie_fit(model, rest, o_burn, surface), mine, o_burn, surface)
-    report = dict(t=list(fit.t), rms_mm=float(np.sqrt(np.mean(np.square(errs)))), max_mm=float(max(errs)),
-                  loo_max_mm=float(max(loo)) if loo else None, crosses=crosses,
-                  photos=len(set(o["photo"] for o in obs)) if by_marker else len(obs),
+            loo += _cross_errors(_tie_fit(model, rest, o_burn, surface, how, by_marker)[0], mine, o_burn, surface,
+                                 lift, scale)
+    report = dict(t=list(fit.t), t_sd=list(sd["t"]), rms_mm=float(np.sqrt(np.mean(np.square(errs)))),
+                  max_mm=float(max(errs)), loo_max_mm=float(max(loo)) if loo else None, crosses=crosses,
+                  photos=shots(used), photos_taken=shots(obs), heights=heights, notes=notes,
                   targets="markers" if by_marker else "crosses")
     if by_marker:
         report["markers"] = sorted(markers, key=lambda m: m["id"])
-        report["points"] = len(obs)
+        report["points"] = len(used)
     residuals = dict(fit.residuals or {})
-    residuals["stage_b"] = dict((k, report[k]) for k in ("rms_mm", "max_mm", "loo_max_mm", "photos"))
+    residuals["stage_b"] = dict((k, report[k]) for k in ("rms_mm", "max_mm", "loo_max_mm", "photos", "heights"))
     fit.residuals = residuals
     return fit, report

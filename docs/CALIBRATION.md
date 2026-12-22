@@ -188,6 +188,10 @@ Each row has a name, what was found, and a word: **Good**, **Check**, **Redo** o
 | **Board flatness** | Only when corner heights were worked out. How far the corners are from flat on average, and lowest to highest | **Check** above 0.2 mm on average. It is allowed for, but tape the board again or use card |
 | **Board thickness** | Only when a calibration is already in use. How thick the board looks to the camera, going by that calibration, beside what you entered | **Check** more than 0.5 mm apart: measure again. **Redo** more than 1 mm apart: correct **Its thickness** and press **Solve the lens** again |
 | **Camera to laser** | **To do** until the markers (or crosses) are done. Then how far the burned markers' corners (or the crosses) are from where the camera expects them, and the worst case with each marker or cross left out in turn. Good is 0.3 mm or less | **Redo**: burn fresh ones and photograph them before anything moves |
+| **Lens** | Only when the calibration in use was lined up again with no new board photos: says that its lens is kept as it is | |
+| **Camera's place** | How far the camera's place from the beam moved from where the calibration in use has it, along X and Y | |
+| **Material height** | How far above the bed each marker (or cross) lies, worked out from how it moves between its photos. It is allowed for | **Check** below -0.5 mm or above 5 mm: the material is not lying on the bed, or the bed height is not what the calibration expects |
+| **Centred photos only** | A marker whose height could not be worked out (its off-centre photos were not read) was lined up from its centred photos alone | |
 | **Marker size** | Only with markers. Their side as burned, beside what the camera reads. A burned edge reads a little wide, so 0.1 to 0.2 mm more is usual | **Check** more than 0.5 mm apart: the camera's scale is in doubt. Is the material's thickness set right? |
 
 **Check** means the calibration can be used, but something about the board was unusual: look at it
@@ -319,12 +323,38 @@ sheets they are taken at Z80 and Z90. The laser stays off.
 
 In each photo the marker's number is read and must be the one the burn has at that place; a
 photo where it is not, or where no marker can be read, is left out and named in the activity
-log. A pale burn gets a second, more careful look by itself.
+log. A pale burn gets a second, more careful look by itself: a soft-edged square that OpenCV
+finds but cannot read is read again from the middles of its cells, and taken only when every
+cell matches a marker exactly.
 
-Then press **Line the camera up with the laser**. Nothing moves.
+Then press **Line the camera up with the laser**. Nothing moves. The line under the button says
+which calibration it fits: the new one from **Solve the lens** when there is one, otherwise the
+calibration in use (see [Lining up again without the board](#lining-up-again-without-the-board)).
 
 **You should see:** "Camera lined up with the laser to within ... mm on the corners of 4 burned
-markers." with the verdict, and the **Camera to laser** and **Marker size** rows filled in.
+markers." with the verdict, and the **Camera to laser**, **Material height** and **Marker size**
+rows filled in.
+
+**The material need not lie perfectly flat.** Paper that is crumpled or curled stands off the
+bed, and a marker lifted 1 mm, photographed from 15 mm to one side with the camera 54 mm up,
+reads 0.28 mm from where it is. Both off-centre photos are taken from the same side, so this does
+not average out. Each marker's (or cross's) height above the bed is therefore worked out with the
+camera's place, from how the marker moves between the centred and the off-centre photos. How big
+a marker looks is not used for its height: its width and height are fitted apart, because a
+burned edge, the camera's scale and the lift all change the size. The activity log gives each
+height and how well it is known ("Marker 243: 1.8 mm above the bed (give or take 0.2)"), measured
+on brown bag paper on 2026-12-22, where the four markers stood 0.3 to 1.8 mm off the bed and then
+all read the same size to 0.03 mm.
+
+If only a marker's centred photos were read, its height cannot be told. It is then taken as
+lying on the bed and lined up from those centred photos alone, where a wrong height hardly moves
+it, and the result says so. A marker with neither is left out.
+
+**What limits this.** A marker straight under the camera is not moved by its height, and
+"straight under the camera" is where the calibration says it is. If that is 1 mm out, each
+millimetre of lift still moves the result by 0.02 mm. The heights are good to about 0.2 mm with
+four photos of each marker. Material that stands off the bed was also burned out of focus:
+flatten it for a burn that matters.
 
 **If it differs:** see [From Line the camera up with the laser, and Use this
 calibration](#from-line-the-camera-up-with-the-laser-and-use-this-calibration). Markers more than
@@ -398,10 +428,30 @@ shows more detail.
 
 Homing does not call for it: on one machine homing repeated to 0.04 mm.
 
-If only the laser's position may have changed (you changed **X backlash** or re-seated the module),
-the board photos are still good: press **Solve the lens** to make a new attempt from them, then
-burn and photograph fresh crosses and press **Line the camera up with the laser**. This shorter
-route follows from how the card works; it has not been tried on a machine.
+### Lining up again without the board
+
+If only the laser's position against the camera may have changed (you changed **X backlash**,
+re-seated the module, or adjusted the machine's frame), the lens need not be solved again. With
+no new calibration waiting (press **Discard this attempt** if there is one), burn and
+photograph fresh markers or crosses ([steps 4](#step-4-burn-the-markers) and
+[5](#step-5-photograph-the-markers-and-line-the-camera-up-with-the-laser)) and press **Line the
+camera up with the laser**. It fits the calibration in use to the new photos: the result is a new
+calibration with the same lens and a new place for the camera, shown with how far that place
+moved, and nothing changes until you press **Use this calibration**. The calibration it replaces
+is kept, as always.
+
+This fits one thing only: where the camera sits from the beam, at the heights of the photos (Z50
+and Z60). It cannot tell whether the camera now looks in a slightly different direction, which
+shows as an error that grows with the head's height. After the module or the frame was moved,
+check a close-up from higher up before relying on it there; if it is off, calibrate with the
+board.
+
+A lens and photos from different machine coordinates are never put together. Lining up is
+refused when the photos and the calibration say the machine's travel ended at different places,
+and when the bed surface under them differs by more than 1 mm in a way that cannot be explained
+(a new calibration is always made on the surface it is lined up on; photos from before the
+travel was kept with them may be from before the quick-swap kit setting moved every height). A
+bed height changed by less since the calibration is allowed for.
 
 ## Messages, and what to do
 
@@ -457,7 +507,11 @@ box, and in the Activity log at the foot of the tab.
 | "the camera can reach only ... of the burned markers: need 2" (or "crosses") | The camera sits left of the beam and cannot get over marks far right | Burn them more than 60 mm from the work area's right edge |
 | "the burned markers were read in the photos of only ... of the ... markers, and 2 are needed: ..." | The burn is too pale for the camera, or the sheet was changed after the burn | Burn darker, or on paler material; or burn crosses |
 | "the board was photographed with the bed surface at Z... and it is at Z... now (what is on the bed was changed): ..." | **What is on the bed** changed between the board and the crosses | Put it back as it was, or photograph the board again |
-| "solve a board session first (no candidate camera model)" | No new calibration to line up | **Solve the lens** first |
+| "there is no camera calibration to line up: photograph the board and press Solve the lens first" | Neither a new calibration nor one in use | Steps 2 and 3 |
+| "the board was photographed with the bed surface at Z... and the markers with it at Z..., so the two do not belong together: ..." | The new calibration waiting is from another setup (or from before the machine's coordinates changed) | **Discard this attempt** to line up the one in use, or photograph the board again |
+| "these photos were taken with the bed surface at Z... and the calibration in use was made with it at Z..., and the photos do not say where the machine's travel ended then ..." | Old photos, perhaps from before the quick-swap kit setting was changed | Photograph the markers or crosses again |
+| "these markers or crosses were photographed when the machine's travel ended at ..., and it now ends at ..." | The photos are from other machine coordinates than the calibration in use | Photograph them again |
+| "too few photos are left to tie the camera to the beam: ..." | Too few markers were read, and their heights could not be told | Darker markers on paler material, then photograph again |
 | "no cross marks in session ..." / "need at least 3 cross photos to tie the camera to the beam" | The markers or crosses were not found | Darker ones on white paper, then photograph again |
 | "there is no new calibration to use: photograph the board and press Solve the lens first" | Nothing to accept | Steps 2 and 3 |
 | "the new calibration is not lined up with the laser yet, ...: burn the markers (or crosses), photograph them and press Line the camera up with the laser first" | The markers are not done | Steps 4 and 5 |

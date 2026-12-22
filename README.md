@@ -1303,7 +1303,9 @@ says what to set. The same steps are API commands:
 `closeup_calib_capture` with `clear: true` (for `stage: "cross"`, `positions: "burn"` or
 `"fixed"` picks the last burn's crosses or the file's places; left out, the last burn's when it
 was a set of crosses), `closeup_calib_paper` (with `photo: true` to take a fresh overview when
-the last is older than 15 min), `closeup_calib_solve`, `closeup_calib_tie`,
+the last is older than 15 min), `closeup_calib_solve`, `closeup_calib_tie` (with no new calibration waiting it fits the one in use;
+`heights`: `"free"`, the default, gives each marker or cross its own height above the bed,
+`"centred"` uses centred photos only, `"bed"` takes everything as lying on the bed),
 `closeup_calib_accept`, `closeup_calib_discard`, `closeup_calib_restore`, and `closeup_standoff`
 with `value` for the Stand-off button.
 The photos keep which board they are of and the thickness you gave for it: **Solve the lens**

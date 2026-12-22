@@ -1142,7 +1142,11 @@
           <div class="lhp-small" data-bind="text: closeupCalibBurnText, css: {muted: !(closeupCalibInfo().burn && closeupCalibInfo().burn.notes.length)}"></div>
           Then photograph them before anything moves:
           <button class="btn btn-small" data-bind="click: function () { closeupCalibCapture('cross'); }, enable: canProbe() && printerReady() && !running() && closeupCalibClear()">Photograph the markers or crosses (about 7 min)</button>
-          <button class="btn btn-small" data-bind="click: closeupCalibTie, enable: canProbe() && !running() && closeupCalibInfo().cross && closeupCalibInfo().candidate">Line the camera up with the laser</button>
+          <button class="btn btn-small" data-bind="click: closeupCalibTie, enable: canProbe() && !running() && closeupCalibInfo().cross && (closeupCalibInfo().candidate || (closeupInfo() || {}).model)">Line the camera up with the laser</button>
+          <div class="lhp-small" data-bind="text: closeupCalibTieWhat"></div>
+          <div class="lhp-small muted">The material need not lie perfectly flat: each marker's height above the bed is worked out from
+            how it moves between its photos (told to about 0.2 mm), and a marker whose height cannot be told is lined up from
+            its centred photos only.</div>
           <details class="lhp-small">
             <summary>Crosses instead of markers</summary>
             Burn three or more alignment crosses (four are better) from LightBurn, anywhere on the paper: spread them out like the

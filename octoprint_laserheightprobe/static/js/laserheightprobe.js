@@ -2056,8 +2056,28 @@ $(function () {
                 t += "Markers as burned / as the camera reads them: " + c.cross.markers.map(function (m) {
                     return m.id + ": " + m.side_burned.toFixed(2) + " / " + m.side_seen.toFixed(2) + " mm";
                 }).join("; ") + ". ";
+            if (c.cross && c.cross.lifts && c.cross.lifts.length)
+                t += "Height above the bed: " + c.cross.lifts.map(function (r) {
+                    return "X" + r.lb[0] + " Y" + r.lb[1] + ": " + (r.lift_from === "fitted" ?
+                        r.lift_mm.toFixed(1) + " mm (give or take " + (r.lift_sd_mm || 0).toFixed(1) + ")" :
+                        r.lift_from === "centred" ? "taken as on the bed, centred photos only" : "taken as on the bed");
+                }).join("; ") + ". ";
+            if (c.cross && c.cross.tied_to === "in_use")
+                t += "This is the calibration in use with the camera's place fitted again" + (c.cross.moved ?
+                    " (" + c.cross.moved.map(function (v) { return (v < 0 ? "" : "+") + v.toFixed(2); }).join(", ") +
+                    " mm in X, Y)" : "") + "; its lens is unchanged. ";
             if (c.board && c.cross) t += "Good if both are under about 0.3 mm.";
             return t;
+        });
+        // Which calibration "Line the camera up with the laser" would fit: the new attempt's lens, else the one in use.
+        self.closeupCalibTieWhat = ko.pureComputed(function () {
+            var c = self.closeupCalibInfo().candidate, m = (self.closeupInfo() || {}).model;
+            if (c && !(c.cross && c.cross.tied_to === "in_use"))
+                return "Line the camera up with the laser fits the new calibration's lens (step 2) to these photos.";
+            if (m) return "No new lens is solved, so Line the camera up with the laser fits the calibration in use to these " +
+                "photos: the board need not be photographed again. The result is a new calibration to look at; nothing " +
+                "changes until you press Use this calibration.";
+            return "Solve the lens first (step 2): there is no calibration to line up yet.";
         });
         // The form shows the newest board photos' own board and thickness, and how they are solved:
         // filled in when the page loads and again when new photos arrive, never over what the user
@@ -2130,7 +2150,8 @@ $(function () {
             self.closeupCalibMessage("Lining the camera up with the laser...");
             command("closeup_calib_tie", {}).done(function (out) {
                 var sized = out.report.markers || [];
-                self.closeupCalibMessage("Camera lined up with the laser to within " + out.report.rms_mm.toFixed(2) + " mm" +
+                self.closeupCalibMessage((out.report.tied_to === "in_use" ? "The calibration in use was lined up" : "Camera lined up") +
+                                         " with the laser to within " + out.report.rms_mm.toFixed(2) + " mm" +
                                          (sized.length ? " on the corners of " + sized.length + " burned markers" : "") + ". " +
                                          ((out.summary || {}).verdict || ""));
                 self.refresh();
