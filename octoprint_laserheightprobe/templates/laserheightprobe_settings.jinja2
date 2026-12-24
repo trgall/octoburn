@@ -248,6 +248,16 @@
   <h4>Job queue</h4>
   <p class="help-block lhp-settings-note">The Job tab burns a list of LightBurn files in order, each loaded and started in LightBurn by OctoBurn.</p>
   <div class="control-group">
+    <div class="controls">
+      <label class="checkbox">
+        <input type="checkbox" id="lhp-set-job_queue_enabled" data-bind="checked: settings.plugins.laserheightprobe.job_queue_enabled">
+        Use the job queue
+      </label>
+      <span class="help-block"><strong>The laser is armed and fired without a press for each file:</strong> after one Start on the Job tab, OctoBurn arms the laser and starts each file in LightBurn by itself, one after another. Stay with the machine while it runs.</span>
+      <span class="help-block">Off by default: the Job tab is hidden, and nothing can be loaded or started.</span>
+    </div>
+  </div>
+  <div class="control-group">
     <label class="control-label" for="lhp-set-lightburn_host">LightBurn's computer</label>
     <div class="controls">
       <input type="text" id="lhp-set-lightburn_host" class="input-xlarge" autocomplete="off" placeholder="where its connection comes from" data-bind="value: settings.plugins.laserheightprobe.lightburn_host">

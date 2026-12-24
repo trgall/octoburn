@@ -79,6 +79,7 @@ def ready(module, tmp_path, seated=True, client="192.0.2.7"):
     p._rotary = dict(rotary_result(), finished=1795975858.1)
     p._settings.values["laser_modules"] = "10W = 5.75, 0, 0"
     p._settings.values["selected_module"] = "10W"
+    p._settings.values["job_queue_enabled"] = True
     p._grbl_client = client
     if seated:
         p._printer.machine.security, p._printer.machine.roll = 0, 1
@@ -473,3 +474,15 @@ def test_the_queue_moves_nothing_with_the_door_open_not_even_a_rehearsal(module,
     p._door = (time.time(), "closed")
     p._api_job_start(dict(dry_run=False))
     assert p._queue.state == "finished"
+
+
+def test_the_job_queue_is_off_until_it_is_switched_on(module, tmp_path):
+    """The queue arms the laser and starts LightBurn by itself, so a fresh install cannot use it."""
+    p, _rig = ready(module, tmp_path)
+    p._settings.values["job_queue_enabled"] = False
+    assert p._queue_status()["enabled"] is False
+    for command, data in (("job_load", dict(plan=dict(name="x", bands=[]))), ("job_start", {}),
+                          ("job_band", dict(id="1", action="retry"))):
+        with pytest.raises(ValueError, match="switched off"):
+            getattr(p, "_api_" + command)(data)
+    assert p._api_job_clear({})["ok"]                     # clearing and looking still work

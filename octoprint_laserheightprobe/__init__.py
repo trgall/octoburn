@@ -1961,7 +1961,7 @@ class LaserHeightProbePlugin(
         while getattr(self, "_queue_watching", False):
             time.sleep(1.0)
             try:
-                if self._queue is not None and self._queue.due():
+                if self._queue is not None and self._queue_enabled() and self._queue.due():
                     self._queue_go()
             except Exception:                                # noqa: BLE001
                 self._logger.exception("job queue clock")
@@ -1984,7 +1984,18 @@ class LaserHeightProbePlugin(
         st["safe_to_open"] = (not armed) and (b is None or b.state() == "Idle") and not q.working
         st["hang"] = getattr(self, "_hang", None)
         st["lightburn"] = jobio.JobIO(self).host()
+        st["enabled"] = self._queue_enabled()
         return st
+
+    def _queue_enabled(self):
+        """The job queue arms the laser and starts LightBurn by itself, band after band: it does
+        nothing unless the owner has switched it on (job_queue_enabled, off by default)."""
+        return bool(self._settings.get_boolean(["job_queue_enabled"]))
+
+    def _queue_enabled_or_raise(self):
+        if not self._queue_enabled():
+            raise ValueError("the job queue is switched off. It arms the laser and starts each file in LightBurn "
+                             "by itself: switch it on in the settings (Job queue) if you want that")
 
     def _queue_or_raise(self):
         if self._queue is None:
@@ -1994,6 +2005,7 @@ class LaserHeightProbePlugin(
     def _api_job_load(self, data):
         """Add a plan (or plans) to the queue. plan: the plan file's contents; folder: where its
         files are on LightBurn's computer (when the plan does not say); replace: clear the queue first."""
+        self._queue_enabled_or_raise()
         q = self._queue_or_raise()
         plans = data.get("plans") or ([data["plan"]] if data.get("plan") else [])
         if not plans:
@@ -2010,6 +2022,7 @@ class LaserHeightProbePlugin(
     def _api_job_start(self, data):
         """Start or resume. hold_at: "23:00" (no band is started that would end after it; empty: run
         to the end). start_at: "06:05" (wait until then). dry_run: rehearse with the beam off."""
+        self._queue_enabled_or_raise()
         q = self._queue_or_raise()
         if self._grbl is None:
             raise ValueError("the LightBurn bridge is off: set bridge_enabled and restart OctoPrint")
@@ -2045,6 +2058,8 @@ class LaserHeightProbePlugin(
         """One band by hand: action accept (count it as done), retry (burn it again) or skip."""
         q = self._queue_or_raise()
         action = str(data.get("action") or "")
+        if action == "retry":
+            self._queue_enabled_or_raise()
         if action not in ("accept", "retry", "skip"):
             raise ValueError("action must be accept, retry or skip")
         q.set_band(str(data.get("id") or ""), action)

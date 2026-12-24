@@ -1241,6 +1241,9 @@ What the translator (`rotary_gcode.translate`) does, from real LightBurn 2.1.04 
 
 ## The job queue: a long job in bands
 
+The queue is off until **Use the job queue** is ticked in the settings (`job_queue_enabled`), because after one
+Start it arms the laser and starts each file in LightBurn by itself.
+
 A wrap round a mug is hours of burning. Cut into bands of about five minutes, one LightBurn file
 each, it can stop between bands and carry on later. The **Job** tab burns such a list by itself.
 Two mugs were done this way in November 2026 with shell scripts watching every step (236 bands,
@@ -1853,6 +1856,7 @@ since the default changed (`auto_home`), is left as it is.
 | Then cut the power after (`link_power_s`) | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |
 | Total hang: cut the power after (`link_hang_s`) | 8 s | Link guard: nothing at all from the printer for this long mid-job cuts the power. 0: off, otherwise 5 to 120. After a restart |
 | Printer power switch (`emergency_power_switch`) | empty | Link guard: a Home Assistant switch on the printer's mains, like `switch.laser_printer`. Uses the purifier's Home Assistant URL and token. Empty: no power cut |
+| Use the job queue (`job_queue_enabled`) | off | The Job tab. After one Start it arms the laser and starts each file in LightBurn by itself, so it is refused and hidden until switched on |
 | LightBurn's computer (`lightburn_host`) | empty | Where the job queue reaches LightBurn's UDP remote. Empty: where its bridge connection comes from |
 | Tell me (`job_notify_service`) | empty | A Home Assistant notify service told when the queue finishes or needs someone |
 | `mesh_guard` | hold | A print starting with the print head on a bed mesh that cannot be right: `hold` cancels it before its first move, `warn` only says so, `off` does not look. See [3D printing: the bed mesh](#3d-printing-the-bed-mesh) |

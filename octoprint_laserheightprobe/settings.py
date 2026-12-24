@@ -247,6 +247,7 @@ DEFAULTS = dict(
     # The job queue (jobrunner.py). LightBurn's remote (UDP 19840) is asked at the address its bridge
     # connection came from; lightburn_host names another one. job_notify_service: a Home Assistant
     # notify service ("notify.mobile_app_phone") told when the queue finishes or needs someone.
+    job_queue_enabled=False,    # the Job tab: OctoBurn arms the laser and starts each file in LightBurn itself
     lightburn_host="",
     job_notify_service="",
 )
@@ -361,7 +362,7 @@ INTEGERS = ("samples", "max_samples", "probe_feed", "z_feed", "xy_feed", "here_s
             "closeup_max_tiles", "closeup_jpeg_quality", "closeup_repeat_minutes")
 BOOLEANS = ("home_first", "focus_after_frame", "auto_mode", "auto_home", "auto_mode_paused", "lightburn_invert", "tap_test", "bridge_enabled", "verify_pin", "closeup_fresh_overview",
             "purifier_enabled", "purifier_enclosure_fan", "burn_closeup_after",
-            "mesh_restore_save", "block_harmful_gcode", "surface_mode_enabled", "flat_hop", "bed_plane_follow")
+            "mesh_restore_save", "block_harmful_gcode", "surface_mode_enabled", "flat_hop", "bed_plane_follow", "job_queue_enabled")
 
 def merged_gap(module_gap, map_focus_gap):
     """The one module gap that replaces the two settings that asked for the same distance: the

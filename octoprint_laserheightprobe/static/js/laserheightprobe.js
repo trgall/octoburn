@@ -2800,7 +2800,7 @@ $(function () {
             if (!self.isLaser()) return [];
             var ids = self.rotaryOn() ? ["burn", "job", "rotary", "setup", "printing"]
                                       : ["burn", "job", "camera", "surface", "probe", "setup", "printing"];
-            if (!(self.bridge() || {}).enabled) ids = ids.filter(function (id) { return id !== "job"; });
+            if (!(self.bridge() || {}).enabled || !(self.job() || {}).enabled) ids = ids.filter(function (id) { return id !== "job"; });
             if (!self.uiHasCamera()) ids = ids.filter(function (id) { return id !== "camera"; });
             // the guided setup: first while a first burn still needs a step, last after that
             if (self.guideLeft() > 0) ids.unshift("guide"); else ids.push("guide");
