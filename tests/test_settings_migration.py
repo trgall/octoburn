@@ -27,10 +27,14 @@ class StoredSettings(FakeSettings):
     def set(self, path, value):
         self.values[path[0]] = self.stored[path[0]] = value
 
+    def global_get(self, path, merged=True):                 # what the migration reads: config.yaml alone
+        return dict(self.stored) if list(path[:1]) == ["plugins"] and not merged else FakeSettings.global_get(self, path)
+
 
 def started(module, tmp_path, stored, version):
     """The plugin at its first start after an update, as OctoPrint drives it."""
     p = make_plugin(module, Rig(), tmp_path)
+    p._identifier = "laserheightprobe"
     p._settings = StoredSettings(p.get_settings_defaults(), stored)
     seen = []
     p._logger = type("Log", (), dict(warning=lambda self, text, *a: seen.append(text % a),
@@ -42,7 +46,8 @@ def started(module, tmp_path, stored, version):
 
 def test_the_settings_version_was_raised_with_the_changed_default(module):
     p = module.LaserHeightProbePlugin()
-    assert p.get_settings_version() == 3                      # 2: the backlash default; 3: one Module gap setting
+    assert p.get_settings_version() == 4                      # 2: the backlash default; 3: one Module gap setting;
+    #                                                           4: the Module gap is 10 mm at most (the merge with upstream)
     assert p.get_settings_defaults()["bridge_backlash_x"] == 0.0 and p.BACKLASH_X_BEFORE == 0.52
 
 

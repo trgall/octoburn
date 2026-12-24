@@ -1,5 +1,7 @@
 """The serial link guard, replayed against the real stalls of 2026-11-23."""
 import os
+
+import pytest
 import re
 from datetime import datetime
 
@@ -359,3 +361,340 @@ def test_the_guards_record_of_what_it_did_is_bounded():
         g.step()
         g.received("ok")
     assert 0 < len(g.events) <= linkguard.EVENTS_KEPT and g.events[-1][1] == "fake_ack"
+
+
+# -- the total hang (2026-11-25 13:20:48): no oks AND no reports ---------------------------------
+
+def hang_guard(clock, acts, running=lambda: True, hang_s=8.0):
+    return linkguard.LinkGuard(fake_ack=lambda: acts.append("fake_ack"), stop=lambda: acts.append("stop"),
+                               power_off=lambda: acts.append("power"), clock=clock, hang_s=hang_s, running=running)
+
+
+def silence(g, clock, seconds, step=0.1):
+    end = clock.t + seconds
+    while clock.t + step <= end:
+        clock.t += step
+        g.step()
+
+
+def test_real_burning_never_looks_like_a_hang():
+    # every real excerpt with the hang rule on and a job "running" throughout: the longest gap
+    # between two lines from the printer is nowhere near 8 s, and the rule never fires
+    for name in ("normal_minute.log", "m3_wait_after_travel.log", "slow_queue_not_lost.log",
+                 "slow_queue_not_lost2.log"):
+        clock, acts = Clock(), []
+        g, _ = replay(name, guard=hang_guard(clock, acts))
+        assert g.hang is None and "power" not in acts, (name, acts)
+    for name in ("stall1_glued_report.log", "stall2_band_pass.log", "stall3_after_travel.log"):
+        # a lost ok (the printer still reporting) is the other rule's business, not a hang
+        clock, acts = Clock(), []
+        g, _ = replay(name, guard=hang_guard(clock, acts), hang_s=30.0)
+        assert g.hang is None, name
+        assert acts[:1] == ["fake_ack"], (name, acts)
+
+
+def test_the_longest_silence_in_real_burning_leaves_a_wide_margin():
+    worst = 0.0
+    for name in ("normal_minute.log", "slow_queue_not_lost.log", "slow_queue_not_lost2.log"):
+        last = None
+        for raw in open(os.path.join(DATA, name), errors="replace"):
+            m = LINE.match(raw.rstrip("\n"))
+            if m and m.group(2) == "Recv":
+                t = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S,%f").timestamp()
+                if last is not None:
+                    worst = max(worst, t - last)
+                last = t
+    assert worst < 4.0, worst
+
+
+def test_a_total_hang_mid_burn_cuts_the_power_within_ten_seconds_and_keeps_the_angle():
+    # a real minute of burning, then nothing at all, as on 25 Nov
+    clock, acts = Clock(), []
+    g, _ = replay("normal_minute.log", guard=hang_guard(clock, acts))
+    clock = g.clock                                 # replay drives the guard with its own clock
+    assert acts == []
+    last_b = g.pos.get("B")
+    t0 = clock.t
+    silence(g, clock, 8.9)
+    assert acts == [], "not before hang_s and the second look"
+    silence(g, clock, 0.6)
+    assert acts == ["power", "stop"] and g.powered_off
+    assert clock.t - t0 < 10.0
+    assert g.hang["last_b"] == last_b and last_b is not None
+    assert g.hang["silent_s"] >= 8.0 and g.hang["last_line"]
+    assert g.events[-1][1] == "hang"
+    silence(g, clock, 30.0)
+    assert acts == ["power", "stop"], "once"
+
+
+def test_silence_with_no_job_running_is_not_a_hang():
+    clock, acts = Clock(), []
+    g = hang_guard(clock, acts, running=lambda: False)
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+    silence(g, clock, 120.0)
+    assert acts == [] and g.hang is None
+
+
+def test_a_job_that_starts_after_a_quiet_spell_gets_its_full_time():
+    # the printer was quiet (disconnected, say) long before the job began: the count starts with the job
+    clock, acts = Clock(), []
+    state = dict(run=False)
+    g = hang_guard(clock, acts, running=lambda: state["run"])
+    silence(g, clock, 60.0)
+    state["run"] = True
+    silence(g, clock, 7.0)
+    assert acts == []
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+    silence(g, clock, 7.0)
+    assert acts == []
+
+
+def test_a_line_before_the_second_look_cancels_it():
+    clock, acts = Clock(), []
+    g = hang_guard(clock, acts)
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+    silence(g, clock, 8.5)                          # past hang_s: first look
+    assert g.silent_since is not None and acts == []
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")      # it was only slow
+    silence(g, clock, 5.0)
+    assert acts == [] and g.hang is None
+
+
+def test_the_hang_rule_is_off_at_zero_and_without_a_power_switch_it_still_stops_the_bridge():
+    clock, acts = Clock(), []
+    g = hang_guard(clock, acts, hang_s=0.0)
+    g.received("ok")
+    silence(g, clock, 60.0)
+    assert acts == []
+    clock, acts = Clock(), []
+    g = linkguard.LinkGuard(fake_ack=lambda: None, stop=lambda: acts.append("stop"), power_off=None, clock=clock,
+                            hang_s=8.0, running=lambda: True)
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+    silence(g, clock, 12.0)
+    assert acts == ["stop"] and g.hang is not None
+
+
+def test_a_printer_that_never_reports_by_itself_is_not_taken_for_a_hung_one():
+    clock, acts = Clock(), []
+    g = hang_guard(clock, acts)
+    g.received("ok T:0.00 /0.00 B:20.00 /0.00")       # an answer to M105, not a report of its own
+    g.sent("M5")
+    silence(g, clock, 60.0)                          # one long move ahead of the M5
+    assert acts == [] and g.hang is None
+
+
+def test_a_power_cut_with_a_burn_line_waiting_keeps_the_angle_too():
+    # the common hang: a burn line is the one that waits, so the lost-ok rule acts long before hang_s
+    clock, acts = Clock(), []
+    g, _ = replay("normal_minute.log", guard=hang_guard(clock, acts))
+    clock = g.clock
+    b = g.pos["B"]
+    line = "G1 X150.000 Y100.000 Z140.000 B%.3f S255 F1000" % b
+    for _ in range(40):
+        g.sent(line)
+        g.received("ok")
+    g.sent(line)
+    silence(g, clock, 20.0)
+    assert acts == ["stop", "power"]
+    assert g.hang["last_b"] == pytest.approx(b) and g.hang["b_from"] == g.hang["b_to"]
+    assert g.hang["last_line"] == line
+    assert "send G92 B%.3f" % b in linkguard.angle_text(g.hang)
+
+
+def test_one_report_long_ago_does_not_make_silence_a_hang():
+    clock, acts = Clock(), []
+    g = hang_guard(clock, acts)
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+    for _ in range(10):
+        clock.t += 1.0
+        g.received("ok")
+    g.sent("M400")
+    silence(g, clock, 30.0)
+    assert acts == [] and g.hang is None
+
+
+def test_the_first_turn_of_a_job_is_not_given_as_certain():
+    clock, acts = Clock(), []
+    g = hang_guard(clock, acts)
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+    g.sent("G0 X10 B-20 F3000")
+    silence(g, clock, 12.0)
+    text = linkguard.angle_text(g.hang)
+    assert "on its way to B-20.000" in text and "G92 B-20" not in text
+
+
+def test_the_angle_is_a_range_when_the_rotary_was_turning():
+    clock, acts = Clock(), []
+    g = hang_guard(clock, acts)
+    g.received(" T:0.00 /0.00 B:-12.81 /0.00")
+    for b in range(0, 100, 2):
+        g.sent("G0 X10 B%d F3000" % b)
+        g.received("ok")
+    silence(g, clock, 12.0)
+    text = linkguard.angle_text(g.hang)
+    assert g.hang["last_b"] == 98.0 and g.hang["b_to"] == 98.0 and g.hang["b_from"] == 98.0 - 2 * (linkguard.PLANNER_MOVES - 1)
+    assert "somewhere between" in text and "G92 B<that angle>" in text and "G92 B98" not in text
+    assert linkguard.angle_text(dict(last_b=None)) == ""
+
+
+def test_a_lost_ok_of_an_m5_or_m400_is_faked_long_after_the_head_arrived():
+    for cmd in ("M5", "M400"):
+        clock, acts = Clock(), []
+        g = linkguard.LinkGuard(fake_ack=lambda acts=acts: acts.append("fake_ack"),
+                                stop=lambda acts=acts: acts.append("stop"), clock=clock)
+        g.pos.update(X=0.0, Y=0.0)
+        for line in ("G0 X0 Y0 F600", "G1 X100 S200 F600"):           # 10 s of motion
+            g.sent(line)
+            g.received("ok")
+        g.sent(cmd)
+        for _ in range(240):
+            clock.t += 0.1
+            g.received(" T:21.0 /0.0")
+            g.step()
+        assert acts == [], cmd                                        # 24 s: the head has 10 of them
+        for _ in range(20):
+            clock.t += 0.1
+            g.received(" T:21.0 /0.0")
+            g.step()
+        assert acts == ["fake_ack"], cmd
+
+
+def test_a_quickstop_ends_the_wait_for_motion_that_will_not_run():
+    clock, acts = Clock(), []
+    g = linkguard.LinkGuard(fake_ack=lambda: acts.append("fake_ack"), stop=lambda: acts.append("stop"), clock=clock)
+    g.sent("G0 X0 Y0 F600")
+    g.received("ok")
+    g.sent("G1 X300 S200 F600")                                       # 30 s
+    g.received("ok")
+    g.sent("M410")
+    g.received("ok")
+    g.sent("G1 X301 S200 F6000")
+    for _ in range(25):
+        clock.t += 0.1
+        g.received(" T:21.0 /0.0")
+        g.step()
+    assert acts == ["fake_ack"]
+
+
+def _guarded():
+    clock, acts = Clock(), []
+    g = linkguard.LinkGuard(fake_ack=lambda: acts.append("fake_ack"), stop=lambda: acts.append("stop"),
+                            power_off=lambda: acts.append("power"), clock=clock)
+
+    def wait(seconds, talking=True):
+        for i in range(int(round(seconds * 10))):
+            clock.t += 0.1
+            if talking and i % 20 == 19:
+                g.received(" T:21.0 /0.0")
+            g.step()
+    return g, acts, wait
+
+
+def _burn(g):
+    for line in ("G0 X0 Y0 F600", "M3 S0", "G1 X300 S200 F600"):          # 30 s
+        g.sent(line)
+        g.received("ok")
+
+
+def test_a_lost_ok_of_the_quickstop_does_not_keep_the_beam_on():
+    g, acts, wait = _guarded()
+    _burn(g)
+    g.sent("M410")
+    wait(4)
+    assert acts == ["fake_ack"]
+    g.sent("M5")                                                         # and its ok is lost as well
+    wait(4)
+    assert acts == ["fake_ack", "fake_ack"]
+
+
+def test_a_lost_ok_of_fires_m3_lets_the_release_through():
+    g, acts, wait = _guarded()
+    g.sent("M3 S10")
+    wait(14)
+    assert acts == []
+    wait(4)
+    assert acts == ["fake_ack"]
+
+
+def test_a_printer_that_dies_during_an_m5_loses_its_power_and_one_that_dies_dark_does_not():
+    g, acts, wait = _guarded()
+    _burn(g)
+    g.sent("M5")
+    wait(4)
+    wait(60, talking=False)
+    assert acts == ["stop", "power"]                                     # never "it kept talking"
+    g, acts, wait = _guarded()
+    _burn(g)
+    g.sent("M5")
+    wait(30)
+    g.received("ok")
+    g.sent("M400")
+    wait(60, talking=False)
+    assert acts == []
+
+
+def test_a_second_late_ok_waits_longer_and_never_cuts_the_power():
+    g, acts, wait = _guarded()
+    _burn(g)
+    g.sent("M400")
+    wait(110)
+    g.sent("M400")
+    wait(50)
+    assert acts == ["fake_ack"]
+    wait(20)
+    assert acts == ["fake_ack", "fake_ack"]
+
+
+def test_the_power_can_be_cut_a_second_time():
+    g, acts, wait = _guarded()
+    for _ in range(2):
+        _burn(g)
+        g.sent("G1 X301 S200 F600")
+        wait(90, talking=False)
+        g.received("ok")                                                 # switched on again by hand
+    assert acts == ["stop", "power"] * 2
+
+
+def test_a_long_travel_from_an_unknown_place_is_not_a_lost_ok():
+    g, acts, wait = _guarded()                                           # just started: no position, no feed
+    g.sent("G0 X10 Y10 Z21 F1500")
+    g.received("ok")
+    g.sent("M3 S0")
+    wait(24)
+    g.received("ok")
+    g.sent("G1 X20 S200 F1500")
+    wait(1)
+    assert acts == []
+
+
+def test_a_late_m5_does_not_use_up_the_burn_lines_one_fake():
+    g, acts, wait = _guarded()
+    _burn(g)
+    g.received("ok")
+    g.sent("M5")
+    wait(120)
+    n = len(acts)
+    assert n and set(acts) == {"fake_ack"}
+    g.sent("G1 X290 S200 F6000")
+    wait(4)
+    assert acts == ["fake_ack"] * (n + 1)                                # not a stop, nor a power cut
+
+
+def test_a_burn_line_whose_printer_spoke_once_and_died_is_a_silent_printer():
+    g, acts, wait = _guarded()
+    _burn(g)
+    g.sent("G1 X301 S200 F600")
+    wait(6)
+    wait(60, talking=False)
+    assert acts == ["stop", "power"]
+
+
+def test_many_moves_from_unknown_places_do_not_add_up():
+    g, acts, wait = _guarded()
+    for _ in range(50):
+        g.relative = True
+        g.sent("G1 Z1 F600")
+        g.relative = False
+        g.sent("G1 Z20 F600")
+        g.received("ok")
+    assert 0 < g.far_until - g.clock() <= 60.0 * linkguard.UNKNOWN_MM / 600 + 1

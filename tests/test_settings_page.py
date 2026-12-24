@@ -276,7 +276,7 @@ def test_every_setting_that_was_on_the_page_is_still_on_it_exactly_once():
     for section in sections(page()).values():
         opened, _, closed = section.partition("<details")
         for part in (opened, closed):
-            keys = re.findall(BIND, part)
+            keys = [key for key in re.findall(BIND, part) if key in order]      # (a field added since has no old place)
             assert keys == sorted(keys, key=order.index), keys
 
 

@@ -33,7 +33,7 @@ def number(value, what, lo, hi, default=REQUIRED, whole=False, unit=""):
         raise ValueError("%s is %r, which is not a number: it must be %s" % (what, value, _span(lo, hi, unit)))
     try:
         found = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError("%s is %r, which is not a number: it must be %s" % (what, value, _span(lo, hi, unit)))
     if not math.isfinite(found):
         raise ValueError("%s is %s, which is not a number the machine can use: it must be %s"
@@ -62,7 +62,7 @@ def finite(value, what):
     """value as a float, refused when it is not a finite number (no range: the caller has its own)."""
     try:
         found = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError("%s is %r, which is not a number" % (what, value))
     if isinstance(value, bool) or not math.isfinite(found):
         raise ValueError("%s is %s, which is not a number the machine can use" % (what, value))

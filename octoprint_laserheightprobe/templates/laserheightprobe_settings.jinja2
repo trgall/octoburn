@@ -75,10 +75,10 @@
     <label class="control-label" for="lhp-set-module_gap">Module gap</label>
     <div class="controls">
       <div class="input-append">
-        <input type="number" id="lhp-set-module_gap" min="0" max="30" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.module_gap">
+        <input type="number" id="lhp-set-module_gap" min="0" max="10" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.module_gap">
         <span class="add-on">mm</span>
       </div>
-      <span class="help-block">How far the laser module's lowest point is above the work when the laser is in focus. 10 for the bare 10W hood; measure it if an air-assist nozzle or anything else hangs lower (a few mm is usual with a nozzle). Everything that keeps the module off the work uses this one number: close-ups and the marker search keep clear by it, the obstacle guard counts an object taller than it as in the way, the height map warns when an object's height range reaches it, and a height map that dips so far below its lowest probed point, outside the probed area, that the module could touch there is refused. Allowed: 0 to 30 mm.</span>
+      <span class="help-block">How far the laser module's lowest point is above the work when the laser is in focus. 10 for the bare 10W hood; measure it if an air-assist nozzle or anything else hangs lower (a few mm is usual with a nozzle). Everything that keeps the module off the work uses this one number: close-ups and the marker search keep clear by it, the obstacle guard counts an object taller than it as in the way, the height map warns when an object's height range reaches it, and a height map that dips so far below its lowest probed point, outside the probed area, that the module could touch there is refused. 10 is the most it can be, so the setting can only make these guards more careful. It is the 10W's only: the other modules' bodies are under Rotary, Module bodies. Allowed: 0 to 10 mm.</span>
     </div>
   </div>
   <div class="control-group">
@@ -170,7 +170,7 @@
         <input type="number" id="lhp-set-bridge_backlash_x" min="0" max="2" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.bridge_backlash_x">
         <span class="add-on">mm</span>
       </div>
-      <span class="help-block">How far short the head stops when it arrives moving +X; flat jobs add it back. It differs from machine to machine (0.52 mm on one A350, about 0 on another), so measure yours with split-line burns before setting it. 0, the default, is no correction. Allowed: 0 to 2 mm.</span>
+      <span class="help-block">How far short the head stops when it arrives moving +X; flat jobs add it back. It differs from machine to machine (0.52 mm on one A350, about 0 on another), so measure yours with split-line burns before setting it. 0, the default, is no correction. A machine upgraded from a version whose default was 0.52 keeps 0.52 until you change it. Allowed: 0 to 2 mm.</span>
     </div>
   </div>
   <div class="control-group">
@@ -228,6 +228,16 @@
     </div>
   </div>
   <div class="control-group">
+    <label class="control-label" for="lhp-set-link_hang_s">Total hang: cut the power after</label>
+    <div class="controls">
+      <div class="input-append">
+        <input type="number" id="lhp-set-link_hang_s" min="0" max="120" step="any" class="input-small" data-bind="value: settings.plugins.laserheightprobe.link_hang_s">
+        <span class="add-on">s</span>
+      </div>
+      <span class="help-block">While LightBurn's job is being sent: nothing at all from the printer for this long (its reports come every 2 s) means its firmware has hung with the beam wherever it was, and the power is cut at once (only with a power switch below). 8 is proven over 17 hours of burns; 0 turns the rule off, otherwise 5 to 120. Allowed: 0 to 120 s.</span>
+    </div>
+  </div>
+  <div class="control-group">
     <label class="control-label" for="lhp-set-emergency_power_switch">Printer power switch</label>
     <div class="controls">
       <input type="text" id="lhp-set-emergency_power_switch" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.emergency_power_switch">
@@ -235,7 +245,31 @@
     </div>
   </div>
 
+  <h4>Job queue</h4>
+  <p class="help-block lhp-settings-note">The Job tab burns a list of LightBurn files in order, each loaded and started in LightBurn by OctoBurn.</p>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-lightburn_host">LightBurn's computer</label>
+    <div class="controls">
+      <input type="text" id="lhp-set-lightburn_host" class="input-xlarge" autocomplete="off" placeholder="where its connection comes from" data-bind="value: settings.plugins.laserheightprobe.lightburn_host">
+      <span class="help-block">The job queue loads and starts files in LightBurn over its UDP remote (port 19840, replies on 19841). Empty: the computer LightBurn's bridge connection comes from. Name another host only if LightBurn reaches the bridge through something in between.</span>
+    </div>
+  </div>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-job_notify_service">Tell me</label>
+    <div class="controls">
+      <input type="text" id="lhp-set-job_notify_service" class="input-xlarge" autocomplete="off" placeholder="notify.mobile_app_phone" data-bind="value: settings.plugins.laserheightprobe.job_notify_service">
+      <span class="help-block">Optional. A Home Assistant notify service told when the queue finishes or needs someone. It uses the Home Assistant address and token under Air purifier. Empty: no notice.</span>
+    </div>
+  </div>
+
   <h4>Rotary</h4>
+  <div class="control-group">
+    <label class="control-label" for="lhp-set-module_bodies">Module bodies</label>
+    <div class="controls">
+      <textarea id="lhp-set-module_bodies" rows="3" class="input-xlarge" data-bind="value: settings.plugins.laserheightprobe.module_bodies"></textarea>
+      <span class="help-block">One per line: <code>name = gap, -X, -Y, +X, +Y</code> in mm. The gap is from the focus up to the module's lowest point; the other four are how far its body reaches from the beam each way, without minus signs. A line for the 10W or the 2W IR replaces the built-in size. A rotary job is refused with a module that is not known here: only the 10W and the 2W IR are built in. The bridge uses it to refuse a burn beside a step the module would hit.</span>
+    </div>
+  </div>
   <div class="control-group">
     <label class="control-label" for="lhp-set-rotary_head_y_limit">Rotary body, head Y</label>
     <div class="controls">

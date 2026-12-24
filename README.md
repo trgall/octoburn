@@ -81,6 +81,7 @@ The plugin's own tab has an automatic job that probes a list or grid of points.
 - **Camera**: the close-up camera, drawing a box, measuring it with the red dot and marking it as an
   obstacle; obstacles show in red on the photo.
 - **Surface**: the height map, loading it, back to the bed map, and making a map with the red dot.
+- **Job** (with the LightBurn bridge on): a long job as a list of LightBurn files, each checked against its plan.
 - **Rotary** (with the rotary fitted): the measurement, measuring with the probe, the red-dot height
   check and turning the rotary.
 - **Probe**: the multi-point job, points, results, heights and the probe hardware tools.
@@ -737,11 +738,11 @@ plugin settings.
 
 ## Rotary: measure a round object in the chuck
 
-**Home with the 10W seated, then swap to the probe without homing.** X homes about 12 mm differently
-with the probe fitted, though nothing touches (seen 22 Nov 2026), and burns happen in the 10W's
-frame. The
-plugin notes which head was seated at each home (`homed_head` in the status) and refuses rotary probe
-jobs unless it was the 10W. Rotary jobs do not home by themselves. If the probe will not leave its
+**Home once, then measure and burn without homing in between.** X homes about 12 mm differently
+with the probe fitted, though nothing touches (seen 22 Nov 2026). Either head may be on for the home:
+a measurement belongs to the home it was made in, and homing X again marks it stale. The housing check
+clears that when it finds the housing where it was; it looks up to 24 mm either side. Rotary jobs do not
+home by themselves. Measuring is refused until the printer has been homed, or the housing check has run, since it connected. If the probe will not leave its
 alarm state, a job tries two resets and then a stow followed by a reset before it gives up.
 
 `POST /api/plugin/laserheightprobe {"command": "rotary", "params": {...}}` runs
@@ -891,7 +892,8 @@ key with the View permission. The plugin's commands
 plugin permissions below. Every number a command takes is checked before anything moves: one
 that is not a finite number (JSON's `NaN` and `Infinity` included) or is outside its range is
 refused with a message that says the range. LightBurn's own UDP control port, 19840, which loads and starts files
-from scripts, listens on 127.0.0.1 of the computer running LightBurn only.
+from scripts, has no authentication and listens on every address of the computer running LightBurn: let only
+the OctoPrint host reach it (the job queue does), and only that computer reach UDP 19841 on the OctoPrint host.
 
 1. Pick the mode in OctoPrint: `{"command": "bridge_mode", "mode": "rotary" | "flat" | "surface" | "off",
    "laser": false, "dry_run": false}`. Rotary binds the stored rotary measurement and the
@@ -900,7 +902,7 @@ from scripts, listens on 127.0.0.1 of the computer running LightBurn only.
    every move, with the printer's levelling off; see
    [Surface mode](docs/SURFACE_FOLLOWING.md#surface-mode). Flat binds one focus height and the M211 soft limits less the beam
    offset. The focus comes from one of three places: `height` (mm above the bare bed, added to the
-   bed height plus the focus offset: this is what the Burn pane's "On the bed, or on material"
+   bed height plus the fitted module's focus offset: this is what the Burn pane's "On the bed, or on material"
    and the automatic mode send), `focus_z` (the focus height itself, as the red-dot choices send),
    or, with neither, the last Probe here plus the offset, which must be under an hour old. The
    work-offset guard (step counters - M114 + M206)
@@ -981,8 +983,11 @@ remaining lines are refused instead of run with the beam off, and a job started 
 refused at its first burn. The status carries the alarm and its reason (`bridge.state`,
 `bridge.alarm`); the tab, the sidebar entry and the Control tab's panel show it with the ways to
 clear it. Stop (0x18) or a disconnect drops the queue, OctoPrint's
-sending hook drops older lines still queued, then M410 and M5. Pause stops feeding and sends M5,
-because the firmware leaves the PWM on when its queue runs dry. If LightBurn goes quiet after a
+sending hook drops older lines still queued, then M410 and M5. Pause stops feeding and always sends M5,
+because the firmware leaves the PWM on when its queue runs dry; Resume sends "M3 S0" first, so the lines
+that were waiting burn. A pause of any length keeps the job's arm: whoever presses Resume is taken to be
+there. The limit of every stop: the firmware reads M410 in turn, so once an M5 is in its hands the moves
+planned before it (16, and the few lines already handed over) finish burning. If LightBurn goes quiet after a
 burn the bridge sends M5 itself. When OctoPrint shuts down or restarts with a mode set, the
 bridge does the same as for Stop (queue dropped, M410, M5), refuses whatever LightBurn still
 sends, and waits up to 4 s for the printer to take those lines before OctoPrint goes on closing.
@@ -1051,7 +1056,10 @@ The link guard watches every line sent and received:
    moves sent, which is as many as the firmware holds.
 2. A second loss before any real `ok`, or a printer that has gone silent, stops the burn: the
    queue is dropped, then M410 (quick stop) and M5. The LightBurn bridge raises an alarm, so
-   LightBurn's job ends. LightBurn's Stop or Disarm clears it.
+   LightBurn's job ends. LightBurn's Stop clears it.
+   An `M5` or `M400` gets longer, 15 s past the end of the motion, because its `ok` comes only when
+   the head has arrived; after that its `ok` is faked too, or nothing would ever be sent again. A quick stop's own lost `ok` is
+   faked after `link_ok_s`, so the M5 behind it always goes out.
 3. If no real `ok` follows within `link_power_s`, the guard turns off `emergency_power_switch`,
    when one is set. The stop does not wait for the printer (it used to wait up to 15 s for a
    position report first), so the power cut comes `link_power_s` after the stop. If the switch
@@ -1060,6 +1068,27 @@ The link guard watches every line sent and received:
 
 The tests replay the real stalls from the serial log (`tests/data/serial/`), and the slow queues
 that once made the guard stop a healthy burn.
+
+### Air assist
+
+LightBurn's per-layer air assist reaches the printer: `M8` turns the pump on and `M9` turns it off (the
+20W and 40W modules have one; the firmware ignores both on the others). The firmware holds an `M8` or
+`M9` until its queued moves are done and leaves the beam at the last power meanwhile, so the bridge puts
+an `M5` in front. Every stop, disarm and disconnect turns the pump off after the beam. Leave LightBurn's
+air assist on `M8`: `M7` is refused and ends the job.
+
+### A shaped object: shoulder, neck, thread
+
+`{"command": "rotary_profile", "profile": [[y, r], ...]}` adds the measured radius along the object to the
+stored measurement: at least two points past the cylinder's end, from 3 mm to 1.2 times its radius. The
+burnable body then ends at the last point. The focus follows the shape, LightBurn's X is the length along the surface, and
+burns are timed on the true surface, so a narrow neck is not over-burned.
+
+The module's body beside the beam can hit a part that stands higher than the burn. The bridge knows how
+low each module hangs at focus and how far it reaches, and refuses any point where it would come within
+1 mm. Picking rotary mode says which part of the object the module clears. The 10W and the 2W IR are built in, and
+`module_gap` counts for the 10W. For any other module, measure it and add it to `module_bodies`: until then
+its rotary jobs are refused, on a plain cylinder too. A line for the 10W or the 2W IR replaces the built-in size.
 
 ### Bed slope: Flat mode follows it
 
@@ -1209,6 +1238,117 @@ What the translator (`rotary_gcode.translate`) does, from real LightBurn 2.1.04 
   reversing loops on some fills, and a run of them hung the firmware. A short burn that carries
   straight on from the move before it is kept: that is a raster dot, and a dithered photo is made
   of them.
+
+## The job queue: a long job in bands
+
+A wrap round a mug is hours of burning. Cut into bands of about five minutes, one LightBurn file
+each, it can stop between bands and carry on later. The **Job** tab burns such a list by itself.
+Two mugs were done this way in November 2026 with shell scripts watching every step (236 bands,
+17 hours of beam); the queue is those scripts as tested code inside the plugin.
+
+**Stay with it.** One press of Start, or a Start at time, arms the laser for every band in turn with no second
+click. That is a convenience, not a reason to leave the machine.
+
+**What it does for every band**
+
+1. **Before.** The printer answers. The laser is on the head (a laser lying beside the machine
+   with its cable in is "plugged in", not fitted). The door is shut. The rotary measurement is the
+   one the job began on. LightBurn answers and is idle.
+2. **Arm.** The laser is armed for that band only: its time and a half, plus eight minutes.
+3. **Load and start.** LightBurn is told to load the file and must confirm it before Start is
+   sent. If LightBurn takes the Start and nothing reaches the bridge, Start is sent once more, and
+   only while LightBurn says it is idle.
+4. **After.** The burn the bridge recorded is compared with the plan: its length, where it sat
+   round the object (to a fraction of a line) and where along it. A band that burned short, or
+   in another band's place, holds the queue and is **not** marked done.
+5. **Disarm.** The laser is switched off after every band, and on every way out.
+
+If the door is opened during a band, the band is stopped at once and marked part burned, even if
+the door is shut again. (The bridge holds its arm through a job and the firmware only caps the beam
+while the door is open: every move would still run, and the length and place would still match.)
+The same goes for a laser disarmed by hand, a mode switched, or the laser reporting a fault mid-band.
+
+**Controls**
+
+| Control | What happens |
+|---|---|
+| Start, Resume | Burns the bands still to do, in order |
+| Start at | Waits until that time. Nothing moves before it |
+| Hold at | No band is started that would end after that time |
+| Hold after this band | The band burning now finishes, the laser goes off, the queue waits |
+| Stop now | Beam off at once. That band is marked part burned |
+| Rehearse, beam off | Every band runs at power 0 and what it would have burned is checked against the plan the same way. Nothing is marked done: the bands are all still to burn afterwards |
+
+The banner says one of **Burning**, **Held**, **Waiting**, **Needs you** or **Finished**, and
+beside it whether it is safe to open the door. A band is burned once: the ledger (`job.json` in the
+plugin's data folder, written so that a crash cannot damage it) keeps which bands are done and
+what each really burned. After an OctoPrint restart the queue comes back **held**; a start time
+does not survive a restart, and a band that was burning is marked interrupted for you to decide.
+If the measurement changes while a job is loaded (a new measurement, a different record, the
+rotary's angle frame), the queue stops and asks. A plan built on another measurement of the object
+(a like mug, clamped afresh) is not burned at all: its bands are built again on the one in force.
+A ledger loaded back in keeps its part-burned, failed and interrupted bands as they were; they do
+not turn into bands to burn.
+
+**Plans.** A plan is a JSON file: the folder its files are in on LightBurn's computer, and for
+each band the file name, its time, its burn length and where it burns.
+`tools/octoburn_wrap_bands.py` writes one from a wrap image:
+
+```bash
+python tools/octoburn_wrap_bands.py --record rotary.json --black wrap_black.png --tone wrap_tone.png \
+    --art-from 112 --art-to 275.5 --seam 97.5 --turn 185 --speed 1000 --power 100 \
+    --out ~/laser/mug/job --name mug
+```
+
+It cuts the object into rings wherever the art has a blank ring all the way round, so no line
+sweeps bare surface; burns the tone image as a 50% chequer; refuses a line too busy for the stream
+(95 moves a second); re-opens every file it wrote; and checks that every line of the art is in
+exactly one band. Give it the Job tab's **Ledger** download as `--skip-burned` and a rebuilt job
+leaves out what is already burned. It refuses a ledger with a part-burned band (nobody knows which
+of its lines burned) or one from another measurement of the object.
+
+**LightBurn's side.** LightBurn stays open on its computer with the bridge device connected. The
+queue drives it over LightBurn's own UDP remote (port 19840, replies on 19841), at the address the
+bridge connection came from. A box open on LightBurn's screen blocks it: the queue then stops with
+"LightBurn is busy or has a box open on its screen".
+
+The builder needs numpy and OpenCV. Give it `--folder` when LightBurn runs on another computer.
+
+**Limits.** The queue has run against the logs of the real jobs and against fakes, not yet on the
+printer, and LightBurn has not yet opened a file the band builder wrote. Rehearse the first band of
+a new job with the beam off: the rehearsal is checked against the plan like a burn.
+
+### Rotary records: keep, name, bring back
+
+The **Saved objects** part of the Rotary tab, and these commands, replace editing `rotary.json` by
+hand and restarting OctoPrint:
+
+| Command | What it does |
+|---|---|
+| `rotary_export` | The stored measurement as JSON |
+| `rotary_import` | Put a record in force. It is checked against the bridge's surface model first, the one it replaces is kept in `rotary_backups/`, and it comes in **stale** unless `trusted` (built from this clamping's own touches) |
+| `rotary_runout` | Set the measured wobble: `stations` `[[y, e, phase_deg], ...]`, or `samples` `{y: [[b_deg, top_z], ...]}` to have each station fitted |
+| `rotary_trust` | Clear a stale flag by decision, with a written `reason` (it goes in the log and the record). For a like object or an imported record, only this or a new measurement clears it |
+| `rotary_save`, `rotary_load`, `rotary_forget`, `rotary_library` | Named copies. A like object clamped afresh comes back stale (it never sits where the last one did); `same_clamping` is for an object that has not left the chuck |
+
+### When the printer stops answering
+
+The [link guard](#link-guard-a-lost-ok) handles a lost `ok`. A dead firmware is its other rule, for every
+LightBurn job. Nothing at all from the printer for 8 s while a job is being sent (its reports come every 2 s) is a
+hung firmware: the beam is wherever it was, no command can reach it, and the guard cuts the printer's power through
+the Home Assistant switch named in the settings. A printer that never sends reports by itself is not judged by this rule.
+
+Either rule's power cut loses the rotary's angle, so the guard keeps the last B it sent. Every move of a raster line
+has the same B, and then the angle is known. If the rotary was turning, the guard gives the range it was in. To carry on:
+
+1. Switch the printer on and home it (`G28`) with the same head on as before.
+2. Send `G92 B<that angle>`.
+3. The home marked the measurement stale. Clear that: **Use it as it is** with a reason, or the housing check.
+4. Press **The angle is restored** (`job_hang_ack`). Until then the job queue burns nothing, even after an OctoPrint
+   restart. The plugin's own correction for a power cycle keeps out of it, so the `G92` is needed.
+
+ Over the 33.7 hours of streaming in the logs of 25 to 30 November
+2026 the printer was never silent for more than 2.1 s, so 8 s leaves a wide margin.
 
 ## Close-up camera (10W head camera, for LightBurn)
 
@@ -1645,8 +1785,8 @@ The buttons are refused while a job runs.
 
 | Permission | Default | What it allows |
 |---|---|---|
-| `PLUGIN_LASERHEIGHTPROBE_VIEW` | users and admins | Reading progress, results and the probe state, and stopping a job |
-| `PLUGIN_LASERHEIGHTPROBE_PROBE` | admins | Probe here, the tap test, measuring, the calibration, the probe buttons, saving points, offsets and the datum |
+| `PLUGIN_LASERHEIGHTPROBE_VIEW` | users and admins | Reading progress, results, the probe state and the job queue's state and ledger, exporting a rotary record, and stopping a probe job (not the job queue) |
+| `PLUGIN_LASERHEIGHTPROBE_PROBE` | admins | Probe here, the tap test, measuring, the calibration, the probe buttons, saving points, offsets and the datum, the bridge mode and arming, the job queue, and changing rotary records |
 
 ## Settings
 
@@ -1702,15 +1842,19 @@ since the default changed (`auto_home`), is left as it is.
 | Tap test | on | A finger tap before every automatic job and calibration. Off only behind a warning. Probe here always needs one per session |
 | Laser modules | `10W = , 0, 0` and `2W IR =` | `name = focus offset, dx, dy`, blank until measured |
 | Flip the sign of the LightBurn Z offset column (`lightburn_invert`) | off | See above |
-| Module gap (`module_gap`) | 10 mm | How far the laser module's lowest point is above the work at focus (10: the bare 10W hood; a few mm with an air-assist nozzle; 0-30). Close-ups, the marker search, the obstacle guard and the height map's warning all use it. It replaces the separate "Laser focus gap" |
+| Module gap (`module_gap`) | 10 mm | How far the laser module's lowest point is above the work at focus (10: the bare 10W hood; a few mm with an air-assist nozzle; 0-10, the 10W's only). Close-ups, the marker search, the obstacle guard and the height map's warning all use it. It replaces the separate "Laser focus gap" |
 | Surface mode (`surface_mode_enabled`) | off | The LightBurn bridge's surface mode: the head's Z follows the height map. New and not yet tried on a machine; refused while off. See [Surface mode](docs/SURFACE_FOLLOWING.md#surface-mode) |
 | What is on the bed (`platform_height`) | 0 mm | How tall the thing fitted on the bare laser platform is (print bed, spoil board, jig; 0-150). Added to flat mode's focus and to the heights the close-ups, the marker search and the red dot work at. Also on the Burn pane. Not used with the rotary plugged in |
 | Lift the head on long moves (`flat_hop`) | on | Flat mode: a move of 30 mm or more with the beam off goes up 80 mm above focus, across and down, so that the laser module clears what stands beside the work. About 12 s a move. Off: every move stays at focus height, so the bed must hold nothing taller than the work (a marked obstacle is still lifted over, and the first move after a mode change or a Stop still goes up first). Not on the settings page: it is the box beside **Arm the laser** on the Burn pane, which asks before it is switched off. See [Long moves in flat mode](#long-moves-in-flat-mode) |
 | Follow the bed slope (`bed_plane_follow`) | off | Flat mode: the head's height follows the stored bed slope, so a large job stays in focus on a bed that is not level with the head's travel. The head's Z changes by tenths of a millimetre during a job. Off: one focus height over the whole bed. Not on the settings page: it is the box on the Bed slope card (Calibrate pane), which asks first and needs a stored slope. See [Bed slope](#bed-slope-flat-mode-follows-it) |
 | Fastest rotary turn (`rotary_max_b_feed`, Advanced) | 1500 deg/min | Rotary B ceiling for burns and travels (300-2400). See [LightBurn rotary jobs](#lightburn-rotary-jobs) |
+| Module bodies (`module_bodies`) | empty | Rotary: `name = gap, -X, -Y, +X, +Y` per line, the size of a module other than the 10W and the 2W IR. See [a shaped object](#a-shaped-object-shoulder-neck-thread) |
 | Wait for an answer (`link_ok_s`) | 2.0 s | Link guard: how long a burn line waits for its `ok`, after the queued motion should have ended, before the guard acts |
 | Then cut the power after (`link_power_s`) | 3.0 s | Link guard: after a stop, how long to wait for a real `ok` before cutting the power |
+| Total hang: cut the power after (`link_hang_s`) | 8 s | Link guard: nothing at all from the printer for this long mid-job cuts the power. 0: off, otherwise 5 to 120. After a restart |
 | Printer power switch (`emergency_power_switch`) | empty | Link guard: a Home Assistant switch on the printer's mains, like `switch.laser_printer`. Uses the purifier's Home Assistant URL and token. Empty: no power cut |
+| LightBurn's computer (`lightburn_host`) | empty | Where the job queue reaches LightBurn's UDP remote. Empty: where its bridge connection comes from |
+| Tell me (`job_notify_service`) | empty | A Home Assistant notify service told when the queue finishes or needs someone |
 | `mesh_guard` | hold | A print starting with the print head on a bed mesh that cannot be right: `hold` cancels it before its first move, `warn` only says so, `off` does not look. See [3D printing: the bed mesh](#3d-printing-the-bed-mesh) |
 | `mesh_auto` | off | The stored mesh for the print's bed temperature: `ask` cancels the print and names it, `load` puts it back by itself |
 | `mesh_temp_window` | 10 C | How far a stored mesh's bed temperature may be from the print's (0-50) |

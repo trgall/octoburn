@@ -92,6 +92,8 @@ and the OctoBurn panel in the **Control** tab both say "LASER ARMED" with the ti
 - **Panes.** **Burn** is the one you use every day. The others depend on what is fitted:
   - flat bed: **Camera**, **Surface**, **Probe**, **Calibrate**;
   - rotary plugged in: **Rotary** and **Calibrate**;
+  - LightBurn bridge on: **Job**, a long job cut into bands and burned one after another. See the
+    [README](https://github.com/chrisns/octoburn#the-job-queue-a-long-job-in-bands).
   - with any head, the 3D printing head too: **Printing** ([section 11](#11-3d-printing-filament)).
 - **Activity log.** The drawer at the bottom lists every move, measurement and refusal, with times.
 
@@ -307,7 +309,7 @@ and links to the **Rotary** pane.
 ### Measuring an object
 
 The probe measures the object. The 10W burns it. **X homes about 12 mm differently with the probe
-fitted than with the 10W**, and burns happen in the 10W's frame. So the order matters:
+fitted than with the 10W**, so measure and burn after the same home. The simplest order:
 
 1. With the **10W seated**, home (OctoPrint, plain home). The Rotary pane then says
    "X was homed with the 10W seated".
@@ -318,9 +320,8 @@ fitted than with the 10W**, and burns happen in the 10W's frame. So the order ma
    near each end, fits the axis and finds where the body starts and stops. It takes about 20 minutes.
 4. **Verify against the object** is optional and takes about 10 minutes. It makes fresh touches
    round the top and from the sides. On the test tube: 0.13 mm rms, sideways within 0.36 mm.
-5. Swap back to the 10W. Homing with the 10W on is fine.
-
-If X was last homed with the probe on, OctoBurn refuses to measure and says why.
+5. Swap back to the 10W **without homing**. If you do home, the measurement goes stale: fit the probe
+   and press **Has the rotary moved?**, which clears it when the housing is where it was.
 
 ![A stale measurement: OctoBurn says why and what to do](img/ui_rotary_stale.png)
 
@@ -419,7 +420,7 @@ The tab knows which head is fitted and changes with it.
 
   ![A new calibration, not in use yet: the result table](img/ui_calibrate_camera_result.png)
 
-Remember the rotary rule: home with the 10W, then swap to the probe without homing.
+Remember the rotary rule: home once, then measure and burn without homing in between.
 
 ### 3D printing: the bed mesh
 
@@ -467,7 +468,8 @@ Stay with every burn. Wear goggles rated for your module's wavelength (450 nm fo
 1064 nm for the 2W infrared), and keep an extinguisher within reach. The checks below catch
 mistakes. They do not replace you.
 
-- The laser fires only when you have **armed** it. Arming takes two clicks and lasts 30 minutes at most (the Arm time setting).
+- The laser fires only when you have **armed** it. Arming by hand takes two clicks and lasts 30 minutes at most
+  (the Arm time setting). The job queue (the Job tab) arms each band itself after one click on Start.
 - **Door open: no firing.** Opening the door disarms an armed laser and stops the purifier. A
   LightBurn job in progress is stopped and ends in an alarm, as it does when you press Disarm
   ([section 3](#3-a-flat-burn-start-to-finish), step 6).
@@ -491,7 +493,11 @@ mistakes. They do not replace you.
 - **A printer that stops answering.** If the printer stops acknowledging burn lines mid-job,
   the link guard first covers one lost reply, then stops the burn and turns the laser off. If
   you have set an emergency power switch in Home Assistant, it cuts the printer's power when the
-  printer still does not answer, and keeps trying if the switch cannot be reached.
+  printer still does not answer, and keeps trying if the switch cannot be reached. If the printer goes completely silent for 8 s
+  mid-job (the Total hang setting), the switch goes off at once. The job queue then burns nothing until you
+  confirm the rotary's angle.
+- **Module size on the rotary.** On an object with a shoulder or neck, OctoBurn refuses a burn where the
+  module's body would touch a higher part beside the beam.
 - **Rotary speed.** Rotary moves never turn faster than 1500 deg/min by default. Faster burn
   moves are slowed with their power scaled down to match, so the burn depth stays the same.
 - **Air purifier.** It does not start with the burn. It starts once a job has burned 300 joules
@@ -539,9 +545,10 @@ cause.
 
 | What you see | What to do |
 |---|---|
-| Checklist: "The mode cannot be set: the rotary is plugged in but its measurement is stale" | Measure on the Rotary pane (home with the 10W first). |
+| Checklist: "The mode cannot be set: the rotary is plugged in but its measurement is stale" | Press **Has the rotary moved?** on the Rotary pane, or measure again. |
 | LightBurn job refused: diameter mismatch | Run the sync tool with LightBurn closed, or set the rotary diameter and `dia=` by hand. |
-| "X was last homed with the probe on" | Fit the 10W, home, swap to the probe without homing, measure. |
+| "X is not known to be homed" | Home, then measure. |
+| "... underside height above focus ... are not known" | Measure the module and add it to Module bodies in the settings. |
 | "The probe stays in alarm after two resets and a stow" | On the Probe pane press Stow, then Reset alarm, then Test the wiring. Look at the probe's LED and pin. |
 | "The touchscreen did not answer" (photos) | Try again: the touchscreen is sometimes slow. |
 | The burn did not mark | Check the material (blue tape barely marks), the focus line on the Burn pane, and that you armed it. |

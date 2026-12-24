@@ -74,7 +74,9 @@ def test_a_laser_that_will_not_fire_is_said_in_words_with_the_code_kept_for_a_bu
     p = make_plugin(module, Rig(), tmp_path)                 # the fake 10W lies in the bay: 0x4, tilted
     p._api_detect({})
     head = [c for c in p._ready_checks() if c["key"] == "head"][0]
-    assert head["text"] == "The 10W is not clipped onto the head (code 0x4): it will not fire. Seat it, then press Detect."
+    # (the sentence is the detection's own since the merge with upstream: it says how the module lies; the code is kept)
+    assert head["text"] == ("The 10W is plugged in but not on the head: it is lying on its side (roll -86, pitch 2). "
+                            "Fit it to the head (code 0x4), then press Detect.")
 
 
 # -- the Probe pane (#22) --------------------------------------------------------------------------

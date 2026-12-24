@@ -177,7 +177,7 @@ def test_a_command_needs_its_permission_and_a_refused_one_sends_nothing(module, 
     assert rig.machine.sent == []
     # what only watching allows: reading, and stopping
     assert {"abort", "purifier_stop", "table", "grid", "probe_status", "markers_last", "rotary_template",
-            "mesh_compare"} == set(ran)
+            "mesh_compare", "job_report", "rotary_export", "rotary_library"} == set(ran)      # the last three: the job queue's
 
 
 def test_without_the_view_permission_nothing_is_answered(module, tmp_path, monkeypatch):

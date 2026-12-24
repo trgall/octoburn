@@ -61,6 +61,8 @@ def test_every_name_a_binding_uses_exists():
         "xText", "missText", "used", "usedText",
         # foreach: screenRows and screenPoints (the Touchscreen card)
         "screen", "octoburn", "verdict", "corner", "theirs", "ours", "px", "mm",
+        # foreach: jobStrip and its bands; jobOpen; jobPlans; objLibrary (the Job pane, saved objects)
+        "bands", "done", "total", "css", "note", "change",                  # (and name and state, listed above)
     }
     javascript = {"function", "return", "true", "false", "null", "undefined", "typeof", "new", "this", "var",
                   "Math", "String", "Number", "parseFloat", "parseInt", "window", "document", "event"}

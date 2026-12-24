@@ -206,7 +206,7 @@ def test_there_is_one_module_gap_setting_and_it_has_a_default():
     (2.0, 15.0, 2.0),           # both set: the smaller, the careful one
     (3.0, "2.5", 2.5),          # as the settings page saved it, text
     (10.0, 150.0, 10.0),
-    (None, 45.0, 30.0),         # nothing below it and beyond the range: the range's end
+    (None, 45.0, 10.0),         # nothing below it and beyond the range: the range's end (10 since the merge with upstream; it was 30)
     (10.0, "x", 10.0),
 ])
 def test_the_two_gap_settings_merge_into_the_smaller_one_that_was_set(module_gap, map_focus_gap, merged):

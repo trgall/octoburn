@@ -83,7 +83,7 @@ def test_an_update_leaves_every_stored_value_alone_and_records_nothing_until_the
         assert "frame_y_max" not in p._settings.stored and "frame_z_max" not in p._settings.stored
         assert "quick_swap_fitted" not in p._settings.stored
         assert p._frame_recorded() is None                    # an existing install: recorded at its first reading
-    assert module.LaserHeightProbePlugin().get_settings_version() == 3     # no migration was needed for it
+    assert module.LaserHeightProbePlugin().get_settings_version() == 4     # no migration was needed for it (3 when it came; 4 is the Module gap's range)
     defaults = module.LaserHeightProbePlugin().get_settings_defaults()
     assert defaults["frame_y_max"] is None and defaults["frame_z_max"] is None and defaults["quick_swap_fitted"] == ""
 

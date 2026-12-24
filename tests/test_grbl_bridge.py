@@ -729,6 +729,8 @@ def test_disarming_after_a_job_does_not_quickstop_the_moves_still_running():
     clock, sender, bridge, session, written = rig(ctx)
     feed(session, bridge, clock, [b"(lhp head=10W mode=flat)", b"G90", b"M4 S0", b"G1 X10Y10S100F1200", b"M5"])
     assert not bridge.queue and not bridge.inflight            # all sent; the printer may still be moving
+    clock.t = bridge.busy_until + 1                            # past the bridge's own estimate (it counts the travel
+    bridge.pump()                                              # here; inside it, a burn is taken as still running)
     bridge.set_context(None)
     assert "M410" not in sender.urgent_lines                   # nothing aborted
     assert sender.lines[-1][0] == "M5"
@@ -770,35 +772,6 @@ def test_a_dry_run_counts_as_a_frame():
                                   b"G1 X30S100F1200", b"G1 Y40", b"G1 X10", b"M5"])
     clock.t += 3.0
     assert bridge.frame()["bounds"] == [10.0, 10.0, 30.0, 40.0]
-
-
-def test_a_disarm_is_never_held_over_from_the_job_before():
-    ctx, clock = rotary()
-    c, sender, bridge, session, written = rig(ctx, window=1, depth=500)
-    sender.instant = False
-    for l in ("G90", "M4", "G0 X50A10", "G1 X60S100F1200"):
-        assert session.handle(l) == "ok"
-    ctx.laser_until = None                             # the enclosure door opened: disarmed
-    for l in ("G90", "M4", "G0 X50A10"):               # the next job's travel is queued: not Idle
-        session.handle(l)
-    assert "not armed" in session.handle("G1 X60S100F1200")
-
-
-def test_a_job_with_a_marker_holds_its_arm_until_its_m2_even_if_the_queue_runs_dry():
-    ctx, clock = rotary()
-    c, sender, bridge, session, written = rig(ctx)
-    for l in ("(lhp mode=rotary)", "G90", "M4", "G0 X50A10", "G1 X60S100F1200"):
-        assert session.handle(l) == "ok"
-    clock.t += 901                                     # the arm expires...
-    while bridge.pump():
-        pass
-    c.t += 3600                                        # ... and the bridge's queue has run dry
-    assert bridge.state() == "Idle"
-    assert session.handle("G1 X70S100F1200") == "ok"    # the same job carries on
-    session.handle("M2")
-    for l in ("(lhp mode=rotary)", "G90", "M4", "G0 X50A10"):
-        session.handle(l)
-    assert "expired" in session.handle("G1 X60S100F1200")   # the next job checks again
 
 
 def test_a_disarm_ends_a_job_in_progress_in_an_alarm_and_leaves_an_idle_bridge_alone():
@@ -898,7 +871,7 @@ def test_an_unexpected_error_in_a_line_stops_the_job_laser_off_and_the_worker_li
     ctx, clock = flat(armed=True)
     log = Log()
     clock, sender, bridge, session, written = rig(ctx)
-    session.log = log
+    session.log = bridge.log = log                     # the plugin gives both its logger
     session.start()
     try:
         got = replies_after(session, written, b"G0 X10 Y10\nM4\nG1 X20 S100 F600\n", 3)
@@ -912,7 +885,8 @@ def test_an_unexpected_error_in_a_line_stops_the_job_laser_off_and_the_worker_li
         bridge.reader.feed_line = boom
         sender.lines[:] = []
         got = replies_after(session, written, b"G1 X30\n", 1)
-        assert len(got) == 1 and "error:" in got[0] and "internal error" in got[0] and "boom" in got[0]
+        # (the words are the bridge's own now: Bridge.gcode catches it under its lock, before the session would)
+        assert len(got) == 1 and "error:" in got[0] and "could not handle" in got[0] and "boom" in got[0]
         assert session.worker.is_alive()
         assert bridge.state() == "Alarm" and not bridge.queue
         assert sender.urgent_lines[-1] == "M410" and ("M5", False) in sender.lines
@@ -1200,3 +1174,546 @@ def test_a_stop_forgets_that_the_fire_button_was_held():
     assert bridge.pointer_lit
     bridge.set_context(ctx)                                   # a mode change stops too
     assert not bridge.pointer_lit
+
+
+def test_a_dry_run_tells_the_rehearsal_watcher_what_would_have_burned_and_the_burn_watcher_nothing():
+    # the same real LightBurn stream, once armed and once as a dry run: the rehearsal watcher sees
+    # in the dry run exactly the moves the burn watcher sees in the burn
+    def run(armed, dry_run):
+        ctx, clock = rotary(armed=armed, dry_run=dry_run)
+        clock, sender, bridge, session, written = rig(ctx)
+        burned, rehearsed = [], []
+        bridge.burn_watch = lambda mv, start, context: burned.append((round(mv["u"], 3), round(mv["v"], 3), mv["power"]))
+        bridge.rehearse_watch = lambda mv, start, context: rehearsed.append((round(mv["u"], 3), round(mv["v"], 3), mv["power"]))
+        feed(session, bridge, clock, capture("rotary-start", "rotary-stop"))
+        return burned, rehearsed, [l for l, c in sender.lines]
+    burned, rehearsed, _ = run(armed=True, dry_run=False)
+    assert burned and rehearsed == []
+    dry_burned, dry_rehearsed, out = run(armed=False, dry_run=True)
+    assert dry_burned == [] and dry_rehearsed == burned
+    assert not any(re.search(r" S[1-9]", l) for l in out if l.startswith("G1"))      # and still nothing fires
+
+
+def test_a_failing_rehearsal_watcher_never_stops_the_rehearsal():
+    ctx, clock = rotary(armed=False, dry_run=True)
+    clock, sender, bridge, session, written = rig(ctx)
+
+    def boom(mv, start, context):
+        raise RuntimeError("watcher bug")
+    bridge.rehearse_watch = boom
+    replies = feed(session, bridge, clock, capture("rotary-start", "rotary-stop"))
+    assert all(r == "ok" for t, r in replies)
+
+
+# -- air assist (the 20W and 40W pump: M8 on, M9 off) -----------------------------------------
+
+def test_lightburns_air_assist_reaches_the_printer_with_the_beam_off_first():
+    """LightBurn 2.1.04 sends M8 before the first move and M9 straight after the last burn, before
+    its own M5. The firmware's M8/M9 wait for the planner while the PWM holds the last block's
+    power, so the bridge puts M5 in front of the M9."""
+    ctx, clock = rotary(module="40W")
+    clock, sender, bridge, session, written = rig(ctx)
+    replies = feed(session, bridge, clock, [b"(lhp head=40W mode=rotary dia=78)\n" + JOB])
+    assert all(r == "ok" for t, r in replies), replies
+    stream = [l for l, c in sender.lines]
+    burn = [i for i, l in enumerate(stream) if re.search(r"^G1 .* S51 ", l)]
+    assert burn and stream.count("M8") == 1 and stream.count("M9") == 1
+    assert stream.index("M8") < burn[0]
+    m9 = stream.index("M9")
+    assert m9 > burn[-1] and stream[m9 - 1] == "M5"
+    assert not bridge.air
+
+
+def test_air_assist_goes_off_on_a_stop_a_disarm_and_the_end_of_the_program():
+    ctx, clock = rotary(module="40W")
+    clock, sender, bridge, session, written = rig(ctx)
+    feed(session, bridge, clock, [b"(lhp head=40W mode=rotary dia=78)\nG90\nM4\nM8\nG0 X50A10\nG1 X60S100F1200\n"])
+    assert bridge.air
+    bridge.reset()                                       # LightBurn's Stop
+    lines = [l for l, c in sender.lines]
+    assert lines[-2:] == ["M5", "M9"] and not bridge.air
+    feed(session, bridge, clock, [b"(lhp head=40W mode=rotary dia=78)\nM8\nG0 X50A10\n"])
+    assert bridge.air
+    bridge.set_context(None)                             # disarmed in OctoPrint
+    assert [l for l, c in sender.lines][-1] == "M9" and not bridge.air
+    r = rg.Reader(("X", "Y"))
+    r.feed_line("M8")
+    assert r.air
+    r.feed_line("M2")
+    assert not r.air
+    r.feed_line("M8")
+    r.reset()
+    assert not r.air
+
+
+def test_air_assist_with_the_beam_off_sends_no_extra_m5():
+    ctx, clock = rotary(module="40W")
+    clock, sender, bridge, session, written = rig(ctx)
+    feed(session, bridge, clock, [b"(lhp head=40W mode=rotary dia=78)\nG90\nM8\nM9\n"])
+    lines = [l for l, c in sender.lines]
+    assert lines[-2:] == ["M8", "M9"]
+
+def test_a_disarm_is_never_held_over_from_the_job_before():
+    ctx, clock = rotary()
+    c, sender, bridge, session, written = rig(ctx, window=1, depth=500)
+    sender.instant = False
+    for l in ("G90", "M4", "G0 X50A10", "G1 X60S100F1200"):
+        assert session.handle(l) == "ok"
+    ctx.laser_until = None                             # the enclosure door opened: disarmed
+    for l in ("G90", "M4", "G0 X50A10"):               # the next job's travel is queued: not Idle
+        session.handle(l)
+    assert "not armed" in session.handle("G1 X60S100F1200")
+
+
+def test_a_job_with_a_marker_holds_its_arm_until_its_m2_even_if_the_queue_runs_dry():
+    ctx, clock = rotary()
+    c, sender, bridge, session, written = rig(ctx)
+    for l in ("(lhp mode=rotary)", "G90", "M4", "G0 X50A10", "G1 X60S100F1200"):
+        assert session.handle(l) == "ok"
+    clock.t += 901                                     # the arm expires...
+    while bridge.pump():
+        pass
+    c.t = bridge.busy_until + 5                        # ... and the bridge's queue has run dry
+    assert bridge.state() == "Idle"
+    assert session.handle("G1 X70S100F1200") == "ok"    # the same job carries on
+    session.handle("M2")
+    for l in ("(lhp mode=rotary)", "G90", "M4", "G0 X50A10"):
+        session.handle(l)
+    assert "expired" in session.handle("G1 X60S100F1200")   # the next job checks again
+
+
+# -- the beam really goes off ----------------------------------------------------------------------
+
+HEAD = ("(lhp head=10W mode=flat)", "G90", "M3")
+
+
+class Laser(object):
+    """What the firmware's laser does with the lines the printer got, in order: M3 allows the inline
+    power of each G1, M3 S<n> lights it, the last power stays on until an M5."""
+
+    def __init__(self):
+        self.enabled, self.power, self.burned = False, 0.0, []
+
+    def line(self, line):
+        code = line.split(";")[0].split()
+        words = dict((w[0], w[1:]) for w in code if len(w) > 1)
+        if code and code[0] == "M5":
+            self.enabled, self.power = False, 0.0
+        elif code and code[0] == "M3":
+            self.enabled = True
+            self.power = float(words.get("S", self.power))
+        elif code and code[0] == "G1" and "S" in words:
+            self.power = float(words["S"]) if self.enabled else 0.0
+            if self.power:
+                self.burned.append(line)
+
+
+def laser(sender):
+    out = Laser()
+    for l, _ in sender.lines:
+        out.line(l)
+    return out
+
+
+def flat_rig(armed=True, window=2, **kw):
+    clock = Clock()
+    ctx = gb.FlatContext(20.5, laser_until=clock.t + 900 if armed else None, clock=clock, module="10W", **kw)
+    clock2, sender, bridge, session, written = rig(ctx, window=window, depth=5000)
+    ctx.clock = clock2
+    return clock2, ctx, sender, bridge, session
+
+
+def printer(sender, bridge, turns=5000):
+    """The printer takes lines one at a time, as long as the bridge gives it some."""
+    for _ in range(turns):
+        if not bridge.pump() and not bridge.inflight:
+            return
+        if bridge.inflight:
+            bridge.on_sent(bridge.inflight[0][0], bridge.gen)
+
+
+def test_pause_turns_the_beam_off_when_the_jobs_own_m5_is_still_queued():
+    clock, ctx, sender, bridge, session = flat_rig()
+    sender.instant = False
+    for l in HEAD + ("G0 X10 Y10", "G1 X100 S200 F1200", "M5"):
+        assert session.handle(l) == "ok"
+    printer(sender, bridge, 12)
+    assert laser(sender).power == 200                     # burning, LightBurn's M5 far behind in the queue
+    bridge.hold()
+    printer(sender, bridge)
+    assert laser(sender).power == 0 and bridge.state() == "Hold:0"
+    # carrying on burns the rest of the line, not a gap, and ends dark
+    before = len(laser(sender).burned)
+    bridge.resume()
+    printer(sender, bridge)
+    done = laser(sender)
+    assert done.power == 0 and not done.enabled
+    assert len(done.burned) > before and "X100.000" in done.burned[-1]
+    burn_lines = [l for l, c in sender.lines if l.startswith("G1") and " S200 " in l]
+    assert len(done.burned) == len(burn_lines)            # every burn line burned
+
+
+def test_pause_in_the_middle_of_a_stream_and_more_lines_while_paused():
+    clock, ctx, sender, bridge, session = flat_rig()
+    sender.instant = False
+    for l in HEAD + ("G0 X10 Y10", "G1 X60 S200 F1200"):
+        session.handle(l)
+    printer(sender, bridge, 12)
+    bridge.hold()
+    bridge.hold()                                         # LightBurn sends "!" twice
+    session.handle("G1 X90 S200 F1200")
+    session.handle("M5")
+    printer(sender, bridge)
+    assert laser(sender).power == 0
+    bridge.resume()
+    bridge.resume()
+    printer(sender, bridge)
+    done = laser(sender)
+    burn_lines = [l for l, c in sender.lines if l.startswith("G1") and " S200 " in l]
+    assert done.power == 0 and len(done.burned) == len(burn_lines)
+    # and when LightBurn goes quiet after a resumed burn, the starvation guard still sees it armed
+    clock, ctx, sender, bridge, session = flat_rig()
+    sender.instant = False
+    for l in HEAD + ("G0 X10 Y10", "G1 X60 S200 F1200"):
+        session.handle(l)
+    printer(sender, bridge, 12)
+    bridge.hold()
+    bridge.resume()
+    printer(sender, bridge)
+    clock.t += 60
+    bridge.pump()
+    assert laser(sender).power == 0
+
+
+def test_a_pause_with_the_beam_off_lights_nothing_on_resume():
+    clock, ctx, sender, bridge, session = flat_rig()
+    for l in HEAD + ("G0 X10 Y10", "G1 X60 S200 F1200", "M5"):
+        session.handle(l)
+    printer(sender, bridge)
+    bridge.hold()
+    sender.lines[:] = []
+    bridge.resume()
+    printer(sender, bridge)
+    assert not any(l.startswith("M3") for l, c in sender.lines)
+
+
+@pytest.mark.parametrize("press", [("M3 S10",), ("M3", "G1 F100 S10")])
+def test_a_held_fire_button_goes_dark_with_everything_that_ends_it(press):
+    def lit(**kw):
+        clock, ctx, sender, bridge, session = flat_rig(armed=False, **kw)
+        bridge.set_pointer(dict(kind="spot", s_max=10, until=clock.t + 60))
+        for l in press:
+            assert session.handle(l) == "ok"
+        printer(sender, bridge)
+        return clock, sender, bridge, session
+
+    def expire(clock, bridge):
+        clock.t += 61
+        bridge.pump()                                     # nobody polls the status, LightBurn is silent
+    for end in (expire, lambda c, b: b.set_pointer(None), lambda c, b: b.hold(), lambda c, b: b.reset(),
+                lambda c, b: b.lock_out("taking a photo"), lambda c, b: b.set_context(None)):
+        clock, sender, bridge, session = lit()
+        assert laser(sender).power == 10
+        end(clock, bridge)
+        printer(sender, bridge)
+        assert laser(sender).power == 0 and not bridge.pointer_lit
+        if not bridge.locked:
+            bridge.resume()
+            printer(sender, bridge)
+            assert laser(sender).power == 0               # and a resume does not light it again
+    clock, sender, bridge, session = lit(dry_run=True)
+    assert laser(sender).power == 0                       # a dry run fires nothing
+
+
+def test_a_press_still_queued_when_the_pointer_goes_off_never_lights():
+    clock, ctx, sender, bridge, session = flat_rig(armed=False, window=0)
+    bridge.set_pointer(dict(kind="spot", s_max=10, until=clock.t + 60))
+    session.handle("M3 S10")
+    bridge.set_pointer(None)
+    bridge.window = 4
+    printer(sender, bridge)
+    assert laser(sender).power == 0
+
+
+def test_an_s_inside_a_comment_is_not_the_fire_button():
+    clock, ctx, sender, bridge, session = flat_rig(armed=False)
+    bridge.set_pointer(dict(kind="spot", s_max=10, until=clock.t + 60))
+    for l in ("M3 S10", "S0"):
+        session.handle(l)
+    bridge.reader.power = 10.0                            # as after a frame at S10
+    printer(sender, bridge)
+    for l in ("(PASS 2)", "(M3)", "G90 ; S5"):
+        session.handle(l)
+    printer(sender, bridge)
+    assert laser(sender).power == 0
+
+
+# -- the arm ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("end", ["M2", "M02", "m2", "M2 ; done", "M5 M2"])
+def test_every_way_to_write_m2_ends_the_jobs_arm(end):
+    clock, ctx, sender, bridge, session = flat_rig()
+    for l in HEAD + ("G0 X10 Y10", "G1 X60 S200 F1200", end):
+        assert session.handle(l) == "ok"
+    printer(sender, bridge)
+    assert not bridge.job_armed and bridge.job is None
+    clock.t = ctx.laser_until + 1
+    for l in HEAD + ("G0 X10 Y10",):
+        session.handle(l)
+    assert "expired" in session.handle("G1 X60 S200 F1200")
+
+
+def test_an_expired_arm_does_not_outlast_a_job_that_went_quiet():
+    for quiet, ok in ((3.0, True), (11.0, False), (3 * 3600.0, False)):
+        clock, ctx, sender, bridge, session = flat_rig()
+        for l in HEAD + ("G0 X10 Y10", "G1 X60 S200 F1200"):
+            session.handle(l)
+        printer(sender, bridge)
+        ctx.laser_until = clock.t                         # the timer runs out mid-job
+        clock.t = bridge.busy_until + quiet
+        for _ in range(3):
+            session.handle("G90")                         # chatter is not burning: it does not keep the arm
+        assert (session.handle("G1 X90 S200 F1200") == "ok") is ok, quiet
+
+
+# -- the door --------------------------------------------------------------------------------------
+
+def test_the_door_stops_what_is_already_queued():
+    clock, ctx, sender, bridge, session = flat_rig()
+    sender.instant = False
+    for l in HEAD + ("G0 X10 Y10", "G1 X300 S200 F1200", "M5", "M2"):      # all of it sent, M2 too
+        session.handle(l)
+    printer(sender, bridge, 12)
+    burned = len(laser(sender).burned)
+    ctx.laser_until = None
+    assert bridge.door_opened("the enclosure door opened") is True
+    printer(sender, bridge)
+    done = laser(sender)
+    assert done.power == 0 and len(done.burned) == burned and sender.urgent_lines == ["M410"]
+    assert bridge.state() == "Alarm" and "door" in session.handle("G1 X310 S200 F1200")
+    assert bridge.door_opened("again") is False
+
+
+def test_the_door_leaves_framing_and_an_idle_bridge_alone():
+    clock, ctx, sender, bridge, session = flat_rig(armed=False)
+    bridge.set_pointer(dict(kind="spot", s_max=10, until=clock.t + 60))
+    for l in ("G90", "M3", "G0 X10 Y10", "G1 X60 S10 F1200"):
+        session.handle(l)
+    assert bridge.door_opened("door") is False and not bridge.error
+    clock, ctx, sender, bridge, session = flat_rig()
+    for l in HEAD + ("G0 X10 Y10", "G1 X60 S200 F1200", "M5"):
+        session.handle(l)
+    printer(sender, bridge)
+    clock.t = bridge.busy_until + 1
+    bridge.pump()
+    assert bridge.door_opened("door") is False            # finished long ago: only the arm goes
+    assert not bridge.job_armed and not bridge.error
+
+
+def test_a_pause_does_not_hide_a_burn_from_the_door():
+    clock, ctx, sender, bridge, session = flat_rig()
+    sender.instant = False
+    for l in HEAD + ("G0 X10 Y10", "G1 X300 S200 F1200"):
+        session.handle(l)
+    printer(sender, bridge, 12)
+    bridge.hold()
+    clock.t += 600
+    bridge.pump()
+    assert bridge.door_opened("door") is True
+    burned = len(laser(sender).burned)
+    bridge.resume()
+    printer(sender, bridge)
+    assert len(laser(sender).burned) == burned
+
+
+# -- lines nobody expects --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bad", ["G1 X20 S10 F0", "; Cut @ 1.2.3 mm/min", "G1 X" + "9" * 200 + " S10 F100"])
+def test_a_line_it_cannot_handle_stops_the_job_and_the_reader_lives(bad):
+    clock, ctx, sender, bridge, session = flat_rig()
+    for l in HEAD + ("G0 X10 Y10", "G1 X60 S200 F1200"):
+        session.handle(l)
+    assert "error:" in session.handle(bad)
+    assert bridge.state() == "Alarm" and laser(sender).power == 0
+    session.receive(b"\x18")
+    assert session.handle("G0 X10 Y10") == "ok"
+
+
+def test_the_reader_thread_survives_a_bug_anywhere():
+    import time as _t
+    clock, ctx, sender, bridge, session = flat_rig()
+    written = []
+    session._write = written.append
+
+    def broken(*args):
+        raise RuntimeError("a bug")
+    bridge.jog = broken
+    session.start()
+    session.receive(b"$J=G91 X1 F100\n")
+    session.receive(b"$I\n")
+    end = _t.time() + 5
+    while _t.time() < end and not any("VER" in w for w in written):
+        _t.sleep(0.01)
+    assert any("VER" in w for w in written) and any("error:20" in w for w in written)
+    assert bridge.state() == "Alarm" and session.worker.is_alive()
+    session.close()
+
+
+# -- a web page is not LightBurn -------------------------------------------------------------------
+
+@pytest.mark.parametrize("request_", [
+    b"POST / HTTP/1.1\r\nHost: 127.0.0.1:2323\r\n\r\n", b"GET /?x=~! HTTP/1.1\r\n\r\n",
+    b"OPTIONS / HTTP/1.1\r\n\r\n", b"PRI * HTTP/2.0\r\n\r\n", b"G0X5 / HTTP/1.1\r\n\r\n",
+    b"\x16\x03\x01\x02\x00\x01", b"\r\nPOST / HTTP/1.1\r\n\r\n", b"A!~? / HTTP/1.1\r\n\r\n",
+    b"BREW /" + b"a" * 400 + b" HTTP/1.1\r\n\r\n"])
+@pytest.mark.parametrize("size", [1, 7, 4096])
+def test_a_web_request_is_dropped_before_anything_in_it_counts(request_, size):
+    clock, ctx, sender, bridge, session = flat_rig(armed=False)
+    data = request_ + b"\x18G90\nG0 X50 Y50\n!~\x18"
+    sender.lines[:] = []
+    for i in range(0, len(data), size):
+        session.receive(data[i:i + size])
+    assert session.refused and not session.alive and not session.lines
+    session.close()
+    assert sender.lines == [] and sender.urgent_lines == []          # not even a stop: a print may be running
+
+
+def test_a_stop_in_the_first_line_waits_for_it_and_a_lone_one_does_not():
+    clock, ctx, sender, bridge, session = flat_rig()
+    session.receive(b"\x18")
+    assert sender.urgent_lines == ["M410"]
+    session.receive(b"G9")
+    session.receive(b"\x18")
+    assert sender.urgent_lines == ["M410"]
+    session.receive(b"0\n")
+    assert sender.urgent_lines == ["M410", "M410"]
+
+
+def test_a_line_that_is_too_long_stops_the_job_and_its_tail_is_not_a_line():
+    clock, ctx, sender, bridge, session = flat_rig()
+    session.receive(b"G90\n")
+    session.lines.clear()
+    session.receive(b"G1 X20" + b" " * 260 + b"\nG1 X200 Y5 S200 F1200\n")
+    lines = [l for g, l in session.lines]
+    assert lines == ["\x00too long", "G1 X200 Y5 S200 F1200"]
+    assert session.handle(lines[0]) == "error:14" and bridge.state() == "Alarm"
+
+
+def test_lightburns_own_openings_are_not_taken_for_a_web_request():
+    for data in (b"\x18", b"?\n$I\n", b"$$\n", b"G00 G17 G40 G21 G54\n", b"GET\n", b"(lhp head=10W mode=flat)\n"):
+        clock, ctx, sender, bridge, session = flat_rig()
+        session.receive(data)
+        assert not session.refused, data
+    clock, ctx, sender, bridge, session = flat_rig()
+    session.receive(b"G90\nPOST / HTTP/1.1\n")                      # only a connection's first line decides
+    assert not session.refused
+
+
+# -- what the adversarial review found -------------------------------------------------------------
+
+def test_a_burn_is_over_when_the_printer_says_so_not_when_the_clock_does():
+    clock, ctx, sender, bridge, session = flat_rig()
+    sender.instant = False
+    for l in HEAD + ("G0 X10 Y10", "G1 X20 S200 F1200", "G0 X200 Y200", "G1 X220 S200 F1200", "M5", "M2"):
+        session.handle(l)
+    while bridge.queue or len(bridge.inflight) > 1:       # OctoPrint has written all but the last line
+        bridge.pump()
+        if len(bridge.inflight) > 1:
+            bridge.on_sent(bridge.inflight[0][0], bridge.gen)
+    assert bridge.inflight[0][0] == "M400"                # that one waits for the ok of an M400: the head has not arrived
+    clock.t += 3600
+    bridge.pump()
+    assert bridge.state() == "Run" and bridge.burning
+    assert bridge.door_opened("door") is True and sender.urgent_lines == ["M410"]
+    # ... and once it has gone out the burn is over
+    clock, ctx, sender, bridge, session = flat_rig()
+    for l in HEAD + ("G0 X10 Y10", "G1 X20 S200 F1200", "M5", "M2"):
+        session.handle(l)
+    printer(sender, bridge)
+    clock.t = bridge.busy_until + 0.1
+    bridge.pump()
+    assert not bridge.burning and bridge.state() == "Idle"
+
+
+def test_a_long_overestimate_does_not_hold_the_m5_back_when_lightburn_goes_quiet():
+    clock, ctx, sender, bridge, session = flat_rig()
+    for l in HEAD + ("G0 X10 Y10", "G1 X20 S200 F1200"):
+        session.handle(l)
+    printer(sender, bridge)
+    bridge.busy_until = clock.t + 60                      # counted at LightBurn's 800 mm/min, driven at 3000
+    clock.t += bridge.STARVED_S + 0.1
+    bridge.pump()
+    printer(sender, bridge)
+    assert laser(sender).power == 0
+    session.handle("G1 X30 S200 F1200")                   # and when it does come back, it burns
+    printer(sender, bridge)
+    assert laser(sender).burned[-1].startswith("G1 X30") or "X30.000" in laser(sender).burned[-1]
+
+
+def test_a_pause_with_fire_held_since_before_the_burn_still_rearms_it():
+    clock, ctx, sender, bridge, session = flat_rig()
+    sender.instant = False
+    for l in HEAD + ("G0 X10 Y10", "G1 X100 S200 F1200", "M5"):
+        session.handle(l)
+    printer(sender, bridge, 12)
+    bridge.pointer_lit = True
+    bridge.hold()
+    bridge.resume()
+    printer(sender, bridge)
+    burn_lines = [l for l, c in sender.lines if l.startswith("G1") and " S200 " in l]
+    assert len(laser(sender).burned) == len(burn_lines) and laser(sender).power == 0
+
+
+def test_a_line_or_a_jog_that_a_stop_overtook_does_not_run():
+    clock, ctx, sender, bridge, session = flat_rig()
+    session.handle("G90")
+    gen = session.gen
+    session.receive(b"\x18")
+    n = len(sender.lines)
+    for l in ("G0 X150 Y77", "$J=G90G21 X100 Y100 F800"):
+        with pytest.raises(gb.Reset):
+            session.handle(l, gen)
+    assert len(sender.lines) == n and not bridge.queue
+
+
+def test_a_late_position_does_not_move_the_start_of_a_line_already_taken():
+    clock, ctx, sender, bridge, session = flat_rig()
+    for l in HEAD + ("G0 X10 Y10",):
+        session.handle(l)
+
+    def position():
+        session.handle("G0 X100 Y100")                    # taken while M114 is on its way
+        return 10.0, 10.0, 20.5, 0.0
+    sender.position = position
+    bridge._resync()
+    assert (bridge.reader.u, bridge.reader.v) == (100.0, 100.0)
+
+
+def test_a_new_mode_stops_a_burn_the_printer_still_has():
+    clock, ctx, sender, bridge, session = flat_rig()
+    for l in HEAD + ("G0 X10 Y10", "G1 X60 S200 F1200"):
+        session.handle(l)
+    printer(sender, bridge)
+    assert not bridge.queue and not bridge.inflight and bridge.burning
+    bridge.set_context(None)
+    assert sender.urgent_lines == ["M410"] and laser(sender).power == 0
+
+
+def test_a_stop_with_the_air_off_still_queued_turns_the_pump_off():
+    clock, ctx, sender, bridge, session = flat_rig()
+    sender.instant = False
+    for l in HEAD + ("M8", "G0 X10 Y10", "G1 X60 S200 F1200", "M9", "M5"):
+        session.handle(l)
+    printer(sender, bridge, 12)
+    air = [l for l, c in sender.lines if l in ("M8", "M9")]
+    assert air == ["M8"] and bridge.queue
+    bridge.reset()
+    assert [l for l, c in sender.lines if l in ("M8", "M9")] == ["M8", "M9"] and not bridge.air
+
+
+def test_an_air_off_handed_over_but_not_written_counts_as_not_sent():
+    clock, ctx, sender, bridge, session = flat_rig()
+    bridge.air = True
+    bridge.inflight.append(("M9", None, 0.0, "air"))             # OctoPrint has it, the printer does not
+    bridge.reset()
+    assert "M9" in [l for l, c in sender.lines] and not bridge.air

@@ -603,6 +603,7 @@ def test_other_real_time_bytes_bring_no_override_message():
     gb, s = session(written)
     s.receive(b"\x85\x84\x9e\xa0\xa1\x80\xff")                             # jog cancel, door, spindle stop, coolant
     assert written == []
+    s.receive(b"G90\n")                                                    # (a first whole line: the connection speaks GRBL)
     s.receive(b"G0 X1\x91 Y1")                                             # an override in the middle of a line
     assert s.buf == b"G0 X1 Y1" and len(written) == 1                      # leaves the line whole
 

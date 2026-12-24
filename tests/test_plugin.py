@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import sys
+import time
 import types
 
 import pytest
@@ -858,6 +859,7 @@ def test_a_rotary_job_gets_the_housing_reference_and_a_calibration_is_saved(modu
     p = make_plugin(module, Rig(), tmp_path)
     p._session.passed(object())
     p._homed_head = "laser"                                  # X homed with the 10W seated
+    p._homed = True
     started = {}
     p._start = lambda points, mode, config: started.update(mode=mode, config=config) or dict(started=True)
     p._api_rotary(dict(params=dict(axis_x=164.3, crown=143.0, stations=[60, 200], y_chuck_limit=245)))
@@ -1073,6 +1075,18 @@ def test_the_receive_hook_repairs_an_ok_glued_into_the_laser_report(module, tmp_
     assert p.gcode_received(None, "ok") == "ok"
 
 
+def test_the_receive_hook_repairs_the_glued_ok_of_28_nov_as_octoprint_delivers_it(module, tmp_path):
+    # The real lines of 2026-11-28 20:19:51, with the line endings OctoPrint leaves on. The hook must
+    # hand back something OctoPrint reads as an ok (it tests line.startswith("ok")), and still take
+    # the laser's attitude from the damaged report.
+    p = make_plugin(module, Rig(), tmp_path)
+    assert p.gcode_received(None, "Laser security state: 0x0\n") == "Laser security state: 0x0\n"
+    fixed = p.gcode_received(None, "Laser temp: 30, imu temp: 33, roll: 0, pitch: 0, pwm_pin_pullok\n")
+    assert fixed.startswith("ok") and fixed.strip() == "ok"
+    assert p.gcode_received(None, "down_state_: 0, pwm_pin_pullup_state_: 1\n") == "down_state_: 0, pwm_pin_pullup_state_: 1\n"
+    assert p._security_seen[1]["roll"] == 0 and p._security_seen[1]["state"] == 0
+
+
 M114_B = "X:290.00 Y:150.00 Z:200.00 E:0.00 B:%.2f Count X:123600 Y:64000 Z:80000 B:%d"
 
 
@@ -1093,6 +1107,60 @@ def test_a_power_cycle_with_b_away_from_zero_keeps_the_object_angle(module, tmp_
     assert p._b_frame["shift"] == pytest.approx(-38.0)
     # it survives an OctoPrint restart
     assert json.load(open(os.path.join(str(tmp_path), "b_frame.json")))["shift"] == pytest.approx(-38.0)
+
+
+def test_after_the_guards_power_cut_the_angle_is_put_back_once_not_twice(module, tmp_path):
+    p = make_plugin(module, Rig(), tmp_path)
+    p._b_frame = dict(last_b=0.0, shift=5.0, check=False)
+    p.gcode_received(None, M114_B % (-24.5, -21778))
+    p._hang = dict(wall=1.0, last_b=-27.0)                 # the note asks for G92 B-27
+    p._b_frame_reconnected()
+    p.gcode_received(None, M114_B % (0.0, 0))
+    assert p._b_frame["shift"] == 5.0
+    p.gcode_received(None, M114_B % (-27.0, -24000))       # after the G92
+    assert p._b_frame["shift"] == 5.0 and p._b_frame["last_b"] == -27.0
+    # power cycled again before the note is acknowledged: the usual correction, and no second G92
+    p._b_frame_reconnected()
+    p.gcode_received(None, M114_B % (0.0, 0))
+    assert p._b_frame["shift"] == pytest.approx(-22.0)
+    from lhp_pkg import linkguard
+    assert "do not send G92 again" in linkguard.angle_text(p._hang)
+
+
+def test_a_head_swap_long_after_an_unacknowledged_cut_is_corrected_as_usual(module, tmp_path):
+    p = make_plugin(module, Rig(), tmp_path)
+    p._b_frame = dict(last_b=0.0, shift=0.0, check=False)
+    p._hang = dict(wall=1.0, last_b=-27.0)
+    p._b_frame_reconnected()
+    p.gcode_received(None, M114_B % (0.0, 0))
+    p.gcode_received(None, M114_B % (90.0, 80000))
+    p._b_frame_reconnected()
+    p.gcode_received(None, M114_B % (0.0, 0))
+    assert p._b_frame["shift"] == pytest.approx(90.0)
+
+
+def test_an_uncertain_angle_stays_uncertain_in_the_kept_note(module, tmp_path):
+    from lhp_pkg import linkguard
+    p = make_plugin(module, Rig(), tmp_path)
+    p._link = type("Link", (), dict(hang=dict(at=1.0, silent_s=9.0, last_b=-20.0, b_from=-20.0, b_to=-20.0, b_sure=False)))()
+    p._link_hang_keep()
+    kept = json.load(open(os.path.join(str(tmp_path), "hang.json")))
+    assert "on its way to B-20.000" in linkguard.angle_text(kept) and "G92 B-20" not in linkguard.angle_text(kept)
+
+
+def test_a_newer_power_cut_replaces_the_angle_of_an_older_one(module, tmp_path):
+    p = make_plugin(module, Rig(), tmp_path)
+    p._link = type("Link", (), dict(hang=dict(at=1.0, silent_s=9.0, last_b=-30.0, last_line="a")))()
+    p._link_hang_keep()
+    kept = p._hang
+    p._link_hang_keep()
+    assert p._hang is kept and p._hang["last_b"] == -30.0
+    p._link.hang = dict(at=2.0, silent_s=9.0, last_b=None, last_line="flat")
+    p._link_hang_keep()
+    assert p._hang["last_b"] == -30.0                      # a flat job knows no angle
+    p._link.hang = dict(at=3.0, silent_s=9.0, last_b=-75.0, last_line="b")
+    p._link_hang_keep()
+    assert p._hang["last_b"] == -75.0 and json.load(open(os.path.join(str(tmp_path), "hang.json")))["last_b"] == -75.0
 
 
 def test_a_reconnect_without_a_reset_changes_nothing(module, tmp_path):
@@ -1773,17 +1841,50 @@ def test_with_the_rotary_plugged_in_the_mode_is_rotary_or_says_why_not(module, t
     assert p._grbl.context.mode == "rotary" and p._grbl.context.laser_until is None
 
 
-def test_rotary_probe_jobs_need_x_homed_with_the_10w_seated(module, tmp_path):
+def test_rotary_probe_jobs_need_x_homed_with_any_head(module, tmp_path):
+    """2026-11-24: the head on for the home no longer matters (the measurement carries that home's
+    X frame and the next X home makes it stale). X must be known to be homed: a G28 since the printer
+    connected, or a housing check since OctoPrint started."""
     rig = Rig()
     p = make_plugin(module, rig, tmp_path)
     p._session = type("S", (), {"ok": True, "reason": None})()
     p._rotary = _measured()
-    p._homed_head = "probe"
-    with pytest.raises(ValueError, match="last homed with the probe on"):
-        p._api_rotary_check({})
-    p._homed_head = None
-    with pytest.raises(ValueError, match="not homed with the 10W"):
+    p._start = lambda points, mode, config: dict(started=True, mode=mode)
+    p._homed, p._homed_head = False, None
+    with pytest.raises(ValueError, match="not known to be homed"):
         p._api_rotary(dict(params={"seed": "last"}))
+    assert p._api_rotary_check({})["started"]                     # the housing check may run
+    p._homed, p._homed_head = True, "probe"                         # homed with the probe on: fine now
+    assert p._api_rotary(dict(params={"seed": "last"}))["started"]
+
+
+def test_a_new_x_home_makes_a_home_frame_measurement_stale_and_a_matching_housing_check_clears_it(module, tmp_path):
+    rig = Rig()
+    p = make_plugin(module, rig, tmp_path)
+    p._log_line = lambda text: None
+    p._note_homed_head = lambda *a, **k: None
+    p._rotary = dict(_measured(), frame="home")
+    p.gcode_sent(None, "sent", "G28 Z", None, "G28", tags=set())
+    assert not p._rotary.get("stale")                               # Z only: X stays put
+    p.gcode_sent(None, "sent", "G28", None, "G28", tags=set())
+    for _ in range(50):
+        if p._rotary.get("stale"):
+            break
+        time.sleep(0.02)
+    assert p._rotary["stale"]["reason"].startswith("X homed again")
+    still = dict(check_only=True, housing_shift=dict(dx=0.4, dz=0.0, moved=False, z_differs=False))
+    p._on_message(dict(type="done", mode="rotary", result=still))
+    assert not p._rotary.get("stale") and p._frame_checked
+    assert p._rotary["complete"] is True                            # and rotary mode takes it again
+    p._rotary["complete"] = False                                   # a run that was never finished stays so
+    p._api_rotary_stale(dict(reason="X homed again since"))
+    p._on_message(dict(type="done", mode="rotary", result=still))
+    assert not p._rotary.get("stale") and p._rotary["complete"] is False
+    legacy = _measured()                                            # older measurements: no frame tag, untouched
+    p._rotary = legacy
+    p.gcode_sent(None, "sent", "G28 X", None, "G28", tags=set())
+    time.sleep(0.1)
+    assert not p._rotary.get("stale")
 
 
 def test_only_a_home_that_moves_x_forgets_which_head_x_was_homed_with(module, tmp_path):
@@ -1814,9 +1915,10 @@ def test_the_housing_check_restores_the_10w_frame_after_an_octoprint_restart(mod
     p._session = type("S", (), {"ok": True, "reason": None})()
     p._rotary = dict(_measured(), homed_head="laser")
     p._homed_head = None
+    p._homed = False
     p._start = lambda points, mode, config: dict(started=True, mode=mode)
     assert p._api_rotary_check({})["started"]                     # the check is allowed
-    with pytest.raises(ValueError, match="not homed with the 10W"):
+    with pytest.raises(ValueError, match="not known to be homed"):
         p._api_rotary(dict(params={"seed": "last"}))                # a measure still is not
     still = dict(check_only=True, housing_shift=dict(dx=0.71, dz=-0.1, moved=False, z_differs=False))
     p._on_message(dict(type="done", mode="rotary", result=still))
@@ -2293,3 +2395,381 @@ def test_before_the_first_overview_the_preview_is_an_empty_answer_and_the_status
     p = make_plugin(module, Rig(), tmp_path)                  # a close-up left from before a restart
     assert p._status_light()["closeup_image"] is True
     assert p.closeup_preview().body == b"not really a jpeg"   # no OpenCV decode of this: the saved file as it is
+
+
+def test_rotary_turn_works_with_the_10w_seated_and_an_unarmed_bridge(module, tmp_path):
+    """The button failed on 2026-11-23: it stowed the probe (its board offline with the 10W on the
+    head) and refused because auto mode had set rotary mode. With the 10W seated there is no pin
+    to stow; an unarmed bridge is resynced after the turn; an armed one still refuses."""
+    from lhp_pkg import grbl_bridge
+    rig = Rig()
+    p = make_plugin(module, rig, tmp_path)
+    rig.machine.z, rig.machine.b = 250.0, 0.0
+    p._detected = dict(laser=True, module="10W", security=dict(state=0))
+    p._esp = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no probe to stow with the 10W seated"))
+    p._grbl = grbl_bridge.Bridge(BridgeSender())
+    p._rotary = rotary_result()
+    p._settings.values["laser_modules"] = "10W = 5.75, 0, 0"
+    p._settings.values["selected_module"] = "10W"
+    p._printer.machine.security, p._printer.machine.roll = 0, 1
+    p._api_bridge_mode(dict(mode="rotary"))
+    assert p._api_rotary_turn({})["b"] == pytest.approx(90.0)
+    assert p._grbl.context is not None and p._grbl.context.mode == "rotary"
+    p._api_bridge_laser(dict(laser=True))
+    with pytest.raises(ValueError, match="armed"):
+        p._api_rotary_turn({})
+
+
+def test_rotary_turn_with_the_door_open_does_not_stow_a_probe_that_is_not_there(module, tmp_path):
+    """2026-11-23: the rotate buttons failed with the enclosure door open (levelling a flask): the
+    door sets a security bit, so the 10W looked unseated and the turn waited on the unplugged probe.
+    Seated is told by the laser's tilt: level on the head, on its side (roll -89) when parked."""
+    seated = module._laser_seated
+    assert seated(dict(laser=True, security=dict(state=2, roll=0, pitch=1)))       # door open
+    assert not seated(dict(laser=True, security=dict(state=4, roll=-89, pitch=1)))  # parked for the probe
+    assert not seated(dict(laser=False))
+    assert seated(dict(laser=True, security=dict(state=0)))                          # no tilt reported
+    rig = Rig()
+    p = make_plugin(module, rig, tmp_path)
+    rig.machine.z, rig.machine.b = 250.0, 0.0
+    p._detected = dict(laser=True, module="10W", security=dict(state=2, roll=0, pitch=0))
+    p._esp = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no probe to stow with the 10W seated"))
+    p._rotary = rotary_result()
+    assert p._api_rotary_turn({"by": -90})["b"] == pytest.approx(-90.0)
+
+
+def test_a_measured_profile_is_attached_to_the_measurement_and_followed(module, tmp_path):
+    rig = Rig()
+    p = make_plugin(module, rig, tmp_path)
+    p._log_line = lambda text: None
+    p._rotary = rotary_result()
+    s = p._rotary["summary"]
+    end = s["body_to_y"]
+    out = p._api_rotary_profile(dict(profile=[[end - 5, 30.0], [end + 2, 38.0], [end + 20, 22.0], [end + 40, 21.0]]))
+    assert out["body_to_y"] == pytest.approx(end + 40)
+    prof = p._rotary["profile"]
+    assert prof[1][0] == pytest.approx(end) and len(prof) == 5          # the point inside the body is dropped
+    from lhp_pkg import rotary_gcode
+    surf = rotary_gcode.Surface(p._rotary, 8.6)
+    assert surf.radius(end + 30) == pytest.approx(21.5)
+    with pytest.raises(ValueError, match="not plausible"):
+        p._api_rotary_profile(dict(profile=[[end + 2, 38.0], [end + 20, 90.0]]))
+
+
+def test_the_flat_bed_focus_is_the_fitted_modules_and_no_focus_goes_under_the_bed(module, tmp_path):
+    """2026-11-30 15:30: with the 2W IR fitted (it hangs 65 mm lower than the 10W) the automatic flat mode set the
+    10W's bed focus, Z22.21, where the IR's is Z87.56: a job would have driven the module into the bed."""
+    from lhp_pkg import grbl_bridge
+    rig = Rig()
+    rig.machine.rotary = False
+    rig.machine.toolhead = "2W RED LASER"
+    p = make_plugin(module, rig, tmp_path)
+    p._grbl = grbl_bridge.Bridge(BridgeSender())
+    p._settings.values["laser_modules"] = "10W = 8.6, 2.0, -2.5\n2W IR = 73.95, 1.0, 3.6"
+    p._settings.values["flat_bed_z"] = 13.61
+    p._settings.values["flat_focus_height"] = 0.0
+    p._homed = True
+    p._api_detect({})
+    out = p._auto_mode_step()
+    assert out is not None and p._grbl.context.focus_z == pytest.approx(13.61 + 73.95)
+    assert "2W IR offset 73.95" in out["describe"]
+    assert p._status()["flat_focus"]["bed_z"] == pytest.approx(87.56)
+    # by hand as well: the 10W's bed focus is 65 mm under the IR's bed
+    # (the limit kept is the stricter of the two sides': 1 mm under the bare bed's focus, where this test came with 3)
+    with pytest.raises(ValueError, match="under the bare bed's focus Z87.56"):
+        p._api_bridge_mode(dict(mode="flat", focus_z=22.21))
+    assert p._grbl.context.focus_z == pytest.approx(87.56)             # the refusal left the mode alone
+    p._api_bridge_mode(dict(mode="flat", focus_z=89.15))               # work 1.6 mm above the bed: fine
+    assert p._grbl.context.focus_z == pytest.approx(89.15)
+    p._api_bridge_mode(dict(mode="flat", focus_z=86.7))                # 0.9 mm under the bed height: the bed is uneven
+    with pytest.raises(ValueError, match="under the bare bed's focus Z87.56"):
+        p._api_bridge_mode(dict(mode="flat", focus_z=85.5))            # 2 mm under: refused here (it passed upstream)
+    # the 10W keeps its own
+    rig.machine.toolhead = "10W LASER"
+    p._api_bridge_mode(dict(mode="flat", height=0))
+    assert p._grbl.context.focus_z == pytest.approx(13.61 + 8.6)
+    with pytest.raises(ValueError, match="under the bare bed's focus Z22.21"):
+        p._api_bridge_mode(dict(mode="flat", focus_z=15.0))
+
+
+def test_the_automatic_mode_waits_for_a_mode_being_set(module, tmp_path):
+    """2026-11-30 15:30: bridge_mode un-pauses the automatic mode before its own mode is in place (it asks the printer
+    what is fitted first); the automatic step ran in that second and overwrote flat Z89.15 with its own flat mode."""
+    import threading
+    from lhp_pkg import grbl_bridge
+    rig = Rig()
+    rig.machine.rotary = False
+    p = make_plugin(module, rig, tmp_path)
+    p._grbl = grbl_bridge.Bridge(BridgeSender())
+    p._settings.values["laser_modules"] = "10W = 8.6, 0, 0"
+    p._settings.values["flat_bed_z"] = 13.6
+    p._homed = True
+    p._api_detect({})
+    held, release = threading.Event(), threading.Event()
+
+    def hold():                                            # another thread half way through a bridge_mode call
+        with p._mode_lock:
+            held.set()
+            release.wait(5)
+    t = threading.Thread(target=hold)
+    t.start()
+    assert held.wait(5)
+    assert p._auto_mode_step() is None and p._grbl.context is None      # it does not run alongside
+    release.set()
+    t.join()
+    p._api_bridge_mode(dict(mode="flat", focus_z=30.0))
+    assert p._auto_mode_step() is None and p._grbl.context.focus_z == pytest.approx(30.0)   # and never replaces a mode
+
+
+def test_the_obstacle_guard_measures_from_the_fitted_modules_bed_focus(module, tmp_path):
+    """The guard took the work's height as focus less the 10W's bed focus: for the 2W IR that is 65 mm of thin air,
+    so nothing on the bed ever counted. An unmeasured underside (the IR's) clears nothing above the work."""
+    rig = Rig()
+    p = make_plugin(module, rig, tmp_path)
+    p._settings.values["laser_modules"] = "10W = 8.6, 2.0, -2.5\n2W IR = 73.95, 1.0, 3.6"
+    p._settings.values["flat_bed_z"] = 13.61
+    p._api_obstacle_add(dict(box=[100, 100, 130, 130], height=5))
+    config = p._checked_loose()
+    ir = [m for m in config["laser_modules"] if m["name"] == "2W IR"][0]
+    ten = [m for m in config["laser_modules"] if m["name"] == "10W"][0]
+    assert p._active_obstacles(config, 22.21, ten) == []               # the 10W's hood is 10 mm up: it clears 5 mm
+    assert len(p._active_obstacles(config, 87.56, ir)) == 1            # the IR on the bed: 5 mm is in its way
+    assert p._active_obstacles(config, 87.56 + 8.0, ir) == []          # burning 8 mm up: over it
+
+
+# -- the door against a live burn, the API's numbers, the upgrade -----------------------------------
+
+def _armed_flat(module, tmp_path):
+    from lhp_pkg import grbl_bridge
+    import time as _t
+    rig = Rig()
+    rig.machine.rotary = False
+    rig.machine.security, rig.machine.roll = 0, 1             # on the head
+    p = make_plugin(module, rig, tmp_path)
+    p._log_line = lambda text: None
+    p._grbl = grbl_bridge.Bridge(BridgeSender())
+    p._settings.values["laser_modules"] = "10W = 5.75, 0, 0"
+    p._here = dict(points=[dict(x=100.0, y=120.0, z=20.0, machine_z=20.0, time=_t.time())], datum=0)
+    p._api_bridge_mode(dict(mode="flat"))
+    return p
+
+
+def test_the_door_stops_a_burn_without_blocking_the_serial_thread(module, tmp_path):
+    import threading
+    import time as _t
+    from lhp_pkg import grbl_bridge
+    p = _armed_flat(module, tmp_path)
+    p._grbl.context.laser_until = _t.monotonic() + 600
+    asked = threading.Event()
+
+    def position():                                           # M114's answer comes over the serial thread
+        assert threading.current_thread() is not serial
+        asked.set()
+        return None
+    serial = threading.current_thread()
+    p._grbl.sender.position = position
+    session = grbl_bridge.GrblSession(p._grbl, lambda text: None)
+    for l in ("(lhp head=10W mode=flat)", "G90", "M3", "G0 X100 Y100", "G1 X120 S200 F1200"):
+        assert session.handle(l) == "ok"
+    p._grbl.window = 1
+    p._grbl.pump()
+    assert p._grbl.queue and p._grbl.burning
+    asked.clear()
+    p._door = (_t.time(), "open")                             # known open already: a repeat still counts
+    p.gcode_received(None, "laser limit: 10")
+    assert p._grbl.context.laser_until is None                # disarmed before the line is through
+    assert asked.wait(5)
+    assert p._grbl.state() == "Alarm" and not p._grbl.queue
+    assert p._grbl.sender.urgent_lines == ["M410"] and p._grbl.sender.lines[-1][0] == "M5"
+
+
+@pytest.mark.parametrize("via", ["arm", "mode"])
+def test_a_door_opened_while_arming_leaves_it_disarmed(module, tmp_path, via):
+    import time as _t
+    p = _armed_flat(module, tmp_path)
+    real = p._laser_on_head
+
+    def slow():
+        p.gcode_received(None, "laser limit: 10")             # opened after M1010 said closed ...
+        p.gcode_received(None, "laser limit: 255")            # ... even if it is shut again by now
+        return real()
+    p._laser_on_head = slow
+    with pytest.raises(ValueError, match="door opened while"):
+        if via == "arm":
+            p._api_bridge_laser(dict(laser=True))
+        else:
+            p._api_bridge_mode(dict(mode="flat", laser=True))
+    assert p._grbl.context.laser_until is None
+    p._laser_on_head = real
+    p._api_bridge_laser(dict(laser=True))
+    assert p._grbl.context.laser_until > _t.monotonic()
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), "nan", "-Infinity", "x"])
+def test_the_api_refuses_numbers_that_are_not(module, tmp_path, value):
+    p = _armed_flat(module, tmp_path)
+    before = p._grbl.context
+    with pytest.raises(ValueError, match="focus Z is .*not a number"):
+        p._api_bridge_mode(dict(mode="flat", focus_z=value))
+    assert p._grbl.context is before
+
+
+def test_an_upgrade_keeps_the_old_backlash_and_a_new_install_starts_at_zero(module, tmp_path):
+    def migrated(current, stored):
+        p = make_plugin(module, Rig(), tmp_path)
+        p._identifier = "laserheightprobe"
+        writes = {}
+        p._settings.set = lambda path, value: writes.update({path[0]: value})
+        p._settings.global_get = lambda path, **kw: stored if path == ["plugins", "laserheightprobe"] else None
+        p.on_settings_migrate(p.get_settings_version(), current)
+        return writes
+    assert migrated(1, dict(esp_url="x")) == dict(bridge_backlash_x=0.52)
+    assert migrated(1, dict(bridge_backlash_x=0.0)) == {}
+    assert migrated(1, dict(bridge_backlash_x=0.4)) == {}
+    assert migrated(None, {}) == {}                            # new
+    assert migrated(None, dict(esp_url="x")) == dict(bridge_backlash_x=0.52)      # old, no version stored
+    assert migrated(1, {}) == dict(bridge_backlash_x=0.52)
+    assert migrated(2, {}) == {}
+
+
+def test_two_connections_at_once_make_one_client(module, tmp_path):
+    import socket as so
+    import time as t
+    p = _armed_flat(module, tmp_path)
+    served = []
+    p._bridge_serve = lambda conn, who: served.append(who)    # its thread has not got anywhere yet
+
+    class Server(object):
+        waiting = [so.socketpair(), so.socketpair()]
+
+        def accept(self):
+            if not self.waiting:
+                raise OSError("closed")
+            return self.waiting.pop()[0], ("127.0.0.1", 1)
+    p._grbl_client = None
+    p._grbl_stop.clear()
+    p._bridge_accept(Server(), ["127.0.0.1"])
+    t.sleep(0.05)
+    assert served == ["127.0.0.1"]
+
+
+def test_lightburn_connecting_again_takes_the_place_mid_burn_too_and_even_when_the_stop_fails(module, tmp_path):
+    """Upstream's rule here was "a silent idle client gives way and a live one does not". The rule kept is
+    the other one (_bridge_admit): a connection from the same computer is LightBurn connecting again, and
+    the old connection is closed first with its stop and the laser off, in the middle of a burn as well.
+    A burn never carries on behind a connection LightBurn has given up. What is kept of this test: one
+    client at a time, and a stop that fails still frees the place."""
+    import socket as so
+    import time as t
+    p = _armed_flat(module, tmp_path)
+    p._bridge.run = lambda cmds, timeout=60.0: []
+    first, second, third = so.socketpair(), so.socketpair(), so.socketpair()
+
+    class Server(object):
+        def __init__(self, conn):
+            self.waiting = [conn]
+
+        def accept(self):
+            if not self.waiting:
+                raise OSError("closed")
+            return self.waiting.pop(), ("127.0.0.1", 1)
+
+    def banner(sock):
+        sock.settimeout(5)
+        got = b""
+        while b"Grbl" not in got:
+            got += sock.recv(100)
+    p._grbl_client = None
+    p._grbl_stop.clear()
+    try:
+        p._bridge_accept(Server(first[0]), ["127.0.0.1"])
+        banner(first[1])
+        p._grbl.burning = True                                    # a burn is on when LightBurn connects again
+        p._bridge_accept(Server(second[0]), ["127.0.0.1"])
+        banner(second[1])                                         # the newcomer is served...
+        first[1].settimeout(2)
+        assert first[1].recv(100) == b""                          # ... the old connection is closed...
+        assert not p._grbl.burning and p._grbl_client == "127.0.0.1"   # ... and its burn was stopped first
+        stranger = so.socketpair()
+        assert not p._bridge_admit(stranger[0], "192.0.2.7", ["127.0.0.1", "192.0.2.7"])   # another computer: refused
+        p._grbl.disconnect = lambda: 1 / 0                        # and even a stop that fails frees the place
+        p._bridge_accept(Server(third[0]), ["127.0.0.1"])
+        banner(third[1])
+        assert p._grbl_client == "127.0.0.1"
+    finally:
+        p._grbl_stop.set()
+        t.sleep(1.2)
+
+
+@pytest.mark.parametrize("value", [float("nan"), True, 10 ** 400])
+def test_an_obstacle_with_a_bad_number_is_refused(module, tmp_path, value):
+    p = _armed_flat(module, tmp_path)
+    with pytest.raises(ValueError, match="box"):
+        p._api_obstacle_add(dict(box=[value, 0, 50, 50], height=20))
+
+
+def test_a_stored_gap_that_is_out_of_range_now_is_brought_back(module, tmp_path):
+    p = make_plugin(module, Rig(), tmp_path)
+    p._identifier = "laserheightprobe"
+    p._settings.global_get = lambda path, **kw: dict(module_gap=12.0, bridge_backlash_x=0.1)
+    p.on_settings_migrate(2, 1)
+    assert p._settings.get(["module_gap"]) == 10.0
+
+
+def test_disarming_mid_job_is_an_alarm_so_the_rest_of_the_job_goes_nowhere(module, tmp_path):
+    from lhp_pkg import grbl_bridge
+    p = _armed_flat(module, tmp_path)
+    p._api_bridge_laser(dict(laser=True))
+    session = grbl_bridge.GrblSession(p._grbl, lambda text: None)
+    for l in ("(lhp head=10W mode=flat)", "G90", "M3", "G0 X100 Y100", "G91", "G1 X5 S200 F1200"):
+        assert session.handle(l) == "ok"
+    p._api_bridge_laser(dict(laser=False))
+    sent = len(p._grbl.sender.lines)
+    assert p._grbl.sender.urgent_lines == ["M410"] and p._grbl.sender.lines[-1][0] == "M5"
+    assert "disarmed" in session.handle("G1 Y5") and p._grbl.state() == "Alarm"
+    p._grbl.pump()
+    assert len(p._grbl.sender.lines) == sent
+    p._grbl.reset()                                           # LightBurn's Stop
+    p._api_bridge_laser(dict(laser=False))                    # nothing running: no alarm
+    assert p._grbl.state() == "Idle"
+
+
+def test_arming_takes_the_crosshairs_shift_off_the_head(module, tmp_path):
+    import time as _t
+    p = _armed_flat(module, tmp_path)
+    before = (p._grbl.emitter.ox, p._grbl.emitter.oy)
+    p._grbl.set_pointer(dict(kind="cross", dx=21.5, dy=-11.0, until=_t.monotonic() + 300))
+    assert (p._grbl.emitter.ox, p._grbl.emitter.oy) != before
+    p._api_bridge_laser(dict(laser=True))
+    assert p._grbl.pointer_state() is None
+    assert (p._grbl.emitter.ox, p._grbl.emitter.oy) == pytest.approx(before)
+
+
+def test_arming_waits_for_a_stream_that_started_unarmed_and_may_extend_an_armed_one(module, tmp_path):
+    import time as _t
+    p = _armed_flat(module, tmp_path)
+    p._grbl.busy_until = _t.monotonic() + 60                  # framing
+    with pytest.raises(ValueError, match="still moving"):
+        p._api_bridge_laser(dict(laser=True))
+    p._grbl.job_armed = True                                  # a burn whose half hour is nearly over
+    p._api_bridge_laser(dict(laser=True))
+    assert p._grbl.context.laser_until > _t.monotonic()
+
+
+def test_the_pointer_is_refused_while_armed(module, tmp_path):
+    p = _armed_flat(module, tmp_path)
+    p._api_bridge_laser(dict(laser=True))
+    with pytest.raises(ValueError, match="armed"):
+        p._api_bridge_pointer(dict(on=True))
+    p._api_bridge_laser(dict(laser=False))
+    assert p._api_bridge_pointer(dict(on=True))["ok"]
+
+
+def test_a_paused_job_counts_for_the_hang_rule_while_a_line_waits(module, tmp_path):
+    p = _armed_flat(module, tmp_path)
+    p._link = type("Link", (), dict(waiting=None))()
+    p._printer.is_operational = lambda: True
+    p._grbl.paused = True
+    assert not p._link_burning()
+    p._link.waiting = (0.0, "M5")
+    assert p._link_burning()
